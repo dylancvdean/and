@@ -10,6 +10,7 @@ const TONES = {
 	"guard":"99cff2","rally":"ecc779","mend":"82dfaa","potion":"f67e98",
 	"renew":"67efbd","draught":"70d5f4","volley":"ace178","ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
 	"shove":"f2a359","disengage":"7dd3c8","stabilize":"6ee7b7","bless":"fde68a","frostbite":"7dd3fc","mark":"f87171",
+	"antitoxin":"6ee7b7","smoke":"cbd5e1",
 	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5",
 	"rest":"abafff","short_rest":"ffb46e","pack":"f8bd70","light":"ffbf70"
 }
@@ -116,13 +117,21 @@ func icon():
 			for x in [-10,0,10]:
 				stroke([Vector2(x-4,13),Vector2(x+4,-11)],ink,2)
 				fill([Vector2(x+5,-16),Vector2(x-2,-7),Vector2(x+7,-5)],IVORY)
-		"potion","mend","draught","renew":
+		"potion","mend","draught","renew","antitoxin":
 			disk(0,5,11,ink)
 			disk(0,4,9,dim)
 			stroke([Vector2(-4,-5),Vector2(-4,-14),Vector2(4,-14),Vector2(4,-5)],ink,2)
 			draw_line(Vector2(-6,-14),Vector2(6,-14),BRASS,4)
-			draw_line(Vector2(-6,5),Vector2(6,5),IVORY,3)
-			draw_line(Vector2(0,-1),Vector2(0,11),IVORY,3)
+			if glyph == "antitoxin":
+				gem(0,5,7,IVORY)
+			else:
+				draw_line(Vector2(-6,5),Vector2(6,5),IVORY,3)
+				draw_line(Vector2(0,-1),Vector2(0,11),IVORY,3)
+		"smoke":
+			for pos_r in [[Vector2(-8,4),8.0],[Vector2(8,4),8.0],[Vector2(0,-4),10.0],[Vector2(0,6),7.0]]:
+				disk(pos_r[0].x,pos_r[0].y,pos_r[1],dim)
+				draw_arc(pos_r[0],pos_r[1],0,TAU,18,ink,1.6,true)
+			gem(0,-2,4,IVORY)
 		"advance","flee":
 			for x in [-8,3]:
 				stroke([Vector2(x-3,-12),Vector2(x+8,0),Vector2(x-3,12)],ink,4)

@@ -46,9 +46,9 @@ static func available(s: Dictionary) -> Array:
 		items.append({"id":prop.id,"label":prop.label,"at":prop.at,"ops":["inspect"]})
 	return items
 
-static func resolve(s: Dictionary, item: Dictionary, op: String) -> String:
+static func resolve(s: Dictionary, item: Dictionary, op: String, actor := "", rng: RandomNumberGenerator = null) -> String:
 	if item.id.begins_with("site_"):
-		return Sites.resolve(s,item,op)
+		return Sites.resolve(s,item,op,actor,rng)
 	if item.id.begins_with("pack_"):
 		return Content.interact(s.pack,s.at,op)
 	if item.id.begins_with("courier_"):

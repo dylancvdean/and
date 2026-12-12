@@ -1,6 +1,8 @@
 extends RefCounted
 
 const Grid = preload("res://game/board.gd")
+const Party = preload("res://game/party.gd")
+const Character = preload("res://rules/fifth_character.gd")
 const KINDS = {
 	"cache":["Travel chest","search","A waxed canvas bundle rests under the lid."],
 	"shrine":["Offering stone","offer","A round hollow in the stone is just the size of a crystal."],
@@ -94,7 +96,7 @@ static func actions(s:Dictionary) -> Array:
 			item.ops.push_front(KINDS[item.kind][1])
 	return items
 
-static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
+static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: RandomNumberGenerator = null) -> String:
 	for f in s.world.places[s.world.id].features:
 		if f.at != item.at:
 			continue
@@ -103,16 +105,37 @@ static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
 		if f.used or op != KINDS[f.kind][1] or (f.kind == "shrine" and balance(s)<1):
 			return ""
 		f.used = true
+		var pc: Dictionary = s.party[actor] if actor in s.party else {}
 		match f.kind:
-			"cache","crystal":
-				return "You recover a crystal shard. A nearby offering stone might accept it."
+			"crystal":
+				return "You pry free a crystal shard. A nearby offering stone might accept it."
+			"cache":
+				var extra := ""
+				if pc:
+					var loot: String = Party.ANTITOXIN if int(f.at) % 2 == 0 else Party.SMOKE
+					if pc.inventory.count(loot) < 4:
+						pc.inventory.append(loot)
+						extra = " Beneath the waxed cloth, %s also tucks away a %s." % [pc.name, loot.to_lower()]
+				return "You recover a crystal shard. A nearby offering stone might accept it." + extra
 			"ruin":
 				var npc = s.residents[{"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}[s.world.id]]
-				return "A recent inscription bears %s’s mark. “%s”" % [npc.name,npc.goal]
+				var lore := "A recent inscription bears %s’s mark. “%s”" % [npc.name,npc.goal]
+				if pc and rng:
+					var skill := "arcana" if "arcana" in pc.skills else "history"
+					var check := Character.check(pc, skill, 11, rng)
+					if check.success:
+						if "Blessed" not in pc.conditions:
+							pc.conditions.append("Blessed")
+						lore += " %s deciphers the marginalia (%s) and gains a spark of insight (Blessed)." % [pc.name, check.report]
+					else:
+						lore += " The older glyphs resist translation (%s)." % check.report
+				return lore
 			"fire","tent","shrine","tree":
 				var amount := 0
 				var slots_restored := 0
 				var blessed := 0
+				var cured := 0
+				var dice_restored := 0
 				for member in s.party.values():
 					if f.kind in ["shrine","fire"]:
 						var gain := mini(1,member.max_focus-member.focus)
@@ -129,6 +152,12 @@ static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
 						var gain := mini(4,member.max_hp-member.hp)
 						member.hp += gain
 						amount += gain
+						if f.kind == "tree" and "Poisoned" in member.conditions:
+							member.conditions.erase("Poisoned")
+							cured += 1
+						if f.kind == "tent" and member.get("hit_dice",0) < member.get("level",1):
+							member.hit_dice += 1
+							dice_restored += 1
 				var effect := "The company recovers %d " % amount
 				if f.kind == "shrine":
 					var extras := []
@@ -140,5 +169,9 @@ static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
 					return "The stone absorbs a shard and hums with pale warmth. " + effect + "focus." + suffix
 				if f.kind == "fire":
 					return "The tinder catches in a bright ring of sparks. " + effect + "focus."
-				return ("You share crisp orchard fruit from the high boughs. " if f.kind == "tree" else "You shelter beneath the canvas out of the wind. ") + effect + "HP."
+				if f.kind == "tree":
+					var cure_note := " The sharp citrus peel purges poison." if cured else ""
+					return "You share crisp orchard fruit from the high boughs. " + effect + "HP." + cure_note
+				var die_note := " Rested travelers recover a Hit Die." if dice_restored else ""
+				return "You shelter beneath the canvas out of the wind. " + effect + "HP." + die_note
 	return ""

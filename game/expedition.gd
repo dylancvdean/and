@@ -318,7 +318,7 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 			s = result.state
 			outcome = result.outcome
 		else:
-			outcome = Objects.resolve(s,item,op)
+			outcome = Objects.resolve(s,item,op,actor,rng)
 		var line := "%s: %s · %s\nTable: %s" % [s.party[actor].name,op.capitalize(),item.label,outcome]
 		if outcome and request:
 			line = "%s: %s\nTable: %s" % [s.party[actor].name,request,outcome]
@@ -440,28 +440,40 @@ static func push_entry(s: Dictionary, text: String) -> bool:
 
 func ai_turn(s, actor: String) -> bool:
 	var pc = s.party[actor]
+	var move_note := ""
+	var plan := {"move": -1, "op": "", "say": "I'll stay close."}
+	if s.combat:
+		plan = Party.plan_ai_turn(s, actor)
+		if plan.move >= 0:
+			var moved := Party.move(s, actor, plan.move, rng)
+			if moved:
+				move_note = moved.outcome + " "
 	var choices := Party.actions(s,actor)
 	if not s.combat:
 		choices = ["follow","scout"]
 	if choices.is_empty():
 		return false
-	var op: String = "attack" if "attack" in choices else choices[0]
-	var speech := "I'll stay close."
+	var op: String = plan.op if plan.op in choices else ("attack" if "attack" in choices else choices[0])
+	var speech: String = plan.say
 	if director.models:
-		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Advance when too far away, attack when in reach. Only flee in danger of defeat. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
+		var intent := Party.foe_intent(s) if s.combat else {}
+		var tactical := "Flanking: %s, Cover: %s, Foe intent: %s, Suggested: %s" % [
+			Party.flanking(s,actor), Party.has_cover(s,int(pc.at)), intent.get("title","none"), op]
+		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Stabilize downed allies, flank or use cover, and counter telegraphed enemy moves. Only flee in danger of defeat. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
 Adventurer: %s
 Choices: %s
+Tactics: %s
 Scene: %s
 Combat: %s
 Distance: %d, range: %d
-Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name + " " + s.get("guide",""), JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
+Recent events: %s""" % [JSON.stringify(pc), choices, tactical, World.public_view(s).name + " " + s.get("guide",""), JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
 		if proposal.get("op") in choices:
 			op = proposal.op
 		if Reach.text_ok(proposal.get("say"),200):
 			speech = proposal.say.split("\n")[0]
 	var outcome := ""
 	if s.combat:
-		outcome = Party.resolve(s,actor,op,rng)
+		outcome = move_note + Party.resolve(s,actor,op,rng)
 	else:
 		var exits: Dictionary = World.public_view(s).exits
 		var destination: int = exits.values()[0] if op == "scout" and exits else s.at

@@ -26,7 +26,8 @@ func _initialize():
 	assert(_shove_mark_and_spells())
 	assert(_stabilize_and_dying_flow())
 	assert(_enemy_archetypes_and_atmosphere())
-	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes and atmosphere")
+	assert(_intents_consumables_ai_and_landmarks())
+	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
 	quit()
 
 func _advantage_and_death_saves() -> bool:
@@ -169,4 +170,75 @@ func _enemy_archetypes_and_atmosphere() -> bool:
 		var phase := World.atmosphere(t)
 		seen[phase.id] = phase.label
 	assert(seen.size() == 4)
+	return true
+
+func _intents_consumables_ai_and_landmarks() -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2027
+	# 1. Foe intents & bloodied state
+	var s := _state(["Guardian", "Healer", "Mage"])
+	s.world = {"id": "quay"}
+	assert(Party.resolve(s, "p1", "challenge", rng))
+	var intent := Party.foe_intent(s, "@foe")
+	assert(intent.title == "Tidal Slam" and not intent.bloodied)
+	s.combat.hp = 1
+	var bloodied_intent := Party.foe_intent(s, "@foe")
+	assert(bloodied_intent.bloodied and "Bloodied" in bloodied_intent.detail)
+	# 2. Tactical AI planner: downed ally -> stabilize; cornered ranged -> disengage; healthy Healer -> bless
+	s.combat.hp = s.combat.max_hp
+	s.combat.initiative = {"p1": 20, "p2": 18, "p3": 16, "@foe": 4}
+	s.combat.order = ["p1", "p2", "p3", "@foe"]
+	s.combat.index = 1
+	s.combat.at = 10
+	s.party.p1.at = 56
+	s.party.p1.hp = 0
+	s.party.p2.at = 57
+	var plan := Party.plan_ai_turn(s, "p2")
+	assert(plan.op == "stabilize")
+	# Cornered Mage next to foe chooses disengage (or smoke if carried)
+	s.party.p1.hp = s.party.p1.max_hp
+	s.combat.index = 2
+	s.combat.at = 27
+	s.party.p3.at = 26
+	var mage_plan := Party.plan_ai_turn(s, "p3")
+	assert(mage_plan.op == "disengage")
+	# 3. Antitoxin & Smoke vial consumables
+	s.party.p3.inventory.append(Party.ANTITOXIN)
+	s.party.p3.inventory.append(Party.SMOKE)
+	s.party.p3.conditions.append("Poisoned")
+	assert("antitoxin" in Party.actions(s, "p3") and "smoke" in Party.actions(s, "p3"))
+	var smoke_log := Party.resolve(s, "p3", "smoke", rng)
+	assert("smoke vial" in smoke_log and "Warded & Disengaged" in smoke_log and "Disengaged" in s.party.p3.conditions)
+	assert(Party.valid(s))
+	s.combat.index = 2
+	var anti_log := Party.resolve(s, "p3", "antitoxin", rng)
+	assert("antitoxin" in anti_log and "Poisoned" not in s.party.p3.conditions)
+	assert(Party.valid(s))
+	# 4. Skill-checked landmarks & field loot
+	var ls := _state(["Guardian", "Mage"])
+	ls.party.p1.conditions.append("Poisoned")
+	ls.party.p1.hit_dice = 0
+	ls.residents = {"keeper": {"name": "Iona Reed", "goal": "Keep the tide channel open."}}
+	ls.world = {
+		"id": "court",
+		"places": {
+			"court": {
+				"features": [
+					{"kind": "cache", "at": 108, "used": false},
+					{"kind": "tree", "at": 109, "used": false},
+					{"kind": "tent", "at": 110, "used": false},
+					{"kind": "ruin", "at": 111, "used": false}
+				]
+			}
+		}
+	}
+	var cache_res := Sites.resolve(ls, {"at": 108}, "search", "p1", rng)
+	assert("antitoxin" in cache_res.to_lower() and Party.ANTITOXIN in ls.party.p1.inventory)
+	var tree_res := Sites.resolve(ls, {"at": 109}, "gather", "p1", rng)
+	assert("poison" in tree_res.to_lower() and "Poisoned" not in ls.party.p1.conditions)
+	var tent_res := Sites.resolve(ls, {"at": 110}, "shelter", "p1", rng)
+	assert("Hit Die" in tent_res and ls.party.p1.hit_dice == 1)
+	var ruin_res := Sites.resolve(ls, {"at": 111}, "decipher", "p2", rng)
+	assert("Arcana" in ruin_res)
+	assert(Party.valid(ls))
 	return true

@@ -38,6 +38,8 @@ const HELP = {
 	"bless":"Spend a spell slot to grant allies +1d4 to attacks and saves.",
 	"frostbite":"Spend a spell slot for 2d6 cold damage and chill the foe.",
 	"mark":"Spend focus to mark a foe for +1d6 bonus weapon damage.",
+	"antitoxin":"Clear Poisoned/Frightened and restore 1d4 HP.",
+	"smoke":"Shatter a smoke vial to become Warded and Disengaged.",
 	"flee":"Retreat from the encounter."
 }
 const GOLD = Color("ffcf83")
@@ -467,7 +469,7 @@ func refresh_actions():
 	for op in actions:
 		var index := ops.get_child_count()
 		var key := str((index+1)%10) if index < 10 else ""
-		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn"}.get(op,op.capitalize())
+		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial"}.get(op,op.capitalize())
 		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),send.bind("/ai" if op == "ai" else "/op "+op))
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	glyph_button(tools,"center","Center","F","Zoom to your hero.",center_on.bind(snapshot.at))
@@ -1206,7 +1208,7 @@ func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, wi
 	hits.append({"rect":bounds,"cell":cell})
 	if minor and not show_labels and cell != hover and cell != snapshot.at:
 		return
-	if combat.is_empty() or (cell in foes and foes[cell].name == text):
+	if combat.is_empty() or (cell in foes and text.begins_with(foes[cell].name)):
 		labels.append({"cell":cell,"anchor":screen-Vector2(0,height)*map_scale,"text":text,"tint":tint})
 
 func free_label(anchor: Vector2, width: float) -> Rect2:
@@ -1504,8 +1506,12 @@ func draw_party():
 			occupied.append(Rect2(project(point-Vector2(14,50)),Vector2(30,54)*map_scale))
 	for foe in foes.values():
 		var p := map_pos(foe.at)
-		var active: bool = foe.get("id",focus) == focus
+		var fid: String = foe.get("id",focus)
+		var active: bool = fid == focus
+		var bloodied := PartyRules.foe_bloodied(snapshot, fid)
 		var tint := GOLD if active else Color("ffb294")
+		if bloodied:
+			draw_arc(p-Vector2(0,18), 26.0 + sin(clock * 4.5) * 2.0, 0, TAU, 24, Color("ff5c5c99"), 2.0, true)
 		diamond(p,WHITE if foe.at == hover else tint,0.8 if active else 0.65)
 		diamond(p,Color("352c37"),0.62 if active else 0.57)
 		if foe.get("id","") == "@echo":
@@ -1523,7 +1529,9 @@ func draw_party():
 		if active:
 			for side in [-1,1]:
 				draw_colored_polygon([p+Vector2(side*22,-20),p+Vector2(side*30,-25),p+Vector2(side*30,-15)],GOLD)
-		marker(foe.at,p,foe.name,tint,51,42)
+		var intent := PartyRules.foe_intent(snapshot, fid)
+		var label_text: String = foe.name + (" · " + intent.title if (active or foe.at == hover) and intent else "")
+		marker(foe.at,p,label_text,tint,51,42)
 
 const PANEL := Color("141a23")
 const LINE := Color("806a4a")
@@ -1574,9 +1582,13 @@ func draw_hud():
 		if foe_conds:
 			foe_line += "  [" + ", ".join(foe_conds) + "]"
 		label(Vector2(230,682),foe_line,14,WHITE,340)
+		var intent := PartyRules.foe_intent(snapshot, focus)
 		var distance: int = snapshot.get("distance",0)
 		var reach: int = snapshot.get("attack_range",1)
-		label(Vector2(575,682),"%d steps away    ·    Range %d" % [distance,reach],14,SEA if distance <= reach else GOLD)
+		var right_line := "%d steps · Range %d" % [distance,reach]
+		if intent:
+			right_line = "Next: %s (%s)" % [intent.title, intent.detail]
+		label(Vector2(555,682),right_line,13,Color("ffa397") if intent.get("bloodied",false) else (SEA if distance <= reach else GOLD),360)
 	else:
 		var goal := "Pearl in pack" if snapshot.inventory else "Survey %d/4" % world.get("scraps",0)
 		if story:

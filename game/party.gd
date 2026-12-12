@@ -42,6 +42,8 @@ const STORY_FOES = {
 }
 const TONIC = "Tonic"
 const DRAUGHT = "Focus draught"
+const ANTITOXIN = "Antitoxin"
+const SMOKE = "Smoke vial"
 const GEAR = {"Iron brooch":"+1 AC","Heart pendant":"+2 HP","Hawk ring":"+1 attack rolls"}
 const SUPPLIES = {"Field kit":[TONIC,DRAUGHT],"Medic kit":[TONIC,TONIC],"Mystic kit":[DRAUGHT,DRAUGHT]}
 const SPELLS = {
@@ -264,6 +266,44 @@ static func _clear_foe_effect(s: Dictionary, foe_id: String, effect: String):
 static func foe_trait(s: Dictionary, foe_id := "") -> String:
 	return _foe(s, foe_id).get("trait", "")
 
+static func foe_bloodied(s: Dictionary, foe_id := "") -> bool:
+	if not s.get("combat") is Dictionary or s.combat.is_empty():
+		return false
+	var id := foe_id if foe_id else focus(s)
+	var unit: Dictionary = s.combat if id == focus(s) else s.combat.other
+	if unit.is_empty():
+		return false
+	return int(unit.hp) * 2 <= int(unit.max_hp)
+
+static func foe_intent(s: Dictionary, foe_id := "") -> Dictionary:
+	if not s.get("combat") is Dictionary or s.combat.is_empty():
+		return {}
+	var id := foe_id if foe_id else focus(s)
+	var stats := _foe(s, id)
+	var bloodied := foe_bloodied(s, id)
+	var title := "Strike"
+	var detail := "Melee d%d+%d" % [int(stats.die), 2 if bloodied else 1]
+	match stats.get("effect", ""):
+		"frighten":
+			title = "Chill Gaze"
+			detail = "Melee · WIS DC 11 vs Fear"
+		"prone":
+			title = "Tidal Slam"
+			detail = "Melee · STR DC 12 vs Prone"
+		"poison":
+			title = "Venom Fang"
+			detail = "Melee · CON DC 12 vs Poison"
+		_:
+			if int(stats.get("range", 1)) > 1:
+				title = "Arcane Bolt"
+				detail = "Ranged (%d) · d%d+%d" % [int(stats.range), int(stats.die), 2 if bloodied else 1]
+			elif stats.get("trait", "") == "Skirmisher":
+				title = "Flanking Dart"
+				detail = "Fast (%d) · d%d+%d" % [int(stats.speed), int(stats.die), 2 if bloodied else 1]
+	if bloodied:
+		detail += " · Bloodied +1 dmg"
+	return {"title": title, "detail": detail, "bloodied": bloodied}
+
 static func has_cover(s: Dictionary, tile: int) -> bool:
 	if not s.get("scene") is Dictionary or not s.scene.get("rocks") is Array:
 		return false
@@ -321,6 +361,93 @@ static func _downed_adjacent(s: Dictionary, actor: String) -> String:
 		if gap >= 0 and gap <= 1:
 			return id
 	return ""
+
+static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
+	if s.get("combat", {}).is_empty() or current(s) != actor or actor not in s.party:
+		return {"move": -1, "op": "", "say": "I'll stay close."}
+	var pc: Dictionary = s.party[actor]
+	var move_tile := -1
+	var tiles := reachable(s, actor)
+	var threatened := threatened_by(s, int(pc.at)).size() > 0
+	var is_melee: bool = attack_range(s, actor) == 1
+	# 1. Consider moving adjacent to a downed ally if not already adjacent
+	var downed_id := ""
+	var ids: Array = s.party.keys()
+	ids.sort()
+	for id in ids:
+		if id != actor and s.party[id].hp <= 0:
+			downed_id = id
+			break
+	if downed_id and _downed_adjacent(s, actor).is_empty() and not threatened:
+		for tile in tiles:
+			if Grid.path(s.scene, tile, int(s.party[downed_id].at)).size() - 1 == 1 and provokes_oa(s, actor, tile).is_empty():
+				move_tile = tile
+				break
+	# 2. Melee hero seeks flanking position without provoking OA
+	if move_tile < 0 and is_melee and not flanking(s, actor) and not threatened:
+		for tile in tiles:
+			if flanking(s, actor, tile) and provokes_oa(s, actor, tile).is_empty():
+				move_tile = tile
+				break
+	# 3. Ranged hero seeks half-cover tile within attack range without provoking OA
+	if move_tile < 0 and not is_melee and not threatened and not has_cover(s, int(pc.at)):
+		var reach := attack_range(s, actor)
+		for tile in tiles:
+			var gap := Grid.path(s.scene, tile, int(s.combat.at)).size() - 1
+			if gap > 1 and gap <= reach and has_cover(s, tile) and provokes_oa(s, actor, tile).is_empty():
+				move_tile = tile
+				break
+	# Evaluate best action from the planned position (using a lightweight copy if moving)
+	var sim := s
+	if move_tile >= 0:
+		sim = s.duplicate(true)
+		sim.party[actor].at = move_tile
+		sim.at = move_tile
+	var choices := actions(sim, actor)
+	if choices.is_empty():
+		return {"move": move_tile, "op": "", "say": "Holding position."}
+	var hurt_ally: bool = sim.party.values().any(func(p): return p.hp * 2 <= p.max_hp)
+	var frightened_party: bool = sim.party.values().any(func(p): return "Frightened" in p.conditions)
+	var healthy_foe: bool = int(sim.combat.hp) * 2 > int(sim.combat.max_hp)
+	if "stabilize" in choices:
+		return {"move": move_tile, "op": "stabilize", "say": "Hold on—I've got you!"}
+	if hurt_ally and "renew" in choices:
+		return {"move": move_tile, "op": "renew", "say": "Light mend your wounds!"}
+	if hurt_ally and "mend" in choices:
+		return {"move": move_tile, "op": "mend", "say": "Stay on your feet—I'll mend that."}
+	if "antitoxin" in choices and ("Poisoned" in pc.conditions or "Frightened" in pc.conditions):
+		return {"move": move_tile, "op": "antitoxin", "say": "Clearing my head with antitoxin."}
+	if "potion" in choices and pc.hp * 5 <= pc.max_hp * 2:
+		return {"move": move_tile, "op": "potion", "say": "Taking a tonic before this gets worse."}
+	if not is_melee and threatened:
+		if "smoke" in choices:
+			return {"move": move_tile, "op": "smoke", "say": "Dropping smoke—watch your flank!"}
+		if "disengage" in choices:
+			return {"move": move_tile, "op": "disengage", "say": "Too close—slipping back!"}
+	if "bless" in choices and int(sim.combat.round) == 1:
+		return {"move": move_tile, "op": "bless", "say": "Steady hands—blessing on the company."}
+	if "rally" in choices and (hurt_ally or frightened_party):
+		return {"move": move_tile, "op": "rally", "say": "On me! Hold the line!"}
+	if "mark" in choices and healthy_foe:
+		return {"move": move_tile, "op": "mark", "say": "Target marked—every shot counts now."}
+	if "frostbite" in choices and healthy_foe and "Chilled" not in foe_effects(sim):
+		return {"move": move_tile, "op": "frostbite", "say": "Let's chill its stride!"}
+	if "ward" in choices and hurt_ally:
+		return {"move": move_tile, "op": "ward", "say": "Weaving a ward—brace for the blow!"}
+	if "volley" in choices:
+		return {"move": move_tile, "op": "volley", "say": "Loose!"}
+	if "burst" in choices:
+		return {"move": move_tile, "op": "burst", "say": "Shield your eyes!"}
+	if "shimmer" in choices:
+		return {"move": move_tile, "op": "shimmer", "say": "Starlight never misses."}
+	if "shove" in choices and flanking(sim, actor) and healthy_foe:
+		return {"move": move_tile, "op": "shove", "say": "Knock it off balance!"}
+	if "attack" in choices:
+		var line := "Striking from the flank!" if flanking(sim, actor) else ("Taking aim from cover." if has_cover(sim, int(sim.party[actor].at)) else "Engaging the foe!")
+		return {"move": move_tile, "op": "attack", "say": line}
+	if "advance" in choices:
+		return {"move": move_tile, "op": "advance", "say": "Closing the distance!"}
+	return {"move": move_tile, "op": choices[0], "say": "Standing guard."}
 
 # Allies can pass one another on the narrow causeway, but cannot share a
 # destination. Living foes block every step of a movement path.
@@ -460,6 +587,10 @@ static func actions(s: Dictionary, actor: String) -> Array:
 		ops.append("potion")
 	if member.focus < member.max_focus and DRAUGHT in member.inventory:
 		ops.append("draught")
+	if ANTITOXIN in member.inventory and ("Poisoned" in member.conditions or "Frightened" in member.conditions or member.hp < member.max_hp):
+		ops.append("antitoxin")
+	if not s.combat.is_empty() and SMOKE in member.inventory and ("Warded" not in member.conditions or "Disengaged" not in member.conditions):
+		ops.append("smoke")
 	return ops
 
 # The authority calls this on its uncommitted copy. Reject before consuming RNG.
@@ -497,6 +628,22 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			member.inventory.erase(TONIC)
 			var recovered := _heal(member, Rules.roll(rng, 2, 4) + 2)
 			log.append("%s drinks a tonic and recovers %d HP." % [member.name, recovered])
+		"antitoxin":
+			member.inventory.erase(ANTITOXIN)
+			var cleared := []
+			for bad in ["Poisoned", "Frightened"]:
+				if bad in member.conditions:
+					member.conditions.erase(bad)
+					cleared.append(bad.to_lower())
+			var recovered := _heal(member, Rules.roll(rng, 1, 4))
+			var cured_note := " clearing " + " and ".join(cleared) if cleared else ""
+			log.append("%s takes an antitoxin%s and recovers %d HP." % [member.name, cured_note, recovered])
+		"smoke":
+			member.inventory.erase(SMOKE)
+			for buff in ["Warded", "Disengaged"]:
+				if buff not in member.conditions:
+					member.conditions.append(buff)
+			log.append("%s shatters a smoke vial! Obscured (Warded & Disengaged)." % member.name)
 		"flee":
 			_end(s)
 			return "The party retreats." if s.has("story") else "The party escapes into the mist."
@@ -893,7 +1040,10 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var cover := dist > 1 and has_cover(s, int(victim.at))
 	if cover:
 		target_ac += 2
-	var hit := Rules.strike(rng, 3 + _adjust(s), target_ac, foe_stats.die, 1, dis, adv)
+	var bonus_dmg := 2 if foe_bloodied(s, foe_id) else 1
+	var hit := Rules.strike(rng, 3 + _adjust(s), target_ac, foe_stats.die, bonus_dmg, dis, adv)
+	if foe_bloodied(s, foe_id):
+		hit.report += " · Bloodied +1 dmg"
 	if cover:
 		hit.report += " · Half cover +2 AC"
 	if hit.hit and "Warded" in victim.conditions:
@@ -1003,13 +1153,15 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	var worn := [p.build.gear] if p.has("build") else []
 	if not p.get("inventory") is Array or not p.get("equipment") in [worn,worn+[charm]]:
 		return false
-	if not p.inventory.all(func(item): return item in [TONIC,DRAUGHT,charm]):
+	if not p.inventory.all(func(item): return item in [TONIC,DRAUGHT,ANTITOXIN,SMOKE,charm]):
 		return false
 	var wins := int(p.xp / 300)
 	var supplies: Array = SUPPLIES[p.build.kit] if p.has("build") else [TONIC]
 	return p.inventory.count(charm) + p.equipment.count(charm) <= wins \
 		and p.inventory.count(TONIC) <= wins + supplies.count(TONIC) \
-		and p.inventory.count(DRAUGHT) <= supplies.count(DRAUGHT)
+		and p.inventory.count(DRAUGHT) <= supplies.count(DRAUGHT) \
+		and p.inventory.count(ANTITOXIN) <= 4 \
+		and p.inventory.count(SMOKE) <= 4
 
 static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var id = unit.get("id")

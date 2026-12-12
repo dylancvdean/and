@@ -179,7 +179,7 @@ func party():
 			note(m.background,GOLD,14,card)
 		if m.get("bio",""):
 			note(m.bio,WHITE,15,card)
-		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus],WHITE,14,card)
+		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus   •   Atk %+d (d%d)" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus,Party.attack_bonus(m),Party.STATS[m.role].weapon],WHITE,14,card)
 		if m.has("abilities"):
 			var scores := []
 			for key in ["str","dex","con","int","wis","cha"]:
@@ -198,9 +198,10 @@ func party():
 		if id == actor:
 			var controls := HFlowContainer.new()
 			card.add_child(controls)
-			for op in ["equip","unequip","potion","draught","rest","short_rest"]:
+			for op in ["equip","unequip","potion","draught","antitoxin","smoke","rest","short_rest"]:
 				if op in snapshot.actions:
-					action(controls,"Drink tonic" if op=="potion" else op.capitalize(),submit.bind("/op "+op))
+					var caption: String = {"potion":"Drink tonic","antitoxin":"Take antitoxin","smoke":"Smoke vial"}.get(op,op.capitalize())
+					action(controls,caption,submit.bind("/op "+op))
 
 func region():
 	var world = snapshot.world
