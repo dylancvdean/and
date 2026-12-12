@@ -8,9 +8,12 @@ const FOE = "@foe"
 const ECHO = "@echo"
 const ECHO_STATS = {"name":"Salt echo", "hp":6, "ac":10, "die":4, "dex":2}
 const SPEED = 6
-const RANGE = {"Guardian":1, "Healer":4, "Mage":6}
-const ROLES = ["Guardian", "Mage", "Healer"]
+const RANGE = {"Guardian":1, "Healer":4, "Mage":6, "Ranger":7}
+const ROLES = ["Guardian", "Mage", "Healer", "Ranger"]
 const STATS = {
+	"Ranger": {"hp":12, "gain":8, "ac":14, "die":10, "skill":"volley",
+		"array":[12,15,14,8,13,10], "boosts":{"dex":2, "wis":1},
+		"skills":["stealth","survival"], "saves":["str","dex"], "primary":"dex"},
 	"Guardian": {"hp":13, "gain":9, "ac":16, "die":10, "skill":"rally",
 		"array":[15,12,14,8,13,10], "boosts":{"str":1, "con":2},
 		"skills":["athletics","survival"], "saves":["str","con"], "primary":"str"},
@@ -35,6 +38,11 @@ const STORY_FOES = {
 	"frost":{"court":"Rime wolf","quay":"Glacier lynx","archive":"Ice warden","fen":"Winter viper","echo":"Snow owl"}
 }
 const TONIC = "Tonic"
+const DRAUGHT = "Focus draught"
+const GEAR = {"Iron brooch":"+1 AC","Heart pendant":"+2 HP","Hawk ring":"+1 attack rolls"}
+const SUPPLIES = {"Field kit":[TONIC,DRAUGHT],"Medic kit":[TONIC,TONIC],"Mystic kit":[DRAUGHT,DRAUGHT]}
+const SPELLS = {"shimmer":"3d4 + 3 damage in range","ward":"Halve each ally’s next hit","renew":"Heal weakest ally 2d8 + 2"}
+const SPELLBOOK = {"Mage":["shimmer","ward"],"Healer":["ward","renew"]}
 const ENCOUNTERS = {
 	"court": {"name":"Mist wisp", "hp":9, "ac":12, "die":4, "dex":1},
 	"quay": {"name":"Brine shade", "hp":13, "ac":13, "die":6, "dex":2},
@@ -86,7 +94,7 @@ static func _trained(role: String, background: String) -> Array:
 		skills.append(BACKGROUNDS[background])
 	return skills
 
-static func _bio_ok(text) -> bool:
+static func bio_ok(text) -> bool:
 	if not text is String or text.length() > 240 or "<|" in text or "|>" in text:
 		return false
 	for c in text:
@@ -98,7 +106,7 @@ static func customize(member: Dictionary, background: String, bio: String, appea
 	if member.get("role") not in ROLES or (background != "" and background not in BACKGROUNDS):
 		return false
 	var color := appearance.trim_prefix("#").to_lower()
-	if color.length() != 6 or not color.is_valid_html_color() or voice not in VOICES or not _bio_ok(bio):
+	if color.length() != 6 or not color.is_valid_html_color() or voice not in VOICES or not bio_ok(bio):
 		return false
 	member.background = background
 	member.bio = bio.strip_edges()
@@ -107,13 +115,47 @@ static func customize(member: Dictionary, background: String, bio: String, appea
 	member.voice = voice
 	return true
 
+static func prepared(member: Dictionary) -> Array:
+	if member.has("build"):
+		return member.build.spells
+	return {"Mage":["shimmer"],"Healer":["ward"]}.get(member.role,[])
+
+static func build_scores(role: String, build) -> Dictionary:
+	if not build is Dictionary or build.size() != 5 or not build.get("gear") in GEAR or not build.get("kit") in SUPPLIES:
+		return {}
+	var spells = build.get("spells")
+	if not spells is Array or spells.size() != (2 if role in SPELLBOOK else 0):
+		return {}
+	for spell in spells:
+		if spell not in SPELLS or spells.count(spell) != 1:
+			return {}
+	return Character.assigned(build.get("base"),build.get("dice"),STATS[role].boosts)
+
+static func health(role: String, level: int, abilities: Dictionary, gear: String) -> int:
+	var stats: Dictionary = STATS[role]
+	var standard := Character.scores(stats.array,stats.boosts)
+	var delta := Character.modifier(abilities,"con") - Character.modifier(standard,"con")
+	return maxi(1,stats.hp+delta) + (level-1)*maxi(1,stats.gain+delta) + (2 if gear == "Heart pendant" else 0)
+
+static func outfit(member: Dictionary, build) -> bool:
+	var abilities := build_scores(member.role,build)
+	if not abilities:
+		return false
+	member.build = build.duplicate(true)
+	member.abilities = abilities
+	member.inventory = SUPPLIES[build.kit].duplicate()
+	member.equipment = [build.gear]
+	member.max_hp = health(member.role,member.level,abilities,build.gear)
+	member.hp = member.max_hp
+	return true
+
 static func _add_sheet(member: Dictionary):
 	var stats: Dictionary = STATS[member.role]
 	member.abilities = Character.scores(stats.array, stats.boosts)
 	member.skills = _trained(member.role,member.get("background","") if member.get("background") is String else "")
 	member.saves = stats.saves.duplicate()
 	member.hit_dice = member.level
-	member.max_slots = Character.slots(member.level, member.role != "Guardian")
+	member.max_slots = Character.slots(member.level, member.role in SPELLBOOK)
 	member.slots = member.max_slots
 	member.conditions = []
 
@@ -139,8 +181,12 @@ static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberG
 static func _needs_rest(p: Dictionary) -> bool:
 	return p.hp < p.max_hp or p.focus < p.max_focus or p.hit_dice < p.level or p.slots < p.max_slots or not p.conditions.is_empty()
 
+static func attack_bonus(member: Dictionary) -> int:
+	var mod := Character.modifier(member.abilities,STATS[member.role].primary)
+	return mod + Character.proficiency(member.level) + int("Hawk ring" in member.equipment)
+
 static func armor(member: Dictionary) -> int:
-	return STATS[member.role].ac + (1 if CHARM in member.equipment or STORY_CHARM in member.equipment else 0)
+	return STATS[member.role].ac + int("Iron brooch" in member.equipment) + (1 if CHARM in member.equipment or STORY_CHARM in member.equipment else 0)
 
 static func current(s: Dictionary) -> String:
 	return "" if s.combat.is_empty() else s.combat.order[int(s.combat.index)]
@@ -271,17 +317,23 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append("advance")
 		ops.append("guard")
 		var wounded: bool = s.party.values().any(func(p): return p.hp < p.max_hp)
-		var usable: bool = (member.role != "Healer" or wounded) and (member.role != "Mage" or in_range)
+		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger"] or in_range)
 		if member.focus > 0 and usable:
 			ops.append(STATS[member.role].skill)
 		if member.slots > 0:
-			if member.role == "Mage" and in_range:
-				ops.append("shimmer")
-			elif member.role == "Healer" and s.party.values().any(func(p): return "Warded" not in p.conditions):
-				ops.append("ward")
+			for spell in prepared(member):
+				if spell == "shimmer" and not in_range:
+					continue
+				if spell == "ward" and not s.party.values().any(func(p): return "Warded" not in p.conditions):
+					continue
+				if spell == "renew" and not wounded:
+					continue
+				ops.append(spell)
 		ops.append("flee")
 	if member.hp < member.max_hp and TONIC in member.inventory:
 		ops.append("potion")
+	if member.focus < member.max_focus and DRAUGHT in member.inventory:
+		ops.append("draught")
 	return ops
 
 # The authority calls this on its uncommitted copy. Reject before consuming RNG.
@@ -311,6 +363,10 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			member.equipment.erase(_charm(s))
 			member.inventory.append(_charm(s))
 			return "%s puts the %s away." % [member.name,_charm(s).to_lower()]
+		"draught":
+			member.inventory.erase(DRAUGHT)
+			member.focus += 1
+			log.append("%s drinks a draught and restores 1 focus." % member.name)
 		"potion":
 			member.inventory.erase(TONIC)
 			var recovered := _heal(member, Rules.roll(rng, 2, 4) + 2)
@@ -323,8 +379,18 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			log.append("%s advances to tile %d." % [member.name,step.path.back()])
 		"attack":
 			var mod := Character.modifier(member.abilities, STATS[member.role].primary)
-			var hit := Rules.strike(rng, mod + Character.proficiency(member.level), _foe(s).ac + _adjust(s), 8, mod, "Poisoned" in member.conditions)
+			var hit := Rules.strike(rng, attack_bonus(member), _foe(s).ac + _adjust(s), 8, mod, "Poisoned" in member.conditions)
 			_apply_hit(member, s.combat, hit, log)
+		"renew":
+			Character.spend_slot(member)
+			var patient := _weakest(s.party)
+			var recovered := _heal(patient, Rules.roll(rng,2,8)+2)
+			log.append("%s renews %s for %d HP." % [member.name,patient.name,recovered])
+		"volley":
+			member.focus -= 1
+			var damage := maxi(1,Rules.roll(rng,2,6)+Character.modifier(member.abilities,"dex"))
+			s.combat.hp = maxi(0,s.combat.hp-damage)
+			log.append("%s strikes %s with a volley for %d damage." % [member.name,s.combat.name,damage])
 		"ward":
 			Character.spend_slot(member)
 			for ally in s.party.values():
@@ -541,9 +607,9 @@ static func _award(s: Dictionary):
 		p.xp += 300
 		p.hit_dice += Rules.level(p.xp) - p.level
 		p.level = Rules.level(p.xp)
-		p.max_slots = Character.slots(p.level, p.role != "Guardian")
+		p.max_slots = Character.slots(p.level, p.role in SPELLBOOK)
 		p.slots = p.max_slots
-		p.max_hp = STATS[p.role].hp + (p.level - 1) * STATS[p.role].gain
+		p.max_hp = health(p.role,p.level,p.abilities,p.get("build",{}).get("gear",""))
 		p.max_focus = p.level + 1
 		p.hp = p.max_hp
 		p.focus = p.max_focus
@@ -579,18 +645,20 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	var stats: Dictionary = STATS[p.role]
 	if not p.get("abilities") is Dictionary or p.abilities.size() != 6:
 		return false
-	var expected := Character.scores(stats.array, stats.boosts)
+	var expected := build_scores(p.role,p.build) if p.has("build") else Character.scores(stats.array,stats.boosts)
+	if not expected:
+		return false
 	for ability in expected:
 		if p.abilities.get(ability) != expected[ability]:
 			return false
 	var background = p.get("background","")
 	if background != "" and background not in BACKGROUNDS:
 		return false
-	if not _bio_ok(p.get("bio","")) or (p.has("background") and p.voice not in VOICES):
+	if not bio_ok(p.get("bio","")) or (p.has("background") and p.voice not in VOICES):
 		return false
 	if p.get("skills") != _trained(p.role,background) or p.get("saves") != stats.saves:
 		return false
-	var slots := Character.slots(level, p.role != "Guardian")
+	var slots := Character.slots(level, p.role in SPELLBOOK)
 	if p.get("max_slots") != slots or not _number(p.get("slots"), 0, slots) or not _number(p.get("hit_dice"), 0, level):
 		return false
 	if not p.get("conditions") is Array or p.conditions.size() > 2:
@@ -598,17 +666,21 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	for status in p.conditions:
 		if status not in ["Poisoned","Warded"] or p.conditions.count(status) != 1 or (status == "Warded" and not fighting):
 			return false
-	var max_hp: int = STATS[p.role].hp + (level - 1) * STATS[p.role].gain
+	var max_hp := health(p.role,level,p.abilities,p.get("build",{}).get("gear",""))
 	if p.get("level") != level or p.get("max_hp") != max_hp or p.get("max_focus") != level + 1:
 		return false
 	if not _number(p.get("hp"), 0 if fighting else 1, max_hp) or not _number(p.get("focus"), 0, level + 1):
 		return false
-	if not p.get("inventory") is Array or not p.get("equipment") in [[], [charm]]:
+	var worn := [p.build.gear] if p.has("build") else []
+	if not p.get("inventory") is Array or not p.get("equipment") in [worn,worn+[charm]]:
 		return false
-	if not p.inventory.all(func(item): return item in [TONIC, charm]):
+	if not p.inventory.all(func(item): return item in [TONIC,DRAUGHT,charm]):
 		return false
 	var wins := int(p.xp / 300)
-	return p.inventory.count(charm) + p.equipment.size() <= wins and p.inventory.count(TONIC) <= wins + 1
+	var supplies: Array = SUPPLIES[p.build.kit] if p.has("build") else [TONIC]
+	return p.inventory.count(charm) + p.equipment.count(charm) <= wins \
+		and p.inventory.count(TONIC) <= wins + supplies.count(TONIC) \
+		and p.inventory.count(DRAUGHT) <= supplies.count(DRAUGHT)
 
 static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var id = unit.get("id")

@@ -8,7 +8,7 @@ An experimental offline-first tabletop RPG built in Godot 4.7. Choose a starting
 
 On the development Mac, run `./play.sh` to start the shared MLX runtime for both Inkling models and open the title screen. Choose **New campaign**, **Resume campaign** or **Join a host**. For the previous live save, select **live** under Resume. Running the project directly from Godot offers scripted play and multiplayer joining without installing models.
 
-Open **New campaign** to choose a premise, edit it or start from scratch. **Draft with base model** generates a suggestion for review. **Build your party** sets backgrounds, appearance, voice and backstories. See the [campaign library and party guide](docs/campaigns.md).
+Open **New campaign** to choose a premise, edit it or start from scratch. **Draft with base model** generates a suggestion for review. In **Build your party**, create up to four adventurers. Roll and swap ability scores, choose classes, prepare spells and select starting equipment. Each character also has a background, appearance, voice and backstory. See the [campaign library and party guide](docs/campaigns.md).
 
 ![Campaign editor](docs/campaign.png)
 
@@ -31,7 +31,7 @@ Click a portrait to center on that character. **F** centers on your hero and **X
 
 ### Lantern Reach walkthrough
 
-1. Choose **New campaign**, name your Guardian, Mage or Healer and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
+1. Choose **New campaign**, name your Guardian, Mage, Healer or Ranger and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
 2. Click the pearl and choose **Inspect** or **Take pearl**. Your hero walks over and acts in one turn. Fit the pearl into the gate from **Party**, try a check at the gate or take the rope from the fishing wreck and rig the tide winch. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
 3. Use **Explore** once at each location for the survey. **Region** shows exits and your journal. Walk onto an exit and choose **Travel together**. Your party travels as a group.
 4. **Challenge** begins a local encounter. Move on teal tiles, then choose an action or describe one. Gold edges show positions in range. Manual movement preserves your action. Advance spends it. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.

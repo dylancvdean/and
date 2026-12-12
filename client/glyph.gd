@@ -8,7 +8,7 @@ const SHADE = Color("0f141d")
 const TONES = {
 	"challenge":"ee8a64","attack":"ff9466","advance":"e5b576","flee":"f19c85",
 	"guard":"99cff2","rally":"ecc779","mend":"82dfaa","potion":"f67e98",
-	"ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
+	"renew":"67efbd","draught":"70d5f4","volley":"ace178","ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
 	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5",
 	"rest":"abafff","short_rest":"ffb46e","pack":"f8bd70","light":"ffbf70"
 }
@@ -62,6 +62,10 @@ func portrait():
 			fill([Vector2(-14,-7),Vector2(1,-14),Vector2(14,-7)],coat.darkened(0.42))
 			stroke([Vector2(-19,-5),Vector2(0,-8),Vector2(19,-5)],BRASS,3)
 			gem(0,-10,5,IVORY)
+		"Ranger":
+			fill([Vector2(-15,-3),Vector2(-6,-20),Vector2(5,-16),Vector2(16,-4)],coat)
+			stroke([Vector2(-16,-3),Vector2(1,-7),Vector2(16,-4)],BRASS,3)
+			stroke([Vector2(-7,-6),Vector2(-14,-20)],IVORY,2)
 		_:
 			draw_arc(Vector2(0,-5),15,PI,TAU,24,BRASS,2,true)
 			stroke([Vector2(-11,8),Vector2(-11,-8),Vector2(0,-16),Vector2(11,-8),Vector2(11,8)],coat.lightened(0.22),5)
@@ -107,7 +111,11 @@ func icon():
 				var color := IVORY if x == 0 else ink
 				disk(x,y-2,5,color)
 				fill([Vector2(x-8,y+13),Vector2(x-5,y+5),Vector2(x,y+3),Vector2(x+6,y+5),Vector2(x+8,y+13)],color)
-		"potion","mend":
+		"volley":
+			for x in [-10,0,10]:
+				stroke([Vector2(x-4,13),Vector2(x+4,-11)],ink,2)
+				fill([Vector2(x+5,-16),Vector2(x-2,-7),Vector2(x+7,-5)],IVORY)
+		"potion","mend","draught","renew":
 			disk(0,5,11,ink)
 			disk(0,4,9,dim)
 			stroke([Vector2(-4,-5),Vector2(-4,-14),Vector2(4,-14),Vector2(4,-5)],ink,2)

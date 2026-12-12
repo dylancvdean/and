@@ -110,13 +110,15 @@ func open(which: String):
 		label("Reuse the same profile to reclaim your character.",389,15)
 		label("Use a trusted network. Traffic is unencrypted.",422,15,GOLD)
 		return
+	var settings_start := 0
 	if which == "new":
 		label("Save name",174)
 		input("slot",fresh_slot(),LEFT,208,436)
+		settings_start = fields.get_child_count()
 		label("Character",266)
-		label("Role",266,16,MUTED,302)
+		label("Class",266,16,MUTED,302)
 		input("hero","Rowan",LEFT,300,234,32)
-		choice("role",["Guardian","Mage","Healer"],302,300,190)
+		choice("role",Composer.Party.ROLES,302,300,190)
 		label("Campaign",358)
 		label("Difficulty",358,16,MUTED,302)
 		var templates := Composer.CLASSICS + Composer.Stories.TEMPLATES
@@ -141,12 +143,15 @@ func open(which: String):
 	var narration := choice("mode",["Scripted","Live models"],LEFT,563,436)
 	narration.select(1 if live else 0)
 	narration.set_item_disabled(1,not live)
+	label("Only the host runs inference." if live else "Use ./play.sh to enable live narration.",610,15)
 	if which == "new":
 		editor = Composer.new()
+		for widget in fields.get_children().slice(settings_start):
+			if widget not in [controls.hero,controls.role]:
+				editor.settings.append(widget)
 		fields.add_child(editor)
 		editor.build(controls,live)
 	queue_redraw()
-	label("Only the host runs inference." if live else "Use ./play.sh to enable live narration.",610,15)
 
 func fresh_slot() -> String:
 	var index := 1
@@ -207,16 +212,13 @@ func start():
 			if FileAccess.file_exists(Store.new(slot).path):
 				warning.text = "Choose a new save name or resume that campaign."
 				return
-			if not hero or ":" in hero or hero.to_lower() in ["keeper","table","dm"]:
-				warning.text = "Choose a different character name."
-				return
 			options.append_array(["--new","--slot="+slot,"--hero="+hero,"--role="+controls.role.text,"--difficulty="+controls.difficulty.text.to_lower()])
 			if editor.drafting:
 				return
 			var group := editor.lineup()
 			if not group:
 				editor.tabs(true)
-				warning.text = "Give everyone a unique name and limit each backstory to 240 characters."
+				warning.text = editor.problem
 				return
 			options.append("--lineup="+JSON.stringify(group))
 			if editor.classic():
@@ -244,7 +246,10 @@ func start():
 
 func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel") and page not in ["home","loading"]:
-		open("home")
+		if page == "new" and editor.party.visible:
+			editor.tabs(false)
+		else:
+			open("home")
 
 func _draw():
 	draw_rect(Rect2(0,0,1280,800),Color("10252c"))

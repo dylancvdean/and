@@ -7,7 +7,8 @@ const Speech = preload("res://client/speech.gd")
 const WHITE = Color("f4efda")
 const GOLD = Color("ffcf83")
 const SEA = Color("8de2cf")
-const ROLES = ["Guardian","Mage","Healer"]
+const Party = preload("res://game/party.gd")
+const ROLES = Party.ROLES
 
 var actor: String
 var snapshot: Dictionary
@@ -133,7 +134,7 @@ func party():
 				action(shared,item.use,submit.bind(item.command))
 	if not snapshot.combat and (snapshot.can_create or snapshot.can_recruit):
 		note("YOUR COMPANY", GOLD,14)
-		note("Guardians rally, Mages burst and Healers mend. Choose a name and role, then use an available action below.")
+		note("Choose a class and name. Guardians rally, Mages burst, Healers mend and Rangers volley.")
 		var line := row()
 		var name_box := LineEdit.new()
 		name_box.placeholder_text = "Character name"
@@ -189,13 +190,15 @@ func party():
 			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition],WHITE,14,card)
 			if m.has("skills"):
 				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15,card)
+		if Party.prepared(m):
+			note("Prepared   "+", ".join(Party.prepared(m)).capitalize(),GOLD,14,card)
 		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
 		var worn := ", ".join(m.equipment) if m.equipment else "None"
 		note("Pack   %s\nEquipped   %s" % [pack,worn],SEA,14,card)
 		if id == actor:
 			var controls := HFlowContainer.new()
 			card.add_child(controls)
-			for op in ["equip","unequip","potion","rest","short_rest"]:
+			for op in ["equip","unequip","potion","draught","rest","short_rest"]:
 				if op in snapshot.actions:
 					action(controls,"Drink tonic" if op=="potion" else op.capitalize(),submit.bind("/op "+op))
 

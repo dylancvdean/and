@@ -11,6 +11,9 @@ const History = preload("res://client/history.gd")
 const Speech = preload("res://client/speech.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
+	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
+	"volley":"Spend focus to deal 2d6 + DEX modifier damage.",
+	"draught":"Consume a draught to recover one focus.",
 	"challenge":"Start a turn-based encounter.",
 	"explore":"Look for a discovery in this location.",
 	"rest":"Recover health and focus.",
@@ -845,6 +848,9 @@ func person(p, coat, member := {}):
 			box(p+Vector2(-10,-43),20,6,Color("bbcdd5"))
 			box(p+Vector2(-2,-47),4,10,coat)
 			box(p+Vector2(-12,-22),5,10,Color("bbcdd5"))
+		"Ranger":
+			draw_colored_polygon([p+Vector2(-11,-33),p+Vector2(-3,-50),p+Vector2(11,-36)],coat.darkened(0.2))
+			draw_line(p+Vector2(-9,-36),p+Vector2(9,-40),GOLD,2)
 		"Healer":
 			draw_arc(p+Vector2(0,-35),12,PI,TAU,18,WHITE,4)
 			draw_circle(p+Vector2(-9,-40),3,GOLD)

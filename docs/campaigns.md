@@ -25,7 +25,30 @@ With live narration selected, the base model also sketches possible locations an
 
 ![Starting companions and backgrounds](roster.png)
 
-Choose the hero's name and role on the left. On **Build your party**, select a roster slot and configure its background, coat color, voice profile and short biography. To bring a companion, enable its checkbox and set a name and role. Up to three companions can join. Leave space for human players when hosting. Each backstory is public to the party and can contain up to 240 characters.
+Select **Fill party** for a hero and three AI companions. Click a portrait or card to edit that character. Uncheck **Include this AI companion** to leave a seat open for a friend or later recruit. Switching between **Campaign premise** and **Build your party** preserves the roster. Each character needs a distinct name. The coat, voice, background and public backstory (up to 240 characters) are saved per character.
+
+### Abilities and classes
+
+Start with the standard array or select **Roll 4d6**. Each of six rolls discards its lowest die. Hover over a base score to see the dice. **Roll active party** replaces the scores of everyone currently included. Rolls are unlimited before launch. **Auto-assign** rearranges the six scores by class priority. To assign them yourself, open one score and select the ability to swap with. Gold numbers show final scores and modifiers after class bonuses. Watch HP, initiative and attack bonuses update as you make changes.
+
+These four adventure classes use a limited set of 5e mechanics and original abilities. All start with two focus points.
+
+| Class | Main ability | Range in hexes | Focus ability |
+| --- | --- | --- | --- |
+| Guardian | STR | 1 | Rally restores party health and draws attention. |
+| Mage | INT | 6 | Burst deals magic damage with a Dexterity save for half. |
+| Healer | WIS | 4 | Mend restores health to the ally with the lowest fraction of HP. |
+| Ranger | DEX | 7 | Volley deals 2d6 plus the Dexterity modifier, minimum 1. |
+
+### Spells and equipment
+
+Mages and Healers prepare two spells. Uncheck one to select a replacement. **Shimmer** deals 3d4 + 3 damage in range. **Ward** halves the next hit on each ally. **Renew** restores 2d8 + 2 HP to the most wounded ally. Each cast consumes a slot. Level one casters start with two slots, replenished on a long rest.
+
+Choose an accessory that stays equipped alongside any earned charm. The iron brooch adds 1 AC, the heart pendant adds 2 maximum HP and the hawk ring adds 1 to attack rolls. The field kit holds one tonic and one focus draught. The medic kit has two tonics and the mystic kit has two draughts. Tonics restore 2d4 + 2 HP. Draughts recover one focus. Use them from the action bar when the corresponding resource is low.
+
+Existing characters keep their original stats, items and spells. Full customization applies to the starting roster. Later recruits use class defaults.
+
+### Backgrounds
 
 | Background | Additional trained skill |
 | --- | --- |

@@ -83,3 +83,41 @@ static func long_rest(member: Dictionary):
 	member.slots = member.max_slots
 	member.hit_dice = mini(member.level, member.hit_dice + maxi(1, floori(member.level / 2.0)))
 	member.conditions.clear()
+
+# Preserve each set of dice so the host can recompute all six totals after
+# assignment, including equal scores. An empty dice list uses the standard array.
+static func roll_abilities(rng: RandomNumberGenerator) -> Array:
+	var draws := []
+	for i in ABILITIES.size():
+		var dice := []
+		for j in 4:
+			dice.append(Rules.roll(rng,1,6))
+		draws.append(dice)
+	return draws
+
+static func kept(dice: Array) -> int:
+	return int(dice[0]+dice[1]+dice[2]+dice[3]-dice.min())
+
+static func assigned(values, dice, boosts: Dictionary) -> Dictionary:
+	if not values is Array or values.size() != 6 or not dice is Array:
+		return {}
+	var base := []
+	for value in values:
+		if typeof(value) not in [TYPE_INT,TYPE_FLOAT] or not (3 <= value and value <= 18) or int(value) != value:
+			return {}
+		base.append(int(value))
+	if dice.is_empty():
+		return scores(base,boosts)
+	if dice.size() != 6:
+		return {}
+	var result := {}
+	for i in 6:
+		if not dice[i] is Array or dice[i].size() != 4:
+			return {}
+		for die in dice[i]:
+			if typeof(die) not in [TYPE_INT,TYPE_FLOAT] or not (1 <= die and die <= 6) or int(die) != die:
+				return {}
+		if kept(dice[i]) != base[i]:
+			return {}
+		result[ABILITIES[i]] = base[i] + boosts.get(ABILITIES[i],0)
+	return result

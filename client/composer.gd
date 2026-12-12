@@ -27,7 +27,13 @@ var draft_button := Button.new()
 var use_button := Button.new()
 var roster := []
 var members := []
-var seat := OptionButton.new()
+const Glyph = preload("res://client/glyph.gd")
+const Character = Party.Character
+var settings := []
+var selected := 0
+var rng := RandomNumberGenerator.new()
+var original_fields := []
+var problem := ""
 var summary := Label.new()
 var drafting := false
 var current := -1
@@ -40,13 +46,13 @@ func put(control: Control,x,y,w,h,font:=17):
 	control.size = Vector2(w,h)
 	control.add_theme_font_size_override("font_size",font)
 	control.add_theme_color_override("font_color",Color("fff0d3"))
-	if control is BaseButton:
+	if control is BaseButton and not control is CheckBox:
 		Dashboard.skin(control)
 	if control is LineEdit or control is TextEdit:
 		control.add_theme_stylebox_override("normal",Dashboard.style(Color("19383d"),10))
 	return control
 
-func label(text,x,y,w,sz:=16):
+func label(text,x,y,w,sz:=16) -> Label:
 	var note := Label.new()
 	note.text = text
 	put(note,x,y,w,30,sz)
@@ -61,6 +67,16 @@ func button(control:Button,text,x,y,w,callback):
 func tabs(show_party:bool):
 	party_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("32716c") if show_party else Color("19383d")))
 	story_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("19383d") if show_party else Color("32716c")))
+	for control in settings:
+		control.visible = not show_party
+	for field in original_fields:
+		var parent = members[0] if show_party else field.parent
+		if field.control.get_parent() != parent:
+			field.control.reparent(parent,false)
+			field.control.position = field.at if show_party else field.origin
+			field.control.size = field.dimensions if show_party else field.size
+	if show_party:
+		update_roster()
 	party.visible = show_party
 	story.visible = not show_party
 
@@ -169,84 +185,267 @@ func accept():
 		use_button.disabled = true
 		describe()
 
+func small(text: String,x,y,w,callback) -> Button:
+	var control := Button.new()
+	put(control,x,y,w,34)
+	Dashboard.compact(control)
+	control.text = text
+	control.pressed.connect(callback)
+	return control
+
+func choice(options: Array,x,y,w) -> OptionButton:
+	var control := OptionButton.new()
+	put(control,x,y,w,36)
+	Dashboard.compact(control)
+	control.fit_to_longest_item = false
+	control.clip_text = true
+	for text in options:
+		control.add_item(text)
+	return control
+
 func build_party():
 	page = party
-	label("Starting roster",40,113,280)
-	put(seat,40,150,646,44)
+	# The roster occupies the campaign settings column while editing a party.
+	put(summary,-492,253,436,30,15)
+	small("Fill party",-492,604,210,fill_party)
+	small("Roll active party",-272,604,216,roll_party).tooltip_text = "Replace all active characters’ ability rolls."
 	for i in 4:
-		seat.add_item("Your adventurer" if not i else "Companion %d" % i)
-		var panel := Control.new()
-		party.add_child(panel)
-		panel.position = Vector2(40,209)
-		panel.size = Vector2(646,405)
-		panel.visible = i == 0
-		members.append(panel)
-		page = panel
-		var active := CheckBox.new()
-		put(active,0,0,610,38)
-		active.text = "Your hero    ·    Set name and role on the left" if not i else "Start with this AI companion"
-		active.button_pressed = i == 0
-		active.disabled = not i
-		var hero = setup.hero if not i else LineEdit.new()
-		var role = setup.role if not i else OptionButton.new()
-		if i:
-			put(hero,0,48,309,44)
-			hero.max_length = 32
-			hero.text = ["","Lark","Tess","Orin"][i]
-			put(role,328,48,318,44)
-			for r in Party.ROLES:
-				role.add_item(r)
-			role.select(i%3)
-		else:
-			label("Choose a background for one additional trained skill.",0,50,640)
-		label("Background    /    Trained skill",0,105,320)
-		var background := OptionButton.new()
-		put(background,0,141,310,44)
-		background.add_item("No background")
-		for key in Party.BACKGROUNDS:
-			background.add_item(key + "   ·   " + Party.BACKGROUNDS[key].capitalize())
-		label("Coat",328,105,120)
-		var coat := ColorPickerButton.new()
-		put(coat,328,141,105,44)
-		coat.edit_alpha = false
-		coat.color = Color(Party.PALETTE[i])
-		label("Voice",450,105,190)
-		var voice := OptionButton.new()
-		put(voice,450,141,196,44)
-		for n in 8:
-			voice.add_item("Profile %d" % (n+1))
-		voice.select(i)
-		label("Backstory    /    Shared with the table",0,204,600)
-		var bio := TextEdit.new()
-		put(bio,0,241,646,102)
-		bio.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-		bio.placeholder_text = "A promise, a secret ambition, a tie to another adventurer…  (240 characters)"
-		var stats = label("",0,356,646,16)
-		roster.append({"active":active,"hero":hero,"role":role,"background":background,"coat":coat,"voice":voice,"bio":bio,"stats":stats})
-		active.toggled.connect(func(_on): update_roster())
-		hero.text_changed.connect(func(_v): update_roster())
-		role.item_selected.connect(func(_v): update_roster())
-		seat.item_selected.connect(func(index): panel.visible = index == i)
+		build_member(i)
+	select_member(0)
+
+func build_member(i: int):
 	page = party
-	put(summary,40,623,646,88,16)
-	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label("Leave slots open for friends or companions you meet later.",40,727,646,15)
+	var y := 286+i*78
+	var portrait := Glyph.new()
+	put(portrait,-492,y,62,75)
+	portrait.pressed.connect(select_member.bind(i))
+	var card := small("",-425,y,369,select_member.bind(i))
+	card.size.y = 75
+	card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	card.clip_text = true
+	var panel := Control.new()
+	party.add_child(panel)
+	panel.position = Vector2(40,101)
+	panel.size = Vector2(646,686)
+	members.append(panel)
+	page = panel
+	var active := CheckBox.new()
+	put(active,0,0,330,31,15)
+	active.text = "Your adventurer" if not i else "Include this AI companion"
+	active.button_pressed = i == 0
+	active.disabled = not i
+	var stats := label("",320,0,326,15)
+	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label("Name",0,33,220,14)
+	label("Class",244,33,165,14)
+	label("Voice",425,33,140,14)
+	label("Coat",582,33,64,14)
+	var hero: LineEdit = setup.hero if not i else LineEdit.new()
+	var role: OptionButton = setup.role if not i else choice(Party.ROLES,244,63,171)
+	if i:
+		put(hero,0,63,234,40,16)
+		hero.max_length = 32
+		hero.text = ["","Lark","Tess","Orin"][i]
+		role.select(i)
+	else:
+		for field in [hero,role]:
+			original_fields.append({"control":field,"parent":field.get_parent(),"origin":field.position,"size":field.size,
+				"at":Vector2(0 if field == hero else 244,63),"dimensions":Vector2(234 if field == hero else 171,40)})
+	var voice := choice(Party.VOICES.map(func(n): return "Profile "+n.substr(7)),425,63,147)
+	voice.select(i)
+	var coat := ColorPickerButton.new()
+	put(coat,582,63,64,36)
+	coat.edit_alpha = false
+	coat.color = Color(Party.PALETTE[i])
+	var description := label("",0,107,646,14)
+	description.add_theme_color_override("font_color",GOLD)
+	label("Background",0,145,106,14)
+	var background := choice(["No background"]+Party.BACKGROUNDS.keys().map(func(k): return k+"  ·  "+Party.BACKGROUNDS[k].capitalize()),108,144,250)
+	var training := label("",368,145,278,14)
+	training.clip_text = true
+	var source := label("",0,197,212,15)
+	source.add_theme_color_override("font_color",GOLD)
+	small("Roll 4d6",221,194,128,roll_member.bind(i)).tooltip_text = "Roll six sets of four dice. Drop the lowest die in each set."
+	small("Auto-assign",358,194,134,optimize.bind(i))
+	small("Standard array",501,194,145,reset_scores.bind(i))
+	var scores := []
+	var results := []
+	var names := []
+	for n in 6:
+		var x := n*109
+		var heading := label("",x,234,100,14)
+		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		names.append(heading)
+		var score := choice([],x,266,100)
+		score.item_selected.connect(swap.bind(i,n))
+		scores.append(score)
+		var result := label("",x,305,100,18)
+		result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		result.add_theme_color_override("font_color",GOLD)
+		results.append(result)
+	label("Select a score to swap it. Hover for dice. Gold shows totals and modifiers.",0,337,646,14)
+	label("Equipped accessory",0,375,298,15)
+	label("Starting supplies",326,375,320,15)
+	var gear := choice(Party.GEAR.keys().map(func(k): return k+"   ·   "+Party.GEAR[k]),0,407,314)
+	var kits := []
+	for key in Party.SUPPLIES:
+		var items: Array = Party.SUPPLIES[key]
+		kits.append(key+"  ·  "+("2 × "+items[0] if items[0] == items[1] else " + ".join(items)))
+	var kit := choice(kits,326,407,320)
+	kit.tooltip_text = "Tonic restores 2d4 + 2 HP. Focus draught restores 1 focus."
+	var spells := []
+	var spell_title := label("",0,454,646,15)
+	for n in Party.SPELLS.size():
+		var spell := Party.SPELLS.keys()[n] as String
+		var control := small(spell.capitalize(),n*218,488,210,prepare.bind(i,spell))
+		control.tooltip_text = Party.SPELLS[spell]
+		spells.append(control)
+	var detail := label("",0,526,646,14)
+	detail.add_theme_color_override("font_color",GOLD)
+	label("Backstory    /    Shared with the table",0,567,646,15)
+	var bio := TextEdit.new()
+	put(bio,0,600,646,78,15)
+	bio.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	bio.placeholder_text = "A promise, a secret ambition, a tie to another adventurer…  (240 characters)"
+	var m := {"active":active,"hero":hero,"role":role,"background":background,"coat":coat,"voice":voice,"bio":bio,
+		"stats":stats,"card":card,"portrait":portrait,"description":description,"training":training,"source":source,
+		"scores":scores,"results":results,"names":names,"gear":gear,"kit":kit,"spells":spells,"spell_title":spell_title,
+		"detail":detail,"prepared":[],"base":[],"dice":[],"last_role":""}
+	roster.append(m)
+	active.toggled.connect(func(_on): update_roster())
+	hero.text_changed.connect(func(_v): update_roster())
+	coat.color_changed.connect(func(_v): update_roster())
+	for field in [role,background,gear,kit]:
+		field.item_selected.connect(func(_v): update_roster())
+
+func select_member(index:int):
+	selected = index
+	for i in members.size():
+		members[i].visible = i == index
 	update_roster()
 
+func fill_party():
+	for m in roster:
+		m.active.button_pressed = true
+
+func roll_party():
+	for i in roster.size():
+		if roster[i].active.button_pressed:
+			roll_member(i)
+
+func roll_member(i:int):
+	var m = roster[i]
+	m.dice = Character.roll_abilities(rng)
+	m.base = m.dice.map(Character.kept)
+	optimize(i)
+
+func reset_scores(i:int):
+	var m = roster[i]
+	m.dice = []
+	m.base = Party.STATS[m.role.text].array.duplicate()
+	update_roster()
+
+func optimize(i:int):
+	var m = roster[i]
+	var priorities: Array = Party.STATS[m.role.text].array
+	var order := range(6)
+	order.sort_custom(func(a,b): return m.base[a] > m.base[b])
+	var ranks := priorities.duplicate()
+	ranks.sort()
+	ranks.reverse()
+	var indices := priorities.map(func(v): return order[ranks.find(v)])
+	m.base = indices.map(func(n): return m.base[n])
+	if m.dice:
+		m.dice = indices.map(func(n): return m.dice[n])
+	update_roster()
+
+func swap(other:int,i:int,n:int):
+	var m = roster[i]
+	for values in [m.base,m.dice]:
+		if values:
+			var previous = values[n]
+			values[n] = values[other]
+			values[other] = previous
+	update_roster()
+
+func prepare(i:int,spell:String):
+	var m = roster[i]
+	if spell in m.prepared:
+		m.prepared.erase(spell)
+	elif m.prepared.size() < 2:
+		m.prepared.append(spell)
+	else:
+		return
+	update_roster()
+
+func loadout(m: Dictionary) -> Dictionary:
+	return {"base":m.base.duplicate(),"dice":m.dice.duplicate(true),"gear":Party.GEAR.keys()[m.gear.selected],
+		"kit":Party.SUPPLIES.keys()[m.kit.selected],"spells":m.prepared.duplicate()}
+
 func update_roster():
-	var group := []
+	var count := 0
 	for i in roster.size():
 		var m: Dictionary = roster[i]
-		seat.set_item_text(i,("Hero" if i==0 else "Companion %d" % i) + "    ·    " + (m.hero.text + "   /   " + m.role.text if m.active.button_pressed else "Open slot"))
-		if i:
-			m.active.text = "Joining your party    ·    AI companion" if m.active.button_pressed else "Include this AI companion"
-		var stats: Dictionary = Party.STATS[m.role.text]
-		m.stats.text = "%s   ·   %d HP   ·   AC %d   ·   %s" % [m.role.text,stats.hp,stats.ac,stats.skill.capitalize()]
-		if m.active.button_pressed:
-			group.append(m.hero.text + " (" + m.role.text + ")")
-	summary.text = "Party   %d / 4\n%s" % [group.size(),"    ·    ".join(group)]
+		var role: String = m.role.text
+		var stats: Dictionary = Party.STATS[role]
+		if role != m.last_role:
+			var use_default: bool = not m.last_role or (not m.dice and m.base == Party.STATS[m.last_role].array)
+			m.last_role = role
+			m.prepared = Party.SPELLBOOK.get(role,[]).duplicate()
+			if use_default:
+				m.base = stats.array.duplicate()
+		var build := loadout(m)
+		var abilities := Character.assigned(m.base,m.dice,stats.boosts)
+		var hp := Party.health(role,1,abilities,build.gear)
+		var ac := Party.armor({"role":role,"equipment":[build.gear]})
+		var joined: bool = m.active.button_pressed
+		count += int(joined)
+		var who := ("YOU" if not i else "AI") if joined else "OPEN"
+		var tint: Color = m.coat.color
+		m.portrait.member = {"appearance":tint.to_html(false),"role":role,"ai":i>0,"hp":hp,"max_hp":hp}
+		m.portrait.active = i == selected
+		m.portrait.modulate.a = 1.0 if joined else 0.45
+		m.portrait.queue_redraw()
+		m.card.text = "  %s    ·    %s    /    %s\n  AC %d    ·    %s    ·    %s" % [who,m.hero.text.left(18),role,ac,build.gear,build.kit]
+		m.card.add_theme_color_override("font_color",tint.lightened(0.4) if joined else Color("9aa7ae"))
+		m.card.get_theme_stylebox("normal").border_color = GOLD if i == selected else Color("625d52")
+		m.card.get_theme_stylebox("normal").bg_color = Color("344049") if i == selected else Color("202933")
+		if i != selected:
+			continue
+		m.stats.text = "%d HP    ·    AC %d    ·    Initiative %+d" % [hp,ac,Character.modifier(abilities,"dex")]
+		var attack := Party.attack_bonus({"role":role,"abilities":abilities,"level":1,"equipment":[build.gear]})
+		m.description.text = "%s    ·    Range %d    ·    %s attack %+d    ·    Saves  %s" % [stats.skill.capitalize(),Party.RANGE[role],stats.primary.to_upper(),attack," / ".join(stats.saves).to_upper()]
+		m.training.text = "Trained   "+", ".join(stats.skills).capitalize()
+		m.source.text = "4D6   /   DROP LOWEST" if m.dice else "STANDARD ARRAY"
+		for n in 6:
+			var ability: String = Character.ABILITIES[n]
+			var bonus: int = stats.boosts.get(ability,0)
+			m.names[n].text = ability.to_upper()+("  +%d" % bonus if bonus else "")
+			var score: OptionButton = m.scores[n]
+			score.clear()
+			for j in 6:
+				score.add_item("%d  ·  %s" % [m.base[j],Character.ABILITIES[j].to_upper()])
+			score.select(n)
+			score.tooltip_text = "Dice  "+str(m.dice[n])+"   Drop "+str(m.dice[n].min()) if m.dice else "Swap with another ability"
+			m.results[n].text = "%d  (%+d)" % [abilities[ability],Character.modifier(abilities,ability)]
+		var caster := role in Party.SPELLBOOK
+		m.spell_title.text = "Spells   %d / 2    ·    Uncheck to swap    ·    2 slots per long rest" % m.prepared.size() if caster else "Class ability    ·    2 focus per long rest"
+		for j in m.spells.size():
+			var control: Button = m.spells[j]
+			var spell: String = Party.SPELLS.keys()[j]
+			control.visible = caster
+			control.text = ("✓  " if spell in m.prepared else "") + spell.capitalize()
+			control.disabled = spell not in m.prepared and m.prepared.size() == 2
+			control.add_theme_color_override("font_color",MINT if spell in m.prepared else GOLD)
+		if caster:
+			m.detail.text = "   ·   ".join(m.prepared.map(func(k): return Party.SPELLS[k])) if m.prepared.size()==2 else "Choose another spell to complete this build."
+		else:
+			m.detail.text = "Rally heals each ally for 1d6 + 1 and draws the next attack." if role == "Guardian" else "Volley deals 2d6 + DEX modifier damage to a target in range."
+		m.detail.position.y = 526 if caster else 491
+	summary.text = "PARTY    %d / 4      ·      %d seats open" % [count,4-count]
 
 func lineup() -> Array:
+	update_roster()
 	var group := []
 	var names := ["table","dm","keeper","player"]
 	for m in roster:
@@ -254,9 +453,19 @@ func lineup() -> Array:
 			continue
 		var hero: String = m.hero.text.strip_edges()
 		var bio: String = m.bio.text.replace("\n"," ").strip_edges()
-		if not hero or hero.to_lower() in names or ":" in hero or bio.length() > 240:
+		if not hero or hero.to_lower() in names or ":" in hero:
+			problem = "Use a unique character name without a colon or a reserved speaker name."
+			select_member(roster.find(m))
+			return []
+		if not Party.bio_ok(bio):
+			problem = "Use up to 240 characters of plain text for "+hero+"’s backstory."
+			select_member(roster.find(m))
 			return []
 		names.append(hero.to_lower())
 		var bg: String = Party.BACKGROUNDS.keys()[m.background.selected-1] if m.background.selected else ""
-		group.append({"name":hero,"role":m.role.text,"background":bg,"bio":bio,"appearance":m.coat.color.to_html(false),"voice":"profile%d" % (m.voice.selected+1)})
+		if not Party.build_scores(m.role.text,loadout(m)):
+			problem = "Prepare two different spells for "+hero+"."
+			select_member(roster.find(m))
+			return []
+		group.append({"build":loadout(m),"name":hero,"role":m.role.text,"background":bg,"bio":bio,"appearance":m.coat.color.to_html(false),"voice":"profile%d" % (m.voice.selected+1)})
 	return group

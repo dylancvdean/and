@@ -24,6 +24,7 @@ func _initialize():
 	assert(Party.create("Name", "unknown", true).is_empty())
 	assert(_validation())
 	assert(_characters())
+	assert(_builds())
 	assert(_spells())
 	assert(_abilities())
 	assert(_movement())
@@ -33,6 +34,69 @@ func _initialize():
 	assert(_rescue())
 	print("PASS party, movement, initiative, targets, abilities, saves, conditions, spells, rests, validation, deterministic reload, progression and loot")
 	quit()
+
+func _builds():
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 872
+	assert(Character.kept([2,6,2,4]) == 12)
+	var dice := Character.roll_abilities(rng)
+	rng.seed = 872
+	assert(dice == Character.roll_abilities(rng))
+	var build := {"dice":dice,"base":dice.map(Character.kept),"gear":"Heart pendant","kit":"Mystic kit","spells":["renew","ward"]}
+	var s := _state(2)
+	var mage = s.party.p2
+	assert(Party.outfit(mage,JSON.parse_string(JSON.stringify(build))))
+	assert(Party.valid(s) and mage.inventory == [Party.DRAUGHT, Party.DRAUGHT])
+	assert(mage.max_hp == Party.STATS.Mage.die + Character.modifier(mage.abilities,"con") + 2)
+	assert(Party.armor(mage) == 12)
+	var max_hp: int = mage.max_hp
+	for patch in [{"spells":["renew","renew"]},{"spells":["renew","burst"]},{"spells":[]},{"gear":"Unknown"},{"kit":"Unknown"},{"base":[18,18,18,18,18,18]},{"dice":[]},{"dice":[[1]]}]:
+		var invalid := s.duplicate(true)
+		invalid.party.p2.build.merge(patch,true)
+		assert(not Party.valid(invalid))
+	var bad := s.duplicate(true)
+	bad.party.p2.build.dice[0][0] = 6.5
+	assert(not Party.valid(bad))
+	bad = s.duplicate(true)
+	bad.party.p2.abilities.con += 1
+	assert(not Party.valid(bad))
+	bad = s.duplicate(true)
+	bad.party.p2.inventory.append(Party.TONIC)
+	assert(not Party.valid(bad))
+	bad = s.duplicate(true)
+	bad.party.p2.equipment.append(Party.CHARM)
+	assert(not Party.valid(bad))
+	mage.focus = 1
+	assert(Party.resolve(s,"p2","draught",rng))
+	assert(mage.focus == 2 and mage.inventory.size() == 1 and Party.valid(s))
+	assert(not Party.resolve(s,"p2","draught",rng))
+	assert(Party.resolve(s,"p2","challenge",rng))
+	s.combat.order = ["p2","p1","@foe"]
+	s.combat.initiative = {"p2":15,"p1":10,"@foe":2}
+	s.combat.index = 0
+	s.combat.at = 16
+	s.party.p1.hp = 1
+	assert("shimmer" not in Party.actions(s,"p2"))
+	assert(Party.resolve(s,"p2","renew",rng))
+	assert(mage.slots == 1 and s.party.p1.hp > 1 and Party.valid(s))
+	Party._award(s)
+	assert(Party.valid(s) and mage.max_hp > max_hp and mage.level == 2)
+	assert(Party.resolve(s,"p2","equip",rng) and Party.valid(s))
+	assert(Party.armor(mage) == 13 and "Heart pendant" in mage.equipment)
+	assert(Party.resolve(s,"p2","unequip",rng) and Party.valid(s))
+	s = _state(1)
+	var ranger := Party.create("Fenn","Ranger",false)
+	s.party.p1 = ranger
+	var bonus := Party.attack_bonus(ranger)
+	assert(not Party.outfit(ranger,build))
+	build.merge({"gear":"Hawk ring","kit":"Medic kit","base":Party.STATS.Ranger.array,"dice":[],"spells":[]},true)
+	assert(Party.outfit(ranger,build) and Party.valid(s))
+	assert(Party.attack_bonus(ranger) == bonus+1 and ranger.max_slots == 0)
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.combat.at = 16
+	assert(Party.resolve(s,"p1","volley",rng))
+	assert(Party.valid(s) and (s.cleared or ranger.focus == 1))
+	return true
 
 func _characters():
 	var s := _state()

@@ -51,6 +51,8 @@ static func form_party(s:Dictionary,group) -> bool:
 		var id := "host" if i == 0 else "p" + str(i+1)
 		if not add_member(s,id,m.name,m.role,i>0) or not Party.customize(s.party[id],m.background,m.bio,m.appearance,m.voice):
 			return false
+		if m.has("build") and not Party.outfit(s.party[id],m.build):
+			return false
 		s.customized.append(id)
 	return true
 
