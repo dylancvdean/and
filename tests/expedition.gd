@@ -53,6 +53,10 @@ func run():
 	check(await game.ai_turn(s,"p2"),"Scout")
 	check((await game.turn(s,"host","/travel quay","",-1)).is_empty(),"Travel through closed gate")
 	await take("/voice profile3")
+	await take("walk",s.scene.keeper)
+	await take("Who are you?")
+	check(Campaign.snapshot(s,"host").npcs[0].met,"Keeper conversation")
+	check(not Campaign.snapshot(s,"p2").npcs[0].met,"Separate NPC memory")
 	await take("/op explore")
 	await take("walk",s.scene.relic)
 	await take("take pearl")
@@ -82,6 +86,20 @@ func run():
 			check(s.scene == quay and s.cleared,"Lost persistence")
 		if destination in ["archive","fen"]:
 			await take("/op explore")
+		if destination == "archive":
+			await take("walk",s.scene.keeper)
+			await take("/talk archivist")
+			await take("/op challenge")
+			var combat := Campaign.snapshot(s,"host")
+			check(combat.foes.size() == 2,"Expected paired encounter")
+			var other: String = combat.foes[1].id if combat.focus == combat.foes[0].id else combat.foes[0].id
+			await take("/target " + other)
+			check(Campaign.Party.focus(s) == other and Campaign.Party.current(s) == "host","Target selection ended turn")
+			await take("/op flee")
+		if destination == "court":
+			await take("walk",s.scene.keeper)
+			check(Campaign.snapshot(s,"host").npcs[0].met,"Forgot returning player")
+			await take("/talk keeper")
 	var rendered := Campaign.snapshot(s,"host")
 	check(rendered.world.scraps == 4 and rendered.world.visits == 2,"Region incomplete")
 	check(not rendered.summary.is_empty() and s.summarized > 0,"Compaction failed")

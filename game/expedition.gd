@@ -4,6 +4,7 @@ const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
+const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
 const Grid = preload("res://engine/grid.gd")
 const Director = preload("res://game/director.gd")
@@ -51,15 +52,22 @@ func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
 		s.difficulty = difficulty
 		s.customized = []
 		await World.initialize(s, director.models)
+	return upgrade(s)
+
+static func upgrade(s: Dictionary) -> bool:
+	if not Reach.valid(s) or s.version != 2:
+		return false
 	if not s.has("marks"):
 		s.marks = {}
 		s.bonds = {}
 		s.discretion = true
 	Party.upgrade(s)
-	if not s.has("survey"):
+	if not s.has("survey") or not s.has("residents"):
 		if not valid(s,true):
 			return false
-		Survey.initialize(s)
+		if not s.has("survey"):
+			Survey.initialize(s)
+		Residents.initialize(s)
 	return valid(s)
 
 static func valid(s, migrating := false) -> bool:
@@ -87,7 +95,7 @@ static func valid(s, migrating := false) -> bool:
 	for key in s.party:
 		if Grid.route(56,s.party[key].at,s.scene.rocks).is_empty():
 			return false
-	return migrating or Survey.valid(s)
+	return migrating or (Survey.valid(s) and Residents.valid(s))
 
 static func can_create(s, actor) -> bool:
 	var pc = s.party[actor]
@@ -99,6 +107,9 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.party = s.party
 	data.at = s.party[actor].at
 	data.combat = s.combat
+	data.foes = Party.foes(s)
+	data.focus = Party.focus(s)
+	data.npcs = Residents.public_view(s,actor)
 	data.current = Party.current(s)
 	data.reachable = Party.reachable(s,actor)
 	data.attack_range = Party.attack_range(s,actor)
@@ -144,6 +155,9 @@ static func add_member(s, key, name, role, ai) -> bool:
 	for other in s.party:
 		if other != key and s.party[other].name.to_lower() == name.to_lower():
 			return false
+	for resident in s.residents.values():
+		if resident.name.to_lower() == name.to_lower():
+			return false
 	member.at = s.party[key].at if key in s.party else s.at
 	s.party[key] = member
 	return true
@@ -157,6 +171,9 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		if s.at == s.survey.props[s.world.id].at:
 			return Survey.public_view(s).objective
 	match parts[0]:
+		"/target":
+			if parts.size() == 2 and parts[1] != Party.focus(s) and Party.target(s,actor,parts[1]):
+				return "%s focuses on %s." % [s.party[actor].name,s.combat.name]
 		"/create", "/recruit":
 			var recruit := parts[0] == "/recruit"
 			if parts.size() != 3 or s.combat or (recruit and s.party.size() >= 4):
@@ -218,6 +235,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		path = move.path
 		outcome = move.outcome
 		action = "Walk to tile " + str(tile)
+	elif action.begins_with("/talk "):
+		return await converse(s,actor,action.trim_prefix("/talk "),"Hello")
 	elif action.begins_with("/"):
 		outcome = await command(s,actor,action)
 		action = ""
@@ -226,6 +245,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		var choices: Array = public.actions
 		var tools := {}
 		if not s.combat:
+			for npc in public.npcs:
+				tools["walk_to_" + npc.id] = npc.at
 			for prop in public.survey.props:
 				tools["walk_to_" + prop.label.to_snake_case()] = prop.at
 			for key in public.world.exits:
@@ -236,7 +257,10 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 				if not s.open and not s.inventory:
 					tools.walk_to_pearl = s.scene.relic
 			choices.append_array(tools.keys())
+		var present: bool = not s.combat and s.at == s.scene.keeper
 		var op: String = await director.interpret(s,action,target,choices)
+		if present and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
+			return await converse(s,actor,public.npcs[0].id,action)
 		var success := true
 		if op in tools:
 			return await turn(original,actor,action,target,tools[op])
@@ -272,6 +296,15 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	if not push_entry(s,entry):
 		return {}
 	return {"state":s,"path":path}
+
+func converse(s: Dictionary, actor: String, id: String, action: String) -> Dictionary:
+	var reply := await Residents.talk(s,actor,id,action,director.models)
+	if not reply:
+		return {}
+	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,s.residents[id].name,reply]
+	if not push_entry(s,line):
+		return {}
+	return {"state":s,"path":[]}
 
 static func push_entry(s: Dictionary, text: String) -> bool:
 	if not Reach.text_ok(text,3000):

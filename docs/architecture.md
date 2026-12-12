@@ -30,7 +30,7 @@ Each save includes a versioned snapshot with per-location data, party sheets, ac
 
 ## Remaining milestones
 
-1. Extend the rules fixtures to licensed full classes, spell lists and campaigns beyond the four encounter templates. Expand grid combat with reactions, multiple foes, line of sight, death saves and encounter balance tests.
+1. Extend the rules fixtures to licensed full classes, spell lists and campaigns beyond the four encounter templates. Expand grid combat beyond two foes and add reactions, line of sight, death saves and more encounter balance tests.
 2. Generalize the fixed four-site graph and 8×8 adapter, use layered modular art and audio assets, and provide content tooling with export validation. Preserve old snapshots with explicit migrations.
 3. Add encrypted authenticated transport, seat recovery, host controls and contention handling before public Internet play. Verify join and restore behavior under dropped packets and interrupted saves.
 4. Benchmark real Vulkan weights on a 16 GB RX 7800 XT. Test latency, sampling fidelity and peak memory before publishing profiles. Add richer model selection, KV reuse and a hardware-aware work queue.

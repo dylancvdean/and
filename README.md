@@ -6,27 +6,35 @@ An experimental, offline-first RPG built in Godot 4.7. Lead up to four adventure
 
 ## Play
 
-On the development Mac, run `./play.sh`. It launches both Inkling models on MLX and resumes the **live** campaign. The two checkpoints share a runtime. Brazier is unnecessary. Opening project.godot directly runs the **demo** campaign with scripted actions, no model installation and no generative dialogue.
+On the development Mac, run `./play.sh` to start the shared MLX runtime for both Inkling models and open the title screen. Choose **New campaign**, **Resume campaign** or **Join a host**. For the previous live save, select **live** under Resume. Running the project directly from Godot offers scripted play and multiplayer joining without installing models.
+
+![Lantern Reach title screen](docs/landing.png)
 
 For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT to the executable path if Godot is outside /Applications. Allow about 40 GB for weights plus the environment and working memory.
 
 ```sh
 ./setup.sh
-./play.sh --slot=firstJourney
+./play.sh
 ```
 
 The setup script creates an isolated Python 3.13 environment and downloads the pinned checkpoints. Subsequent play is offline. Use a new slot name to begin again. On the 128 GB M4 Max, the launcher permits two resident models, with an estimated budget of 80% of Metal's recommended working set. Set SLOTS=1 to force eviction or BUDGET_GIB to constrain the model estimate. These settings do not cap total system RAM. A single model must still fit. The [GGUF adapter](docs/gguf.md) is an alternative for llama.cpp and Vulkan, pending real AMD hardware validation.
 
 ### First journey
 
-1. Open **Party** to customize your default Guardian or choose Mage or Healer. Recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
+1. Choose **New campaign**, name your Guardian, Mage or Healer and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
 2. Click the glowing pearl, take it, approach the gate and open it. You can also attempt a check at the gate. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
 3. Use **Explore** once at each location for the survey. **Region** shows exits and your journal. Walk onto an exit and choose **Travel together**. Your party travels as a group.
 4. **Challenge** begins a local encounter. Move on teal tiles, then choose an action or describe one. Gold edges show positions in range. Manual movement preserves your action. Advance spends it. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.
 5. Listen at the signal mast to start [Neri’s rescue](docs/survey.md). Choose a crew, find a chart and decide how the valley will remember the rescue.
 6. Search **History** for earlier events. In single-player Creative Mode, [continue from a checkpoint](docs/history.md) in a new save.
 
+Walk up to [each location’s resident](docs/residents.md) and ask a question. Try “What does the pearl do?” with Iona Reed. Each resident remembers your adventurer separately. In the archive and fen, click either opponent to change targets without spending your action.
+
+Use **Menu** to switch campaigns. For direct launch, `./play.sh --slot=firstJourney` opens or creates that slot with a default character on first use.
+
 ### Hosting
+
+Select **Host on LAN** when creating or resuming a campaign. Friends can use **Join a host** with your LAN address and UDP port 7134. Use a trusted network and keep the same player profile to reconnect.
 
 Choose one host command. The server owns inference, rules, saves and world simulation. A client needs only Godot and this project, including any custom assets.
 

@@ -170,7 +170,17 @@ func region():
 	note(world.name,GOLD,22)
 	note(world.premise)
 	note("Survey scraps   %d/4    •    Difficulty   %s" % [world.get("scraps",0),snapshot.get("difficulty","standard").capitalize()],SEA)
-	if snapshot.has("rapport"):
+	if snapshot.get("npcs",[]):
+		note("PEOPLE HERE",GOLD,14)
+		for npc in snapshot.npcs:
+			var line := row()
+			var status := "Rapport %+d" % npc.rapport if npc.met else "Not yet met"
+			note("%s   •   %s   •   %s" % [npc.name,npc.role.capitalize(),status],Color.from_string(npc.appearance,SEA).lightened(0.35),16,line)
+			if snapshot.at == npc.at:
+				action(line,"Talk",submit.bind("/talk " + npc.id)).disabled = not snapshot.combat.is_empty()
+			else:
+				action(line,"Approach",approach.bind(npc.at)).disabled = not snapshot.combat.is_empty()
+	elif snapshot.has("rapport"):
 		note("Keeper rapport   %+d" % snapshot.rapport,SEA)
 	if snapshot.get("summary",""):
 		note("CAMPAIGN JOURNAL",GOLD,14)
@@ -220,9 +230,7 @@ func audio_settings():
 	profile_line.add_child(chooser)
 	action(profile_line,"Save profile",func(): submit("/voice profile"+str(chooser.selected+1)))
 	body.add_child(HSeparator.new())
-	var speakers := {"DM":"profile1","Keeper":"profile4"}
-	for m in snapshot.party.values():
-		speakers[m.name] = m.voice
+	var speakers := Speech.profiles(snapshot)
 	for speaker in speakers:
 		var line := row()
 		note(speaker,WHITE,16,line)

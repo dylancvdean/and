@@ -5,6 +5,8 @@ const Character = preload("res://rules/fifth_character.gd")
 const SKILLS = Character.SKILLS
 const Grid = preload("res://engine/grid.gd")
 const FOE = "@foe"
+const ECHO = "@echo"
+const ECHO_STATS = {"name":"Salt echo", "hp":6, "ac":10, "die":4, "dex":2}
 const SPEED = 6
 const RANGE = {"Guardian":1, "Healer":4, "Mage":6}
 const ROLES = ["Guardian", "Mage", "Healer"]
@@ -30,11 +32,19 @@ const ENCOUNTERS = {
 }
 const DIFFICULTY = {"story":-2, "standard":0, "perilous":2}
 
-static func _foe(s: Dictionary) -> Dictionary:
+static func _foe(s: Dictionary, id := "") -> Dictionary:
+	if id == ECHO or (id.is_empty() and focus(s) == ECHO):
+		return ECHO_STATS
 	var world = s.get("world", {})
 	if not world is Dictionary:
 		return ENCOUNTERS.court
 	return ENCOUNTERS.get(world.get("id", "court"), ENCOUNTERS.court)
+
+static func _multiple(s: Dictionary) -> bool:
+	return s.get("world") is Dictionary and s.world.get("id") in ["archive", "fen"]
+
+static func _foe_hp(s: Dictionary, id: String) -> int:
+	return _foe(s,id).hp + (2 if id == ECHO else 6) * (s.party.size() - 1)
 
 static func _adjust(s: Dictionary) -> int:
 	return DIFFICULTY.get(s.get("difficulty", "standard"), 0)
@@ -66,6 +76,10 @@ static func upgrade(s: Dictionary):
 		return
 	if s.get("combat") is Dictionary and s.combat and not s.combat.has("remaining"):
 		s.combat.remaining = SPEED
+	# A saved fight stays a single encounter, even at a newly paired site.
+	if s.get("combat") is Dictionary and s.combat and not s.combat.has("id") and not s.combat.has("other"):
+		s.combat.id = FOE
+		s.combat.other = {}
 	for member in s.party.values():
 		if not member is Dictionary or member.get("role") not in ROLES or not _number(member.get("level"),1,4):
 			continue
@@ -85,6 +99,34 @@ static func armor(member: Dictionary) -> int:
 static func current(s: Dictionary) -> String:
 	return "" if s.combat.is_empty() else s.combat.order[int(s.combat.index)]
 
+static func focus(s: Dictionary) -> String:
+	return s.combat.get("id", "")
+
+static func _record(unit: Dictionary) -> Dictionary:
+	return {"id":unit.id, "name":unit.name, "hp":unit.hp, "max_hp":unit.max_hp, "at":unit.at}
+
+static func foes(s: Dictionary) -> Array:
+	var fight: Dictionary = s.combat
+	if fight.is_empty():
+		return []
+	var units := [_record(fight)]
+	if fight.other:
+		units.insert(0 if fight.id == ECHO else 1, _record(fight.other))
+	return units
+
+static func target(s: Dictionary, actor: String, id: String) -> bool:
+	if actor not in s.party or current(s) != actor or s.party[actor].hp <= 0:
+		return false
+	var fight: Dictionary = s.combat
+	if fight.id == id:
+		return fight.hp > 0
+	if fight.other.get("id") != id or fight.other.hp <= 0:
+		return false
+	var previous := _record(fight)
+	fight.merge(fight.other, true)
+	fight.other = previous
+	return true
+
 static func attack_range(s: Dictionary, actor: String) -> int:
 	return RANGE[s.party[actor].role] if actor in s.party else 0
 
@@ -94,13 +136,16 @@ static func distance(s: Dictionary, actor: String) -> int:
 	return Grid.route(s.party[actor].at, s.combat.at, s.scene.rocks).size() - 1
 
 # Allies can pass one another on the narrow causeway, but cannot share a
-# destination. The foe blocks the entire path, including any intermediate step.
+# destination. Living foes block every step of a movement path.
 static func _path(s: Dictionary, actor: String, tile: int) -> Array:
 	if not Grid.cell(tile) or not s.combat or actor not in s.party or actor != current(s):
 		return []
 	if s.combat.remaining <= 0 or s.party.values().any(func(p): return p.at == tile):
 		return []
-	var path := Grid.route(s.party[actor].at, tile, s.scene.rocks + [int(s.combat.at)])
+	var blocked: Array = s.scene.rocks + [int(s.combat.at)]
+	if s.combat.other:
+		blocked.append(int(s.combat.other.at))
+	var path := Grid.route(s.party[actor].at,tile,blocked)
 	return path if path.size() - 1 <= s.combat.remaining else []
 
 static func reachable(s: Dictionary, actor: String) -> Array:
@@ -238,7 +283,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			Character.spend_slot(member)
 			var damage := Rules.roll(rng, 3, 4) + 3
 			s.combat.hp = maxi(0, s.combat.hp - damage)
-			log.append("%s calls down a shimmer of starlight for %d damage." % [member.name, damage])
+			log.append("%s calls down starlight on %s for %d damage." % [member.name, s.combat.name, damage])
 		"guard":
 			s.combat.guards.append(actor)
 			log.append("%s guards against the next wave." % member.name)
@@ -249,7 +294,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			if save.success:
 				damage = floori(damage * 0.5)
 			s.combat.hp = maxi(0, s.combat.hp - damage)
-			log.append("%s casts Sunburst for %d damage. Save %s." % [member.name, damage, save.report])
+			log.append("%s casts Sunburst on %s for %d damage. Save %s." % [member.name, s.combat.name, damage, save.report])
 		"mend":
 			member.focus -= 1
 			var patient := _weakest(s.party)
@@ -259,11 +304,20 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			member.focus -= 1
 			# Initiative order stays stable when loading saves with sorted keys.
 			for id in s.combat.order:
-				if id != FOE:
+				if id in s.party:
 					_heal(s.party[id], Rules.roll(rng, 1, 6) + 1)
 			s.combat.guards.append(actor)
 			log.append("%s rallies the party, restoring health and drawing the next wave." % member.name)
 	if not s.combat.is_empty():
+		if s.combat.hp <= 0 and s.combat.other:
+			# Remove the defeated creature from initiative. Re-find the acting
+			# member because removing an earlier slot shifts its index.
+			log.append("%s fades from sight." % s.combat.name)
+			s.combat.initiative.erase(s.combat.id)
+			s.combat.order.erase(s.combat.id)
+			s.combat.index = s.combat.order.find(actor)
+			s.combat.merge(s.combat.other, true)
+			s.combat.other = {}
 		if s.combat.hp <= 0:
 			_award(s)
 			log.append("The mist clears. Each ally gains 300 XP, a tonic and a tide charm.")
@@ -303,25 +357,34 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 		if "Poisoned" in p.conditions:
 			die = mini(die, Rules.roll(rng, 1, 20))
 		initiative[id] = die + Character.modifier(p.abilities, "dex")
-	var hp: int = foe.hp + 6 * (ids.size() - 1)
-	s.combat = {"name": foe.name, "hp": hp, "max_hp": hp,
-		"at": _spawn(s), "round": 1, "order": _order(initiative),
+	var hp := _foe_hp(s,FOE)
+	var spawn := _spawn(s)
+	var other := {}
+	if _multiple(s):
+		var tile := _spawn(s,spawn)
+		if tile >= 0:
+			var health := _foe_hp(s,ECHO)
+			other = {"id":ECHO, "name":ECHO_STATS.name, "hp":health, "max_hp":health, "at":tile}
+			initiative[ECHO] = Rules.roll(rng,1,20) + ECHO_STATS.dex
+	s.combat = {"id":FOE, "name": foe.name, "hp": hp, "max_hp": hp, "other":other,
+		"at": spawn, "round": 1, "order": _order(initiative),
 		"index": -1, "initiative": initiative, "guards": [], "remaining": SPEED}
 	var rolls := PackedStringArray()
 	for id in s.combat.order:
-		var who: String = s.combat.name if id == FOE else s.party[id].name
+		var who: String = s.party[id].name if id in s.party else _foe(s,id).name
 		rolls.append("%s %d" % [who, initiative[id]])
 	log.append("Initiative — %s." % ", ".join(rolls))
 
-static func _spawn(s: Dictionary) -> int:
-	var used := [s.scene.keeper, s.scene.gate, s.scene.relic]
+static func _spawn(s: Dictionary, reserved := -1) -> int:
+	var used := [s.scene.keeper, s.scene.gate, s.scene.relic, reserved]
 	for p in s.party.values():
 		used.append(p.at)
-	for tile in Grid.SIZE * Grid.SIZE:
+	for i in Grid.SIZE * Grid.SIZE:
+		var tile := i if reserved < 0 else i + Grid.SIZE - 1 - 2 * (i % Grid.SIZE)
 		if tile not in used and not Grid.route(56, tile, s.scene.rocks).is_empty():
 			return tile
 	for tile in [s.scene.gate, s.scene.relic, s.scene.keeper]:
-		if not s.party.values().any(func(p): return p.at == tile):
+		if tile != reserved and not s.party.values().any(func(p): return p.at == tile):
 			return tile
 	return -1
 
@@ -333,8 +396,8 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 			fight.round += 1
 			fight.index = 0
 		var id := current(s)
-		if id == FOE:
-			_wave(s, rng, log)
+		if id not in s.party:
+			_wave(s, id, rng, log)
 			if s.party.values().all(func(p): return p.hp == 0):
 				_end(s)
 				log.append("The tide washes the party ashore. Rest before trying again.")
@@ -342,23 +405,30 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 		elif s.party[id].hp > 0:
 			fight.guards.erase(id)
 			fight.remaining = SPEED
+			if fight.other:
+				var gap := Grid.route(s.party[id].at, fight.other.at, s.scene.rocks).size() - 1
+				if gap < distance(s,id):
+					target(s,id,fight.other.id)
 			return
 
-static func _wave(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
+static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log: PackedStringArray):
+	var unit: Dictionary = s.combat if foe_id == focus(s) else s.combat.other
 	var guards: Array = s.combat.guards
 	var id := ""
 	var route := []
 	# A reachable guard draws attention. Otherwise pursue the closest
 	# conscious adventurer, breaking ties in initiative order.
 	for target in guards + s.combat.order:
-		if target == FOE or s.party[target].hp <= 0:
+		if target not in s.party or s.party[target].hp <= 0:
 			continue
 		var blocked: Array = s.scene.rocks.duplicate()
+		if s.combat.other:
+			blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
 		var tile: int = s.party[target].at
 		for p in s.party.values():
 			if p.at != tile:
 				blocked.append(int(p.at))
-		var path := Grid.route(s.combat.at,tile,blocked)
+		var path := Grid.route(unit.at,tile,blocked)
 		if path and (route.is_empty() or path.size() < route.size()):
 			id = target
 			route = path
@@ -370,17 +440,17 @@ static func _wave(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringAr
 		return
 	var steps := mini(4, route.size()-2)
 	if steps:
-		s.combat.at = route[steps]
-		log.append("%s closes in on %s." % [s.combat.name, s.party[id].name])
+		unit.at = route[steps]
+		log.append("%s closes in on %s." % [unit.name, s.party[id].name])
 	if route.size() > steps + 2:
 		return
 	var victim: Dictionary = s.party[id]
-	var hit := Rules.strike(rng, 3 + _adjust(s), armor(victim), _foe(s).die, 1, guarded)
+	var hit := Rules.strike(rng, 3 + _adjust(s), armor(victim), _foe(s,foe_id).die, 1, guarded)
 	if hit.hit and "Warded" in victim.conditions:
 		hit.damage = floori(hit.damage / 2.0)
 		victim.conditions.erase("Warded")
-	_apply_hit(s.combat, victim, hit, log)
-	if hit.damage > 0 and s.combat.name == ENCOUNTERS.fen.name and "Poisoned" not in victim.conditions:
+	_apply_hit(unit, victim, hit, log)
+	if hit.damage > 0 and unit.name == ENCOUNTERS.fen.name and "Poisoned" not in victim.conditions:
 		var save := Character.save(victim, "con", 12, rng)
 		if not save.success:
 			victim.conditions.append("Poisoned")
@@ -464,6 +534,20 @@ static func _valid_member(p, fighting: bool) -> bool:
 	var wins := int(p.xp / 300)
 	return p.inventory.count(CHARM) + p.equipment.size() <= wins and p.inventory.count(TONIC) <= wins + 1
 
+static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
+	var id = unit.get("id")
+	if id != FOE and (id != ECHO or not _multiple(s)):
+		return false
+	if unit.get("name") != _foe(s,id).name or not Grid.cell(unit.get("at")):
+		return false
+	var health := _foe_hp(s,id)
+	if unit.get("max_hp") != health or not _number(unit.get("hp"),1,health):
+		return false
+	for member in s.party.values():
+		if Grid.route(member.at,unit.at,s.scene.rocks).size() < 2:
+			return false
+	return true
+
 static func valid(s: Dictionary) -> bool:
 	if not s.get("party") is Dictionary or s.party.size() not in range(1, 5):
 		return false
@@ -471,37 +555,39 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	var fight: Dictionary = s.combat
 	for id in s.party:
-		if id == FOE or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty()):
+		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty()):
 			return false
 	if fight.is_empty():
 		return true
-	var foe := _foe(s)
-	if s.cleared or fight.get("name") != foe.name or not Grid.cell(fight.get("at")):
+	if s.cleared or not fight.get("other") is Dictionary:
 		return false
-	if not s.get("scene") is Dictionary or not s.scene.get("rocks") is Array or fight.at in s.scene.rocks:
+	if not s.get("scene") is Dictionary or not s.scene.get("rocks") is Array:
 		return false
 	if not _number(fight.get("remaining"), 0, SPEED):
 		return false
 	if not s.scene.rocks.all(func(tile): return Grid.cell(tile)):
 		return false
-	for id in s.party:
-		if distance(s,id) < 1:
+	if not _valid_foe(s,fight):
+		return false
+	var ids: Array = s.party.keys() + [fight.id]
+	if fight.other:
+		if fight.other.size() != 5 or not _valid_foe(s,fight.other):
 			return false
-	var max_hp: int = foe.hp + 6 * (s.party.size() - 1)
-	if fight.get("max_hp") != max_hp or not _number(fight.get("hp"), 1, max_hp):
+		if fight.id == fight.other.id or fight.at == fight.other.at:
+			return false
+		ids.append(fight.other.id)
+	if not _number(fight.get("round"), 1, 10000000) or not _number(fight.get("index"), 0, ids.size()-1):
 		return false
-	if not _number(fight.get("round"), 1, 10000000) or not _number(fight.get("index"), 0, s.party.size()):
+	if not fight.get("initiative") is Dictionary or fight.initiative.size() != ids.size():
 		return false
-	if not fight.get("initiative") is Dictionary or fight.initiative.size() != s.party.size() + 1:
-		return false
-	for id in s.party.keys() + [FOE]:
-		var bonus: int = foe.dex if id == FOE else Character.modifier(s.party[id].abilities,"dex")
+	for id in ids:
+		var bonus: int = Character.modifier(s.party[id].abilities,"dex") if id in s.party else _foe(s,id).dex
 		if not _number(fight.initiative.get(id), 1 + bonus, 20 + bonus):
 			return false
 	if fight.get("order") != _order(fight.initiative) or not fight.get("guards") is Array:
 		return false
 	var actor := current(s)
-	if actor == FOE or s.party[actor].hp == 0:
+	if actor not in s.party or s.party[actor].hp == 0:
 		return false
 	for id in fight.guards:
 		if not s.party.has(id) or id == actor or s.party[id].hp == 0 or fight.guards.count(id) != 1:

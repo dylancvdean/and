@@ -2,6 +2,9 @@
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
+export HOME="$PWD/.godot/test-home"
+export XDG_DATA_HOME="$HOME"
+mkdir -p "$HOME"
 godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
 slot="test_$$"
 port=$((20000 + $$ % 30000))
@@ -10,7 +13,7 @@ run() {
   echo "$output"
   if echo "$output" | grep -q 'SCRIPT ERROR'; then exit 1; fi
 }
-for test in tests/{run,party,world,content,expedition,decisions,history,timeline,survey}.gd client/checks.gd; do
+for test in tests/{run,party,world,content,expedition,decisions,history,timeline,survey,residents,landing}.gd client/checks.gd; do
   run --script "$test" | grep PASS
 done
 run -- --slot="$slot" --smoke | grep 'Snapshot 4'

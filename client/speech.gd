@@ -52,6 +52,16 @@ static func index(profile: String) -> int:
 		return number-1
 	return profile.hash() % PROFILES.size()
 
+static func profiles(data: Dictionary) -> Dictionary:
+	var speakers := {"DM":"profile1"}
+	if not data.has("npcs"):
+		speakers["Keeper"] = "profile4"
+	for npc in data.get("npcs",[]):
+		speakers[npc.name] = npc.voice
+	for member in data.party.values():
+		speakers[member.name] = member.voice
+	return speakers
+
 func say(key: String, profile: String, line: String, interrupt := false):
 	if voices.is_empty() or line.strip_edges().is_empty():
 		return
@@ -71,9 +81,7 @@ func update(data: Dictionary):
 		return
 	if previous == -1 and turn > 0:
 		return
-	var speakers := {"DM":"profile1","Keeper":"profile4"}
-	for member in data.party.values():
-		speakers[member.name] = member.voice
+	var speakers := profiles(data)
 	for entry in data.journal.slice(-mini(turn-previous, data.journal.size())):
 		for line in entry.split("\n"):
 			var name = line.get_slice(": ",0)

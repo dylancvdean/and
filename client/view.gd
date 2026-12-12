@@ -2,6 +2,7 @@ extends Node2D
 
 signal command(action: String, target: String, tile: int, revision: int)
 signal browse(before: int, query: String)
+signal leave_requested()
 
 const Grid = preload("res://engine/grid.gd")
 const Dashboard = preload("res://client/dashboard.gd")
@@ -53,9 +54,14 @@ var history := History.new()
 var ops := GridContainer.new()
 var op_scroll := ScrollContainer.new()
 var nav := HBoxContainer.new()
+var menu := Button.new()
+var confirm_leave := ConfirmationDialog.new()
 var world := {}
 var party := {}
 var combat := {}
+var foes := {}
+var focus := ""
+var local_npc := {}
 var destination := ""
 var court := true
 var textures := {}
@@ -105,6 +111,19 @@ func toggle_panel(page: String):
 		dashboard.show_page(page,snapshot,actor,audio)
 
 func _ready():
+	place(menu,346,47,92,41)
+	menu.text = "Menu"
+	menu.disabled = waiting
+	Dashboard.skin(menu)
+	menu.pressed.connect(leave)
+	confirm_leave.title = "Return to menu?"
+	confirm_leave.dialog_text = "Leaving this game will disconnect the other players.\nYour last completed turn is saved."
+	confirm_leave.ok_button_text = "Leave game"
+	confirm_leave.confirmed.connect(func():
+		if not waiting:
+			leave_requested.emit()
+	)
+	add_child(confirm_leave)
 	place(nav,454,47,364,41)
 	nav.add_theme_constant_override("separation",9)
 	for page in ["Party","Region","History","Voices"]:
@@ -149,10 +168,20 @@ func _ready():
 	dashboard.requested.connect(send)
 	dashboard.walk.connect(walk)
 
+func leave():
+	if waiting:
+		return
+	if snapshot.get("hosting",false):
+		confirm_leave.popup_centered()
+	else:
+		leave_requested.emit()
+
 func status(message):
 	cancel_preview()
 	hint.text = message
 	waiting = true
+	menu.disabled = true
+	confirm_leave.hide()
 	for control in ops.get_children():
 		control.disabled = true
 	dashboard.hide()
@@ -169,8 +198,17 @@ func ask():
 	input.caret_column = 4
 
 func interact():
-	if destination:
+	if combat:
+		for foe in foes.values():
+			if foe.id != focus:
+				change_target(foe)
+				break
+	elif local_npc and local_npc.at == snapshot.at:
+		send("/talk " + local_npc.id)
+	elif destination:
 		send("/travel "+destination)
+	elif local_npc and not selected:
+		walk(local_npc.at)
 	elif not court:
 		toggle_panel("Region")
 	else:
@@ -206,12 +244,19 @@ func refresh_actions():
 			destination = key
 	selected = target_at(snapshot.at)
 	quick.text = {"gate":"Open gate", "relic":"Take pearl"}.get(selected,"Talk to keeper") if court else "View routes"
+	if local_npc:
+		if local_npc.at == snapshot.at:
+			quick.text = "Talk to " + local_npc.name if local_npc.name.length() <= 11 else "Talk"
+		elif not selected:
+			quick.text = "Meet " + local_npc.name if local_npc.name.length() <= 11 else "Approach local"
 	if destination:
 		quick.text = "Travel together"
 	waiting = false
+	menu.disabled = false
 	quick.disabled = not combat.is_empty()
 	speak.disabled = false
 	input.editable = true
+	input.placeholder_text = "Describe your action…     ↵"
 	if combat:
 		var active = party.get(snapshot.current,{}).get("name","Foe")
 		if snapshot.current != actor:
@@ -219,10 +264,18 @@ func refresh_actions():
 			quick.text = "Round %d" % combat.round
 		else:
 			quick.text = "Movement   %d" % combat.get("remaining",0)
-			if reachable.is_empty():
+			if foes.size() > 1:
+				quick.disabled = false
+				quick.text = "Switch target"
+				hint.text = "Click a foe to target it. Teal tiles allow movement. Gold edges mark attack range."
+			elif reachable.is_empty():
 				hint.text = "Choose an action below the map to finish your turn."
 			else:
 				hint.text = "Move on teal tiles, then choose an action. Gold edges mark attack range." if in_range else "Move on teal tiles or advance toward the foe to close the distance."
+	elif local_npc and snapshot.at == local_npc.at:
+		var bond := "Rapport %+d" % local_npc.rapport if local_npc.met else "First meeting"
+		hint.text = "%s   ·   %s\n%s" % [local_npc.name,local_npc.role.capitalize(),bond]
+		input.placeholder_text = "Speak or describe an action…     ↵"
 	elif destination:
 		hint.text = "Crossing to " + world.destinations[destination] + ". Travel will move everyone."
 	elif "inspect" in snapshot.get("actions",[]):
@@ -243,6 +296,14 @@ func refresh(data, path, notice):
 	world = data.get("world",{})
 	court = world.get("id","court") == "court"
 	combat = data.get("combat",{})
+	foes.clear()
+	focus = data.get("focus","@foe")
+	if combat:
+		for foe in data.get("foes",[combat]):
+			if foe.hp > 0:
+				foes[foe.at] = foe
+	var people = data.get("npcs",[])
+	local_npc = people.front() if people else {}
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
 	in_range.clear()
 	for cell in reachable:
@@ -273,6 +334,8 @@ func refresh(data, path, notice):
 	var speakers := {}
 	for m in party.values():
 		speakers[m.name] = Color.from_string(m.appearance,SEA).lightened(0.2)
+	for npc in people:
+		speakers[npc.name] = Color.from_string(npc.appearance,GOLD).lightened(0.25)
 	for line in data.journal:
 		for part in line.split("\n"):
 			var color = SEA if part.begins_with("Player:") else (GOLD if part.begins_with("Table:") else WHITE)
@@ -300,11 +363,14 @@ func cancel_preview():
 	queue_redraw()
 
 func hit_cell(mouse: Vector2) -> int:
-	# In combat, decorations never steal a walkable tile's click.
-	if not combat:
-		for hit in hits:
-			if hit.rect.has_point(mouse):
-				return hit.cell
+	# Leave the center of every reachable tile clickable under floating labels.
+	for cell in reachable:
+		var offset := (mouse-pos(cell)).abs()
+		if offset.x/49 + offset.y/25 < 0.42:
+			return cell
+	for hit in hits:
+		if hit.rect.has_point(mouse) and (not combat or hit.cell in foes):
+			return hit.cell
 	for i in 64:
 		var delta := (mouse-pos(i)).abs()
 		if delta.x/49 + delta.y/25 <= 1:
@@ -319,8 +385,12 @@ func can_walk(cell: int) -> bool:
 func path_to(cell: int) -> Array:
 	if not can_walk(cell):
 		return []
-	var blocked = snapshot.scene.rocks + ([combat.at] if combat else [])
+	var blocked = snapshot.scene.rocks + foes.keys()
 	return Grid.route(snapshot.at,cell,blocked)
+
+func change_target(foe: Dictionary):
+	if actor == snapshot.current and foe.get("id",focus) != focus:
+		send("/target " + foe.id)
 
 func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel"):
@@ -335,8 +405,11 @@ func _unhandled_input(event):
 		hover = cell
 		preview = path_to(cell)
 		queue_redraw()
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not preview.is_empty():
-		walk(hover)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if hover in foes:
+			change_target(foes[hover])
+		elif not preview.is_empty():
+			walk(hover)
 
 func walk(tile: int):
 	if waiting or not can_walk(tile):
@@ -588,7 +661,7 @@ func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, wi
 	var bounds := Rect2(base - Vector2(width * 0.5,height),Vector2(width,height+5))
 	occupied.append(bounds)
 	hits.append({"rect":bounds,"cell":cell})
-	if combat.is_empty() or cell == combat.at and text == combat.name:
+	if combat.is_empty() or (cell in foes and foes[cell].name == text):
 		labels.append({"cell":cell,"anchor":base-Vector2(0,height),"text":text,"tint":tint})
 
 func free_label(anchor: Vector2, width: float) -> Rect2:
@@ -609,6 +682,9 @@ func free_label(anchor: Vector2, width: float) -> Rect2:
 func draw_labels():
 	for mark in labels:
 		var text: String = mark.text
+		if mark.cell in foes:
+			var foe = foes[mark.cell]
+			text += "   %d/%d" % [foe.hp,foe.max_hp]
 		var font: Font = ThemeDB.fallback_font
 		var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+16
 		if width > 176:
@@ -688,6 +764,8 @@ func draw_props():
 func draw_crossings():
 	if court:
 		for key in LABELS:
+			if key == "keeper" and local_npc:
+				continue
 			var cell = snapshot.scene[key]
 			if target_at(cell):
 				var p := pos(cell)
@@ -700,6 +778,34 @@ func draw_crossings():
 			diamond(p,INK,0.72)
 			beacon(p-Vector2(0,8))
 			marker(world.exits[id],p,world.destinations[id],SEA,76)
+
+func draw_people():
+	for npc in snapshot.get("npcs",[]):
+		# Keep bystanders out of the tactical layer.
+		if combat:
+			continue
+		var p := pos(npc.at)
+		var coat := Color.from_string(npc.appearance,GOLD)
+		if party.values().any(func(member): return member.at == npc.at):
+			p += Vector2(-7,-6)
+		person(p,coat,{"role":"Local"})
+		match npc.id:
+			"keeper":
+				draw_colored_polygon([p+Vector2(-10,-38),p+Vector2(0,-50),p+Vector2(10,-38)],coat.lightened(0.2))
+				box(p+Vector2(-11,-40),22,3,GOLD)
+			"pilot":
+				diamond(p-Vector2(0,39),Color("dbc18a"),0.31)
+				diamond(p-Vector2(0,42),Color("ac7c47"),0.22)
+			"archivist":
+				for x in [-1,5]:
+					draw_arc(p+Vector2(x,-33),3,0,TAU,12,WHITE,1.3)
+				box(p+Vector2(-14,-20),12,16,Color("573939"))
+				box(p+Vector2(-12,-19),9,2,GOLD)
+			"tender":
+				draw_arc(p+Vector2(0,-33),10,PI,TAU,15,Color("80af69"),4)
+				for x in [-7,0,7]:
+					draw_circle(p+Vector2(x,-42+abs(x)*0.5),3,Color("ffb9bf"))
+		marker(npc.at,p,npc.name,GOLD,51)
 
 func draw_party():
 	if party.is_empty():
@@ -718,7 +824,7 @@ func draw_party():
 			var m = party[id]
 			var point: Vector2 = pawn if id == actor else pos(cell)
 			if group.size() == 1:
-				var shared = target_at(cell) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
+				var shared = target_at(cell) or cell == local_npc.get("at",-1) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
 				point += Vector2(19,8) if shared else Vector2.ZERO
 			else:
 				point += Vector2((index-(group.size()-1)*0.5)*25,6+(index%2)*7)
@@ -727,15 +833,28 @@ func draw_party():
 			var coat := Color.from_string(m.appearance,SEA)
 			person(point,coat if m.hp > 0 else Color("6a6a6a"),m)
 			occupied.append(Rect2(point-Vector2(14,50),Vector2(30,54)))
-	if combat:
-		var p := pos(combat.at)
-		diamond(p,Color("352c37"),0.6)
-		draw_circle(p-Vector2(0,25),20,Color("983f43"))
-		draw_circle(p-Vector2(0,27),16,Color("252a39"))
-		for side in [-1,1]:
-			draw_line(p+Vector2(3*side,-26),p+Vector2(11*side,-31),GOLD,3)
-			draw_line(p+Vector2(11*side,-38),p+Vector2(19*side,-50),Color("bf7464"),5)
-		marker(combat.at,p,combat.name,Color("ffb294"),51,42)
+	for foe in foes.values():
+		var p := pos(foe.at)
+		var active: bool = foe.get("id",focus) == focus
+		var tint := GOLD if active else Color("ffb294")
+		diamond(p,WHITE if foe.at == hover else tint,0.8 if active else 0.65)
+		diamond(p,Color("352c37"),0.62 if active else 0.57)
+		if foe.get("id","") == "@echo":
+			for side in [-1,1]:
+				draw_colored_polygon([p+Vector2(0,-20),p+Vector2(side*24,-38),p+Vector2(side*16,-12)],Color("9a68c3"))
+			draw_circle(p-Vector2(0,25),14,Color("352b54"))
+			draw_circle(p-Vector2(0,25),7,Color("ddbef9"))
+			draw_circle(p-Vector2(0,25),4,INK)
+		else:
+			draw_circle(p-Vector2(0,25),20,Color("983f43"))
+			draw_circle(p-Vector2(0,27),16,Color("252a39"))
+			for side in [-1,1]:
+				draw_line(p+Vector2(3*side,-26),p+Vector2(11*side,-31),GOLD,3)
+				draw_line(p+Vector2(11*side,-38),p+Vector2(19*side,-50),Color("bf7464"),5)
+		if active:
+			for side in [-1,1]:
+				draw_colored_polygon([p+Vector2(side*22,-20),p+Vector2(side*30,-25),p+Vector2(side*30,-15)],GOLD)
+		marker(foe.at,p,foe.name,tint,51,42)
 
 func draw_hud():
 	box(Vector2(0,632),860,168,Color("11272d"))
@@ -765,7 +884,16 @@ func _draw():
 	if not snapshot:
 		return
 	label(Vector2(43,48),"L A N T E R N    R E A C H      /      %02d" % world.get("visits",1),14,GOLD)
-	label(Vector2(42,91),snapshot.scene.name,30,WHITE,400)
+	var title: String = snapshot.scene.name
+	var font: Font = ThemeDB.fallback_font
+	var size := 30
+	while size > 18 and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 292:
+		size -= 1
+	if font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 292:
+		while title.length() > 1 and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 270:
+			title = title.left(-1)
+		title += "…"
+	label(Vector2(42,91),title,size,WHITE,292)
 	labels.clear()
 	occupied.clear()
 	hits.clear()
@@ -773,6 +901,7 @@ func _draw():
 	draw_crossings()
 	draw_props()
 	draw_path()
+	draw_people()
 	draw_party()
 	draw_labels()
 	draw_hud()

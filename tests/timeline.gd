@@ -32,7 +32,11 @@ func run(slot):
 	assert(panel.turns.get_selected_id() == 1)
 	var branch: String = slot + "_fork"
 	panel.slot.text = branch
+	var legacy = Store.previous(id,1)
+	legacy.erase("residents")
+	assert(Store.checkpoint(legacy))
 	panel.fork()
+	assert(app.state.residents.size() == 4)
 	assert(app.state.turn == 1 and app.state.inventory.is_empty())
 	assert(app.state.timeline != id and app.state.origin.slot == slot)
 	assert(app.state.at == app.state.scene.relic)

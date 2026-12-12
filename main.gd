@@ -9,6 +9,7 @@ const Store = preload("res://engine/store.gd")
 const Journal = preload("res://engine/journal.gd")
 const Models = preload("res://inference/models.gd")
 const View = preload("res://client/view.gd")
+const Landing = preload("res://client/landing.gd")
 
 var state := {}
 var seats := Seats.new()
@@ -18,6 +19,9 @@ var view
 var busy := true
 var args := OS.get_cmdline_user_args()
 var testing := false
+var menu: Landing
+var live_available := false
+var provider: Node
 
 func option(key: String, fallback: String) -> String:
 	for arg in args:
@@ -26,6 +30,60 @@ func option(key: String, fallback: String) -> String:
 	return fallback
 
 func _ready():
+	live_available = "--live" in args
+	if "--server" not in args and ("--menu" in args or (DisplayServer.get_name() != "headless" and (args.is_empty() or args == PackedStringArray(["--live"])))):
+		return show_menu()
+	start_game(args)
+
+func show_menu(reason := ""):
+	if menu:
+		if menu.page != "loading":
+			return
+		menu.queue_free()
+	if multiplayer.peer_disconnected.is_connected(disconnected):
+		multiplayer.peer_disconnected.disconnect(disconnected)
+	if multiplayer.connected_to_server.is_connected(connected):
+		multiplayer.connected_to_server.disconnect(connected)
+	if multiplayer.connection_failed.is_connected(connection_lost):
+		multiplayer.connection_failed.disconnect(connection_lost)
+		multiplayer.server_disconnected.disconnect(connection_lost)
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if view:
+		view.queue_free()
+		view = null
+	if provider:
+		provider.queue_free()
+		provider = null
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.tts_stop()
+	state = {}
+	game = null
+	store = null
+	seats = Seats.new()
+	busy = true
+	menu = Landing.new()
+	menu.live = live_available
+	add_child(menu)
+	menu.launch.connect(start_game)
+	if reason:
+		var error = menu.label(reason,650,14,Landing.GOLD)
+		error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		error.size.y = 60
+
+func connected():
+	var address := option("--join","") + ":" + str(int(option("--port","7134")))
+	var token := Seats.credential(address,option("--profile","default"))
+	if not token:
+		return fail("Could not save reconnect credential.")
+	register_player.rpc_id(1,token)
+
+func connection_lost():
+	fail("Connection lost. Check the host and port.")
+
+func start_game(options: PackedStringArray):
+	args = options
 	testing = "--smoke" in args
 	var dedicated := "--server" in args
 	var joining := option("--join","")
@@ -35,9 +93,11 @@ func _ready():
 		return fail("Invalid save slot.")
 	if not dedicated:
 		view = View.new()
+		view.visible = menu == null
 		add_child(view)
 		view.command.connect(submit)
 		view.browse.connect(browse)
+		view.leave_requested.connect(show_menu)
 		view.status("Connecting…" if joining else "Preparing the crossing…")
 	if dedicated or "--host" in args or joining:
 		var peer := ENetMultiplayerPeer.new()
@@ -46,21 +106,20 @@ func _ready():
 		if err != OK:
 			return fail("Network unavailable.")
 		multiplayer.multiplayer_peer = peer
-		multiplayer.server_disconnected.connect(func(): fail("Host disconnected."))
-		multiplayer.connection_failed.connect(func(): fail("Could not connect."))
+		multiplayer.server_disconnected.connect(connection_lost)
+		multiplayer.connection_failed.connect(connection_lost)
 		if joining:
-			var token := Seats.credential(joining + ":" + str(port),option("--profile","default"))
-			if not token:
-				return fail("Could not save reconnect credential.")
-			multiplayer.connected_to_server.connect(func(): register_player.rpc_id(1,token))
+			multiplayer.connected_to_server.connect(connected)
 			return
 		multiplayer.peer_disconnected.connect(disconnected)
 	store = Store.new(slot)
-	var provider = Models.new() if live else null
+	provider = Models.new() if live else null
 	if provider:
 		add_child(provider)
 	game = Campaign.new(provider)
 	var existing := FileAccess.file_exists(store.path)
+	if (existing and "--new" in args) or (not existing and "--resume-slot" in args):
+		return fail("Save list changed. Choose a slot again.")
 	var branch := option("--branch-from","")
 	var pack := option("--pack","")
 	var guide := Reach.NOTES
@@ -84,6 +143,10 @@ func _ready():
 		saved = await game.director.begin(guide)
 	if not saved is Dictionary or not await game.initialize(saved,dedicated,option("--difficulty","standard")):
 		return fail("Could not initialize campaign. Check the slot, difficulty and endpoints. Existing save preserved.")
+	if "--new" in args:
+		if not Campaign.add_member(saved,"host",option("--hero","Rowan"),option("--role","Guardian"),false):
+			return fail("Character name or role unavailable.")
+		saved.customized.append("host")
 	var notes := option("--notes","")
 	if notes:
 		var text := FileAccess.get_file_as_string(notes).strip_edges()
@@ -104,7 +167,9 @@ func _ready():
 		seats.peers[1] = "host"
 		if not saved.claims.has("host"):
 			saved.claims.host = "local"
-	if not store.write(saved):
+	if not existing and FileAccess.file_exists(store.path):
+		return fail("That save name is now in use.")
+	if not Campaign.valid(saved) or not store.write(saved):
 		return fail("Cannot write campaign.")
 	state = saved
 	print("Ready: ", store.path)
@@ -121,6 +186,8 @@ func fail(reason: String):
 		view.status(reason)
 	if testing or not view:
 		get_tree().quit(1)
+	else:
+		show_menu.call_deferred(reason)
 
 @rpc("any_peer","call_remote","reliable")
 func register_player(token: String):
@@ -206,7 +273,7 @@ func fork_campaign(arguments: String) -> String:
 		return "Checkpoint unavailable. Original slot still active."
 	candidate.origin = {"slot":store.path.get_file().get_basename(),"turn":turn}
 	candidate.timeline = Store.timeline_id()
-	if not Campaign.valid(candidate) or not destination.write(candidate):
+	if not Campaign.upgrade(candidate) or not destination.write(candidate):
 		return "Could not save the branch. Original slot still active."
 	store = destination
 	state = candidate
@@ -266,6 +333,7 @@ func publish(path: Array, notice := "", moved := ""):
 func send_view(peer: int,path: Array,notice: String):
 	var snapshot := Campaign.snapshot(state,seats.peers[peer])
 	snapshot.can_fork = peer == 1 and can_fork()
+	snapshot.hosting = peer == 1 and "--host" in args
 	if snapshot.current:
 		snapshot.can_ai = snapshot.current not in seats.peers.values()
 	if peer == 1:
@@ -277,6 +345,10 @@ func send_view(peer: int,path: Array,notice: String):
 func display(snapshot: Dictionary, path: Array, notice: String):
 	if not view:
 		return
+	if menu:
+		menu.queue_free()
+		menu = null
+		view.show()
 	view.actor = snapshot.actor
 	view.refresh(snapshot,path,notice)
 	if testing:

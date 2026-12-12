@@ -2,6 +2,7 @@ extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
 const Survey = preload("res://game/survey.gd")
+const Residents = preload("res://game/residents.gd")
 var models
 
 func _init(provider):
@@ -39,16 +40,23 @@ func options(tiles: Array, count := 3) -> Array:
 func interpret(s, action, target, choices := []) -> String:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
+	var speaking: bool = not s.get("combat") and s.at == s.scene.keeper and s.has("residents")
+	if speaking and action.strip_edges().ends_with("?"):
+		return "talk"
 	if not models:
 		if action.to_lower() in choices:
 			return action.to_lower()
+		if speaking:
+			return "talk"
 		return Reach.scripted(action, target)
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
 	if s.has("survey"):
 		context.courier = Survey.public_view(s)
+	if speaking:
+		context.speaker = s.residents[Residents.LOCAL[s.world.id]].name
 	context.journal = context.journal.slice(-3)
-	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (keeper), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation, conversation), attempt (other uncertain action). Never grant outcomes. Return exactly {"op":"one value"}.
+	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation), attempt (other uncertain action). Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op

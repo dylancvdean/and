@@ -4,15 +4,23 @@ const Reach = preload("res://game/reach.gd")
 const View = preload("res://client/view.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
+const Residents = preload("res://game/residents.gd")
 var view := View.new()
 var emitted := []
 var searches := []
+var exits := 0
+
+class NarrationLog extends "res://client/speech.gd":
+	var lines := []
+	func say(key: String, profile: String, line: String, interrupt := false):
+		lines.append([key,profile,line])
 
 func _initialize():
 	root.add_child(view)
 	view.audio.enabled = false
 	view.command.connect(func(op,target,tile,revision): emitted.append([op,target,tile,revision]))
 	view.browse.connect(func(before,query): searches.append([before,query]))
+	view.leave_requested.connect(func(): exits += 1)
 	run.call_deferred()
 
 func render(title):
@@ -41,6 +49,8 @@ func run():
 	s.party = {"host":Party.create("Rowan","Guardian",false),"p2":Party.create("Ivy","Mage",true)}
 	s.combat = {}
 	s.cleared = false
+	s.bonds = {"host":2}
+	Residents.initialize(s)
 	await World.initialize(s,null)
 	var data := Reach.public_view(s)
 	data.party = s.party
@@ -52,16 +62,35 @@ func run():
 	data.can_fork = true
 	data.can_recruit = true
 	data.world = World.public_view(s)
+	data.npcs = Residents.public_view(s,"host")
 	data.rapport = 2
 	data.props = [{"at":18,"label":"Lantern","id":"lamp","asset":"res://content/lamp.svg","lit":true},
 		{"at":42,"label":"Signal mast","id":"courier_court","asset":"","lit":false}]
 	data.survey = {"objective":"Listen at the signal mast in The Salt Steps."}
 	view.refresh(data,[],"")
 	await render("start")
+	assert(not view.menu.disabled)
+	view.menu.pressed.emit()
+	assert(exits == 1)
+	data.hosting = true
+	view.menu.pressed.emit()
+	assert(view.confirm_leave.visible and exits == 1)
+	view.confirm_leave.hide()
+	view.confirm_leave.confirmed.emit()
+	assert(exits == 2)
+	data.hosting = false
+	var narrator := NarrationLog.new()
+	narrator.enabled = true
+	narrator.voices = [{}]
+	narrator.last_turn = 0
+	var npc = data.npcs[0]
+	narrator.update({"turn":1,"party":data.party,"npcs":data.npcs,"journal":[npc.name+": Greetings."]})
+	assert(narrator.lines == [[npc.name,npc.voice,"Greetings."]])
 	assert(view.path_to(42).back()==42 and view.path_to(41).is_empty())
 	assert(view.ops.get_child_count() == 8)
 	view.ops.get_child(0).pressed.emit()
 	assert(emitted.back()[0]=="/op explore")
+	assert(view.menu.disabled)
 	view.refresh(data,[],"")
 	view.toggle_panel("History")
 	assert(view.history.visible and searches.back() == [-1,""])
@@ -96,7 +125,21 @@ func run():
 		press("Save profile")
 		assert(emitted.back()[0] == "/voice profile8")
 		view.refresh(data,[],"")
+	view.quick.pressed.emit()
+	assert(emitted.back()[2] == npc.at)
+	data.at = npc.at
+	data.party.host.at = npc.at
+	view.refresh(data,[],"")
+	view.quick.pressed.emit()
+	assert(emitted.back()[0] == "/talk keeper")
+	view.refresh(data,[],"")
+	view.send("Have you met Neri?")
+	assert(emitted.back()[0] == "Have you met Neri?")
+	data.at = 56
+	data.party.host.at = 56
 	for site in ["quay","fen"]:
+		s.world.id = site
+		data.npcs = Residents.public_view(s,"host")
 		data.world = {"id":site,"name":"Rushlight Quay" if site=="quay" else "Glass Fen","interior":false,
 			"exits":{"archive":23,"court":62,"fen":32} if site=="quay" else {"quay":39},
 			"destinations":{"quay":"Rushlight Quay","court":"The Salt Steps","archive":"The Bell Archive","fen":"Glass Fen"}}
@@ -111,6 +154,8 @@ func run():
 	data.props = [{"at":42,"label":"Map press","id":"courier_archive","asset":"","lit":false}]
 	data.survey.objective = "Copy the chart in the Bell Archive."
 	data.scene.name = data.world.name
+	s.world.id = "archive"
+	data.npcs = Residents.public_view(s,"host")
 	data.at = 16
 	data.party.host.at = 16
 	view.refresh(data,[],"")
@@ -118,6 +163,10 @@ func run():
 	view.quick.pressed.emit()
 	assert(emitted.back()[0]=="/travel quay")
 	data.combat = {"name":"Ink revenant","at":20,"hp":8,"max_hp":15,"round":1,"remaining":6,"order":["host"],"index":0}
+	data.combat.id = "@foe"
+	data.combat.other = {"id":"@echo","name":"Ink echo","at":26,"hp":4,"max_hp":6}
+	data.foes = Party.foes(data)
+	data.focus = Party.focus(data)
 	data.current = "host"
 	data.actions = ["guard","advance","rally","flee"]
 	data.attack_range = 1
@@ -134,7 +183,14 @@ func run():
 	view.hover = 19
 	view.preview = view.path_to(19)
 	await render("combat")
-	assert(view.quick.disabled)
+	assert(not view.quick.disabled)
+	assert(view.path_to(26).is_empty())
+	click(26)
+	assert(emitted.back()[0] == "/target @echo")
+	view.refresh(data,[],"")
+	view.quick.pressed.emit()
+	assert(emitted.back()[0] == "/target @echo")
+	view.refresh(data,[],"")
 	click(19)
 	assert(emitted.back()[2]==19)
 	data.at = 19
@@ -146,5 +202,5 @@ func run():
 	view.refresh(data,[],"")
 	view.ops.get_child(1).pressed.emit()
 	assert(emitted.back()[0] == "/op attack")
-	print("PASS client panels, actions, routes and combat, history search and tactical movement")
+	print("PASS client panels, actions, routes, history search, tactical movement, NPC speech, foe targeting and leave confirmation")
 	quit()

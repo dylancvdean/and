@@ -27,9 +27,11 @@ func _initialize():
 	assert(_spells())
 	assert(_abilities())
 	assert(_movement())
+	assert(_paired())
+	assert(_paired_rounds())
 	assert(_campaign())
 	assert(_rescue())
-	print("PASS party, movement, initiative, abilities, saves, conditions, spells, rests, validation, deterministic reload, progression and loot")
+	print("PASS party, movement, initiative, targets, abilities, saves, conditions, spells, rests, validation, deterministic reload, progression and loot")
 	quit()
 
 func _characters():
@@ -253,6 +255,78 @@ func _campaign():
 	assert(Party.armor(s.party.p1) == base and Party.valid(s))
 	return true
 
+func _paired():
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	for first in [Party.FOE,Party.ECHO]:
+		var s := _state(2)
+		s.world = {"id":"archive"}
+		assert(Party.foes(s).is_empty() and Party.focus(s) == "")
+		assert(not Party.target(s,"p1",first))
+		assert(Party.resolve(s,"p1","challenge",rng))
+		assert(Party.valid(s))
+		assert(Party.foes(s).size() == 2)
+		assert(Party.foes(s)[0].id == Party.FOE)
+		assert(Party.foes(s)[1].id == Party.ECHO)
+		assert(Party.foes(s)[0].at != Party.foes(s)[1].at)
+		# Force initiative adversaries on opposite sides of the acting member.
+		s.combat.initiative = {"p1":9,"p2":18,"@foe":20,"@echo":14}
+		s.combat.order = ["@foe","p2","@echo","p1"]
+		s.combat.index = 1
+		s.party.p2.at = 42
+		assert(Party.target(s,"p2",Party.FOE))
+		s.combat.at = 43
+		s.combat.hp = 1
+		s.combat.other.at = 32
+		s.combat.other.hp = 1
+		assert(Party.valid(s))
+		var untouched := JSON.stringify(s)
+		assert(not Party.target(s,"p1",Party.ECHO))
+		assert(not Party.target(s,"p2","missing"))
+		var public := Party.foes(s)
+		public[0].hp = 0
+		assert(JSON.stringify(s) == untouched)
+		var choices := Party.reachable(s,"p2")
+		assert(43 not in choices and 32 not in choices)
+		assert(Party.target(s,"p2",Party.ECHO))
+		assert(Party.distance(s,"p2") == 3)
+		assert(Party.reachable(s,"p2") == choices)
+		assert(Party.current(s) == "p2" and s.combat.remaining == Party.SPEED)
+		assert(Party.target(s,"p2",first))
+		assert(Party.focus(s) == first)
+		for change in [{"id":first},{"hp":0},{"at":s.combat.at},{"at":3},{"max_hp":500},{"name":"Unknown"},{"index":0}]:
+			var bad := s.duplicate(true)
+			bad.combat.other.merge(change,true)
+			assert(not Party.valid(bad))
+		s = JSON.parse_string(JSON.stringify(s))
+		Party.upgrade(s)
+		assert(Party.valid(s) and Party.focus(s) == first)
+		assert(Party.resolve(s,"p2","shimmer",rng))
+		assert(Party.valid(s) and not s.cleared)
+		assert(Party.current(s) == "p1")
+		assert(s.party.p2.xp == 0 and s.party.p2.inventory.size() == 1)
+		assert(Party.foes(s).size() == 1 and Party.focus(s) != first)
+		assert(first not in s.combat.initiative and first not in s.combat.order)
+		assert(not Party.target(s,"p1",first))
+		assert(Party.resolve(s,"p1","guard",rng))
+		assert(Party.current(s) == "p2" and Party.valid(s))
+		assert(Party.resolve(s,"p2","shimmer",rng))
+		assert(s.cleared and s.party.p2.xp == 300 and Party.foes(s).is_empty())
+		assert(Party.valid(s))
+	# A saved single-foe fight in the fen must stay a single-foe fight.
+	var old := _state(1)
+	old.world = {"id":"fen"}
+	assert(Party.resolve(old,"p1","challenge",rng))
+	assert(Party.target(old,"p1",Party.FOE))
+	old.combat.erase("id")
+	old.combat.erase("other")
+	old.combat.order.erase(Party.ECHO)
+	old.combat.initiative.erase(Party.ECHO)
+	old.combat.index = old.combat.order.find("p1")
+	Party.upgrade(old)
+	assert(Party.valid(old) and Party.foes(old).size() == 1)
+	return true
+
 func _rescue():
 	var s := _state(1)
 	var rng := RandomNumberGenerator.new()
@@ -266,4 +340,34 @@ func _rescue():
 		assert(Party.resolve(s, "p1", "guard", rng))
 	assert(s.combat.is_empty() and not s.cleared and Party.valid(s))
 	assert(s.party.p1.hp == 1 and s.party.p1.xp == 0)
+	return true
+
+func _paired_rounds():
+	# Exercise different speeds, initiative ties, statuses and turn skips
+	# across both paired sites and parties of one to four adventurers.
+	for trial in 24:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 700 + trial
+		var s := _state(1 + trial % 4)
+		s.world = {"id":"archive" if trial < 12 else "fen"}
+		s.difficulty = ["story","standard","perilous"][trial % 3]
+		assert(Party.resolve(s,"p1","challenge",rng))
+		for i in 80:
+			assert(Party.valid(s))
+			if not s.combat:
+				break
+			var id := Party.current(s)
+			var enemies := Party.foes(s)
+			if enemies.size() == 2 and i % 3 == 1:
+				assert(Party.target(s,id,enemies[1].id))
+			var actions := Party.actions(s,id)
+			var op: String = actions[0]
+			if "shimmer" in actions:
+				op = "shimmer"
+			elif "rally" in actions and s.party[id].hp < 5:
+				op = "rally"
+			assert(Party.resolve(s,id,op,rng))
+		assert(not s.combat and Party.valid(s))
+		for p in s.party.values():
+			assert(p.xp == (300 if s.cleared else 0))
 	return true

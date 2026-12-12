@@ -25,3 +25,9 @@ Party.reachable returns server-approved destinations. Party.move validates the p
 Survey.initialize reserves a reachable landmark on each visited map. Survey.actions and Survey.resolve expose the [courier quest](survey.md) as ordinary validated choices. The mediator receives only the current public quest state.
 
 Journal.search reads up to 512 public turns from a server-selected cursor and emits up to eight rows. The [history panel](history.md) uses separate read-only RPCs. Solo Creative Mode additionally exposes available checkpoint turns. The host validates the stored state and writes a fresh destination before switching to a new branch.
+
+## Campaign entry and conversations
+
+The graphical launcher emits the same arguments used for direct startup. Dedicated servers bypass it. The launcher uses `--new` with `--hero` and `--role` to reject occupied slots, or `--resume-slot` to reject missing saves. Campaign.upgrade migrates version 2 saves and Creative Mode checkpoints before validation. It preserves existing single-opponent fights and adds the resident cast to older saves.
+
+Campaign.snapshot exposes `npcs` for the current site, `foes` for living opponents and `focus` for the selected opponent ID. Submit `/talk ID` on a resident tile to greet them or enter a question there. Only the host stores [personal conversation records](residents.md). Submit `/target ID` on your combat turn to change targets. A successful selection advances the shared revision and retains movement and initiative.
