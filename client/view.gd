@@ -3,6 +3,7 @@ extends Node2D
 signal command(action: String, target: String, tile: int, revision: int)
 signal browse(before: int, query: String)
 signal leave_requested()
+signal settled
 
 const Grid = preload("res://game/board.gd")
 const Dashboard = preload("res://client/dashboard.gd")
@@ -40,6 +41,8 @@ var selected := ""
 var hover := -1
 var pawn := Vector2.ZERO
 var tween: Tween
+var mover := ""
+var pending := []
 var journal := RichTextLabel.new()
 var input := LineEdit.new()
 var hint := Label.new()
@@ -360,8 +363,40 @@ func refresh_actions():
 	else:
 		hint.text = "Click a crossing to approach. View routes and your journal in Region."
 
-func refresh(data, path, notice):
+# Present a committed turn in two phases. All public effects, including
+# narration, belong to the arrival snapshot. Never delay the authority.
+func refresh(data: Dictionary, path: Array, notice: String):
+	if tween:
+		pending.append([data,path,notice])
+		return
 	context.hide()
+	var moving: String = data.get("mover",actor)
+	if path.size() > 1 and moving in party and moving in data.get("party",{}) \
+			and party[moving].at == path.front() and data.party[moving].at == path.back() \
+			and world.get("id") == data.get("world",{}).get("id"):
+		mover = moving
+		status("Walking…" if mover == actor else party[mover].name + " is moving…")
+		pawn = pos(path.front())
+		tween = create_tween()
+		for cell in path.slice(1):
+			tween.tween_property(self,"pawn",pos(cell),0.105)
+		# Hold the contact frame before replacing the object under the pawn.
+		tween.tween_interval(0.12)
+		tween.finished.connect(arrive.bind(data,notice))
+		return
+	present(data,notice)
+
+func arrive(data: Dictionary, notice: String):
+	tween = null
+	mover = ""
+	present(data,notice)
+	while pending and not tween:
+		var update: Array = pending.pop_front()
+		refresh(update[0],update[1],update[2])
+	if not tween:
+		settled.emit()
+
+func present(data: Dictionary, notice: String):
 	snapshot = data
 	half_width = 28.0 if data.scene.has("shore") else 43.0
 	radius = 29.0 if data.scene.has("shore") else 36.0
@@ -384,16 +419,7 @@ func refresh(data, path, notice):
 		if path_to_foe.size() > 0 and path_to_foe.size()-1 <= data.get("attack_range",1):
 			in_range.append(cell)
 	cancel_preview()
-	if tween:
-		tween.kill()
-	if path.size() > 1 and path.back() == data.at:
-		pawn = pos(path.front())
-		tween = create_tween()
-		for cell in path.slice(1):
-			tween.tween_property(self,"pawn",pos(cell),0.105)
-		tween.finished.connect(queue_redraw)
-	else:
-		pawn = pos(data.at)
+	pawn = pos(data.at)
 	refresh_actions()
 	if notice:
 		hint.text = notice
@@ -955,8 +981,10 @@ func draw_party():
 		for index in group.size():
 			var id = group[index]
 			var m = party[id]
-			var point: Vector2 = pawn if id == actor else pos(cell)
-			if group.size() == 1:
+			var point := pos(cell)
+			if id == mover:
+				point = pawn
+			elif group.size() == 1:
 				var shared = target_at(cell) or cell == local_npc.get("at",-1) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
 				point += Vector2(19,8) if shared else Vector2.ZERO
 			else:

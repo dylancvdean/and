@@ -54,6 +54,8 @@ func run():
 	var buttons = v.context.find_children("*","Button",true,false)
 	assert(buttons[0].text == "Take pearl" and buttons[1].text == "Inspect")
 	buttons[1].pressed.emit()
+	assert(v.waiting and v.snapshot.turn == 0 and app.state.turn == 1)
+	await v.settled
 	assert(app.state.at == s.scene.relic and not app.state.inventory and not app.state.open)
 	assert("groove" in app.state.journal.back())
 	v.send("inspect the pearl")
@@ -76,11 +78,15 @@ func run():
 	var saved = app.store.read()
 	assert(Campaign.valid(saved) and saved.at == wreck and saved.scene.shore == "carried")
 	assert(not await app.game.turn(saved,"host","/use wreck salvage","",-1))
+	assert(v.waiting and v.snapshot.scene.shore == "wreck" and not v.snapshot.shared)
+	await v.settled
 	assert(v.snapshot.shared[0].name == "Tarred rope")
 	v.toggle_panel("Party")
 	var rig = v.dashboard.find_children("*","Button",true,false).filter(func(b): return b.text == "Rig tide winch")
 	assert(rig.size() == 1)
 	rig[0].pressed.emit()
+	assert(app.state.open and not v.snapshot.open and v.snapshot.scene.shore == "carried")
+	await v.settled
 	assert(app.state.open and app.view.snapshot.shared.is_empty())
 	var both = await app.game.turn(saved,"host","take pearl","",-1)
 	var keep = await app.game.turn(both.state,"host","/use winch rig","",-1)

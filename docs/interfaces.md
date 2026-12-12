@@ -37,3 +37,7 @@ Campaign.snapshot exposes `npcs` for the current site, `foes` for living opponen
 The snapshot exposes interactions as records with an ID, display label, tile and legal verbs. The client can send `/use ID VERB` or choose **Walk here**. The host looks up the object again, checks the current revision and path, then commits movement and the interaction together. Combat blocks these commands. Local item requests, direct text commands and specific object tools from the mediator use the same game operations. The shared pack shows the party's quest items separately from personal equipment.
 
 The default court gains the shoreline on upgrade. The saved `scene.shore` field tracks the rope at the wreck, carried by the party or rigged on the winch. Existing core coordinates and quest progress remain in place. Other locations and XML packs keep their own boundaries. The bank outline and two salvage landmarks are authored. The live model places central landmarks and obstacles.
+
+## Movement presentation
+
+A committed movement sends the path and the public party ID in `snapshot.mover` to each viewer. Clients with the matching start position animate that member over the previous snapshot, then present the new scene, inventory, journal and speech together on arrival. Further snapshots wait in order. The view emits `settled` when playback drains. Initial loads, reconnects without a matching start position and actions at the current tile display immediately. Animation never delays the host's commit.

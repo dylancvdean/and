@@ -328,10 +328,12 @@ func publish(path: Array, notice := "", moved := ""):
 	busy = false
 	admit()
 	for peer in seats.peers:
-		send_view(peer,path if moved == seats.peers[peer] else [],notice)
+		send_view(peer,path,notice,moved)
 
-func send_view(peer: int,path: Array,notice: String):
+func send_view(peer: int,path: Array,notice: String,moved := ""):
 	var snapshot := Campaign.snapshot(state,seats.peers[peer])
+	if path.size() > 1:
+		snapshot.mover = moved
 	snapshot.can_fork = peer == 1 and can_fork()
 	snapshot.hosting = peer == 1 and "--host" in args
 	if snapshot.current:
@@ -352,6 +354,8 @@ func display(snapshot: Dictionary, path: Array, notice: String):
 	view.actor = snapshot.actor
 	view.refresh(snapshot,path,notice)
 	if testing:
+		if view.tween:
+			await view.settled
 		print("Snapshot ", snapshot.turn, " ", snapshot.journal.back())
 		if notice or "notes" in snapshot or "Narration unavailable" in snapshot.journal.back():
 			get_tree().quit(1)

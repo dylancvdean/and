@@ -16,6 +16,7 @@ func run(slot):
 	var view = app.view
 	assert(view.snapshot.can_fork)
 	view.walk(app.state.scene.relic)
+	await view.settled
 	view.send("take pearl")
 	assert(app.state.turn == 2 and app.state.inventory == ["pearl"])
 	var panel = view.history
@@ -42,6 +43,7 @@ func run(slot):
 	assert(app.state.at == app.state.scene.relic)
 	assert(original.read().inventory == ["pearl"])
 	view.walk(app.state.scene.gate)
+	await view.settled
 	assert(app.state.turn == 2 and app.state.at == app.state.scene.gate)
 	assert(original.read().at == app.state.scene.relic)
 	assert("exists" in app.fork_campaign(slot))

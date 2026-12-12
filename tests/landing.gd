@@ -43,6 +43,7 @@ func run():
 	assert(app.state.party.host.role == "Mage" and app.state.difficulty == "perilous")
 	assert(app.state.has("pack") and app.can_fork())
 	app.view.walk(app.state.scene.keeper)
+	await app.view.settled
 	app.view.send("/talk keeper")
 	assert(app.state.turn == 2 and app.view.snapshot.npcs[0].met)
 	app.view.send("Thanks for your help")
