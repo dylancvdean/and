@@ -1,0 +1,243 @@
+extends PanelContainer
+
+signal requested(action: String)
+signal walk(tile: int)
+
+const Speech = preload("res://client/speech.gd")
+const WHITE = Color("f4efda")
+const GOLD = Color("ffcf83")
+const SEA = Color("8de2cf")
+const ROLES = ["Guardian","Mage","Healer"]
+
+var actor: String
+var snapshot: Dictionary
+var speech: Speech
+var body := VBoxContainer.new()
+var page: String
+var scroller := ScrollContainer.new()
+var heading := Label.new()
+
+static func style(color: Color, margin: int = 8) -> StyleBoxFlat:
+	var b := StyleBoxFlat.new()
+	b.bg_color = color
+	b.set_corner_radius_all(6)
+	b.content_margin_left = margin
+	b.content_margin_right = margin
+	b.content_margin_top = margin
+	b.content_margin_bottom = margin
+	return b
+
+static func skin(control: Button):
+	for mode in ["normal","hover","pressed","disabled","focus"]:
+		var tint := Color("235052") if mode == "normal" else Color("32716c")
+		if mode == "disabled":
+			tint = Color("1c373d")
+		if mode == "focus":
+			tint = Color.TRANSPARENT
+		control.add_theme_stylebox_override(mode,style(tint))
+	control.add_theme_font_size_override("font_size",15)
+	control.add_theme_color_override("font_color",WHITE)
+	control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+func _ready():
+	position = Vector2(40,112)
+	size = Vector2(780,650)
+	add_theme_stylebox_override("panel",style(Color("19343a"),26))
+	var layout := VBoxContainer.new()
+	add_child(layout)
+	layout.add_theme_constant_override("separation",18)
+	var bar := HBoxContainer.new()
+	layout.add_child(bar)
+	bar.add_child(heading)
+	heading.add_theme_font_size_override("font_size",24)
+	heading.add_theme_color_override("font_color",WHITE)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	action(bar,"Close  ×",hide)
+	layout.add_child(HSeparator.new())
+	layout.add_child(scroller)
+	scroller.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_theme_constant_override("separation",13)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroller.add_child(body)
+	hide()
+
+func action(parent, text: String, callback) -> Button:
+	var control := Button.new()
+	control.text = text
+	skin(control)
+	control.pressed.connect(callback)
+	parent.add_child(control)
+	return control
+
+func row() -> HBoxContainer:
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation",12)
+	body.add_child(line)
+	return line
+
+func note(value: String, color := WHITE, font := 16, parent = body):
+	var title := Label.new()
+	title.text = value
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_color_override("font_color",color)
+	title.add_theme_font_size_override("font_size",font)
+	parent.add_child(title)
+
+func show_page(which: String, data: Dictionary, id: String, audio: Speech):
+	for child in body.get_children():
+		body.remove_child(child)
+		child.queue_free()
+	snapshot = data
+	actor = id
+	speech = audio
+	page = which
+	heading.text = page
+	scroller.scroll_vertical = 0
+	match page:
+		"Party":
+			party()
+		"Region":
+			region()
+		"Voices":
+			audio_settings()
+	show()
+
+func submit(op: String):
+	hide()
+	requested.emit(op)
+
+func party():
+	if not snapshot.combat and (snapshot.can_create or snapshot.can_recruit):
+		note("YOUR COMPANY", GOLD,14)
+		note("Guardians rally, Mages burst and Healers mend. Choose a name and role, then use an available action below.")
+		var line := row()
+		var name_box := LineEdit.new()
+		name_box.placeholder_text = "Character name"
+		name_box.max_length = 32
+		name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(name_box)
+		var role := OptionButton.new()
+		for title in ROLES:
+			role.add_item(title)
+		skin(role)
+		line.add_child(role)
+		var feedback := Label.new()
+		feedback.hide()
+		for mode in ["create","recruit"]:
+			if snapshot["can_" + mode]:
+				action(line,"Create hero" if mode == "create" else "Recruit AI",func():
+					var hero_name := name_box.text.strip_edges()
+					if hero_name.is_empty():
+						feedback.text = "Enter a name first."
+						feedback.show()
+						name_box.grab_focus()
+						return
+					submit("/%s %s %s" % [mode,ROLES[role.selected],hero_name])
+				)
+		feedback.add_theme_color_override("font_color",GOLD)
+		body.add_child(feedback)
+	if snapshot.get("can_ai",false):
+		action(body,"Ask a companion to act",submit.bind("/ai"))
+	for id in snapshot.party:
+		var m = snapshot.party[id]
+		body.add_child(HSeparator.new())
+		var suffix := "  ·  You" if id == actor else ("  ·  AI" if m.ai else "")
+		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20)
+		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus])
+		if m.has("abilities"):
+			var scores := []
+			for key in ["str","dex","con","int","wis","cha"]:
+				scores.append("%s %d" % [key.to_upper(),m.abilities[key]])
+			note("     ".join(scores),GOLD,15)
+			var condition := ", ".join(m.conditions) if m.conditions else "Healthy"
+			var spells := "   •   Spell slots %d/%d" % [m.slots,m.max_slots] if m.max_slots else ""
+			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition])
+			if m.has("skills"):
+				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15)
+		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
+		var worn := ", ".join(m.equipment) if m.equipment else "None"
+		note("Pack   %s\nEquipped   %s" % [pack,worn], SEA)
+		if id == actor:
+			var controls := row()
+			for op in ["equip","unequip","potion","rest","short_rest"]:
+				if op in snapshot.actions:
+					action(controls,"Drink tonic" if op=="potion" else op.capitalize(),submit.bind("/op "+op))
+
+func region():
+	var world = snapshot.world
+	note(world.name,GOLD,22)
+	note(world.premise)
+	note("Survey scraps   %d/4    •    Difficulty   %s" % [world.get("scraps",0),snapshot.get("difficulty","standard").capitalize()],SEA)
+	if snapshot.has("rapport"):
+		note("Keeper rapport   %+d" % snapshot.rapport,SEA)
+	if snapshot.get("summary",""):
+		note("CAMPAIGN JOURNAL",GOLD,14)
+		note(snapshot.summary)
+	if world.get("event",""):
+		note(world.event,SEA)
+	note("ROUTES    /    VISIT %d" % world.get("visits",1),GOLD,14)
+	note("Approach a crossing, then travel with the whole party. Select a route here or click its marker on the map.")
+	for destination in world.exits:
+		var tile := int(world.exits[destination])
+		var route := row()
+		note(world.destinations[destination],WHITE,17,route)
+		if world.id=="court" and not snapshot.open:
+			note("Open the tide gate first.",GOLD,15,route)
+		elif tile == snapshot.at:
+			action(route,"Travel",submit.bind("/travel "+destination)).disabled = not snapshot.combat.is_empty()
+		else:
+			action(route,"Approach",approach.bind(tile)).disabled = not snapshot.combat.is_empty()
+	if world.get("factions",[]):
+		note("FACTIONS",GOLD,14)
+		for faction in world.factions:
+			note(str(faction))
+
+func approach(tile: int):
+	hide()
+	walk.emit(tile)
+
+func audio_settings():
+	speech.find_voices()
+	if speech.voices.is_empty():
+		note("No system voices were found. Install a local speech voice and reopen this panel.",GOLD)
+		return
+	var enabled := CheckButton.new()
+	enabled.text = "Read new dialogue and narration aloud"
+	enabled.button_pressed = speech.enabled
+	enabled.toggled.connect(speech.toggle)
+	body.add_child(enabled)
+	note("Character profiles travel with the campaign. Specific system voice choices stay on this device.", SEA)
+	var mine = snapshot.party[actor]
+	var profile_line := row()
+	note("My voice profile",GOLD,16,profile_line)
+	var chooser := OptionButton.new()
+	for profile in Speech.PROFILES:
+		chooser.add_item(profile)
+	chooser.selected = Speech.index(mine.voice)
+	skin(chooser)
+	profile_line.add_child(chooser)
+	action(profile_line,"Save profile",func(): submit("/voice profile"+str(chooser.selected+1)))
+	body.add_child(HSeparator.new())
+	var speakers := {"DM":"profile1","Keeper":"profile4"}
+	for m in snapshot.party.values():
+		speakers[m.name] = m.voice
+	for speaker in speakers:
+		var line := row()
+		note(speaker,WHITE,16,line)
+		var voice := OptionButton.new()
+		voice.fit_to_longest_item = false
+		voice.clip_text = true
+		voice.custom_minimum_size.x = 270
+		voice.add_item("Automatic")
+		for v in speech.voices:
+			voice.add_item(v.name + " · " + v.language)
+		voice.selected = speech.selected_voice(speaker)+1
+		voice.item_selected.connect(func(i): speech.select_voice(speaker, speech.voices[i-1].id if i else ""))
+		skin(voice)
+		line.add_child(voice)
+		action(line,"Preview",func():
+			var profile = "profile"+str(chooser.selected+1) if speaker == mine.name else speakers[speaker]
+			speech.say(speaker,profile,"The lanterns shine against the tide.",true)
+		)

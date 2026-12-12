@@ -1,56 +1,70 @@
 # Lantern Reach
 
-A playable first slice of a modular tabletop RPG in Godot 4.7. Cross a flooded court, speak to the keeper and free a stranded ferry. One shared adventurer, one generated location and one encounter. The fifth-edition module currently covers a d20 check.
+An experimental, offline-first RPG built in Godot 4.7. Lead up to four adventurers through a flooded ferry court, a settlement, a stone archive and a marsh. Collect a lost survey, settle a dispute between two guilds and return to places that change while you're away.
 
-![The Salt Steps in the scripted demo](docs/preview.png)
+![Harbor of Moths in the Godot client](docs/preview.png)
 
-## Play on Apple Silicon
+## Play
 
-On this development Mac the environment and both official checkpoints are installed. From the repository root run:
+On the development Mac, run `./play.sh`. It launches both Inkling models on MLX and resumes the **live** campaign. The two checkpoints share a runtime. Brazier is unnecessary. Opening project.godot directly runs the **demo** campaign with scripted actions, no model installation and no generative dialogue.
+
+For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT to the executable path if Godot is outside /Applications. Allow about 40 GB for weights plus the environment and working memory.
 
 ```sh
-./play.sh
+./setup.sh
+./play.sh --slot=firstJourney
 ```
 
-The launcher starts one loopback MLX process, starts Godot and stops inference when Godot exits. No account or network connection is needed after setup. Choose a new save with `./play.sh --slot=second`. Names must be valid identifiers. Use `SLOTS=1 ./play.sh` to trade latency for lower residency.
+The setup script creates an isolated Python 3.13 environment and downloads the pinned checkpoints. Subsequent play is offline. Use a new slot name to begin again. On the 128 GB M4 Max, the launcher permits two resident models, with an estimated budget of 80% of Metal's recommended working set. Set SLOTS=1 to force eviction or BUDGET_GIB to constrain the model estimate. These settings do not cap total system RAM. A single model must still fit. The [GGUF adapter](docs/gguf.md) is an alternative for llama.cpp and Vulkan, pending real AMD hardware validation.
 
-Click a landmark to walk to it. The first button changes with the selection. Try typing “I wrap the pearl in my scarf and pocket it” after approaching it. Select the gate and describe how you open it. Without the pearl, a check decides the result. Use **Ask the DM** to ask a question without spending an item. The last twelve entries are visible. The full journal saves after every accepted turn.
+### First journey
 
-### First install
+1. Open **Party** to customize your default Guardian or choose Mage or Healer. Recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
+2. Click the glowing pearl, take it, approach the gate and open it. You can also attempt a check at the gate. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
+3. Use **Explore** once at each location for the survey. **Region** shows exits and your journal. Walk onto an exit and choose **Travel together**. Your party travels as a group.
+4. **Challenge** begins a local encounter. Take turns using the buttons or describe an action. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.
 
-Install Godot 4.7 and uv. Set GODOT to the full binary path if outside /Applications. For the local M4 Max profile:
+### Hosting
 
-```sh
-uv venv --python 3.13
-uv pip install -r inference/requirements.txt
-./inference/download.sh
-./play.sh
-```
-
-Allow about 40 GB of downloads plus runtime memory. The MLX dependency is pinned to a revision with Inkling support. Both checkpoints share MLX. Brazier is unnecessary. The default pair uses two resident slots. The launcher expects port 8291 to be available.
-
-### Godot alone and multiplayer
-
-Opening project.godot and pressing Play starts a scripted demo with limited keyword recognition. From a shell:
+Choose one host command. The server owns inference, rules, saves and world simulation. A client needs only Godot and this project, including any custom assets.
 
 ```sh
-GODOT=/Applications/Godot.app/Contents/MacOS/Godot
-"$GODOT" -- --slot=demo
 ./play.sh --host --slot=party
 ./play.sh --server --slot=dedicated
-"$GODOT" -- --join=127.0.0.1
 ```
 
-Run one host at a time. Replace the join address with the host LAN IP. Default UDP port 7134, override with --port=NUMBER. Only the authority needs the models. The dedicated server starts without a connected player. For scripted hosting use `"$GODOT" --headless -- --server` or `"$GODOT" -- --host`. Use only with trusted peers on a private network. ENet here has no authentication, encryption or individual seat controls. Everyone controls the same pawn.
+For scripted hosting use `godot -- --host` or `godot --headless -- --server`. On each client run the following with the host's address.
 
-Godot writes user://SLOT.json, normally under ~/Library/Application Support/Godot/app_userdata/Lantern Reach on macOS. Back up this file with the host stopped. Avoid running two authorities on the same slot. The defaults are demo and live. Invalid saves stop loading.
+```sh
+godot -- --join=127.0.0.1 --profile=north
+```
 
-### Other inference servers
+Use the Godot binary path if it isn't on PATH. The default is UDP 7134. Set --port=NUMBER on both sides to change it. Profiles keep a local reconnect credential tied to address and port. Use a different profile for each player sharing a machine. The dedicated host runs without a local seat connected. The first arrival claims the starting adventurer. Join before combat. Disconnected seats persist and another player can invoke **AI turn** for them. Use a trusted private network. ENet traffic here is unencrypted, and there is no account authentication or lost-profile recovery.
 
-Run Godot directly with `-- --live` and optional --host, or `--headless -- --server --live`. Set BASE_URL and INSTRUCT_URL to OpenAI-compatible roots ending in /v1. BASE_MODEL and INSTRUCT_MODEL select model IDs. BASE_KEY and INSTRUCT_KEY are optional bearer credentials. Raw /completions and /chat/completions must be available for their respective roles. External inference sends campaign context, including notes for the base model, to those endpoints. Keep credentials on the host.
+### Campaign options
 
-### Verification
+| Option | Behavior |
+| --- | --- |
+| --slot=NAME | Load or create a named campaign. Use identifier characters. |
+| --difficulty=story, standard or perilous | Set check DCs and encounter difficulty when creating a campaign. |
+| --guide=PATH | Public-facing tone and narrative direction, up to 2,000 characters. |
+| --notes=PATH | Private host notes for offscreen simulation, up to 2,000 characters. |
+| --strict | Persistently disable the optional documented DC discount for creative plans. |
+| --pack=res://content/harbor.xml | Use the [authored lamp adventure](docs/content.md) for a new slot. |
+| --branch-from=SOURCE --slot=NEW | Fork an existing save without overwriting it. |
+| --creative | Allow local host /edit TEXT and live /regenerate for the last narrated entry. Rolls and structured changes remain binding. |
 
-`./tests/smoke.sh` runs headless deterministic checks, plays the scripted adventure, reloads it and repeats over both ENet host configurations. Set GODOT for other platforms. Use `./play.sh --smoke --slot=freshTest` with an unused slot for the full live path. Generated text is stochastic. A failed narration check preserves the mechanical outcome. Model errors never trigger silent scripted play.
+Saves live under user://, typically ~/Library/Application Support/Godot/app_userdata/Lantern Reach on macOS. Back up the entire directory, including history and seat files, while stopped. Avoid two authorities writing the same slot. The host upgrades first-slice saves on load. Use a branch to preserve a legacy original.
 
-See [architecture and roadmap](docs/architecture.md), [interfaces](docs/interfaces.md) and [dependency assessment](docs/dependencies.md). Original code and procedural artwork are MIT licensed. No weights, third-party artwork or SRD text are included.
+### External endpoints
+
+Start Godot directly with `-- --live` and optional --host, or `--headless -- --server --live`. BASE_URL and INSTRUCT_URL are independent OpenAI-compatible roots ending in /v1. BASE_MODEL and INSTRUCT_MODEL select models. BASE_KEY and INSTRUCT_KEY supply optional bearer credentials. Use raw /completions for the pretrained model and /chat/completions for the mediator. External providers receive campaign context including private simulation notes. The bundled local adapters listen on 127.0.0.1.
+
+## Development
+
+- `./tests/smoke.sh` checks mechanics, saves, content, travel, the client and both hosting modes.
+- `./tests/peers.sh` restarts a real server and reconnects two profiles in reverse order.
+- `./tests/live.sh` plays an extended campaign using both local MLX models. `./play.sh --smoke --slot=freshTest` tests live generation in the graphical client. Choose a new test slot each time.
+- `.venv/bin/python -m unittest discover -s tests -p test_gguf.py` exercises the GGUF bridge with local test doubles.
+
+See [architecture and roadmap](docs/architecture.md), [interfaces](docs/interfaces.md), [world simulation](docs/world.md) and [dependency assessment](docs/dependencies.md). The original engine, demonstration content and artwork are MIT licensed. No model weights, third-party artwork or SRD prose are bundled.

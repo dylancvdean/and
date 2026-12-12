@@ -1,0 +1,316 @@
+extends RefCounted
+
+const Reach = preload("res://game/reach.gd")
+const Party = preload("res://game/party.gd")
+const World = preload("res://game/world.gd")
+const Memory = preload("res://engine/memory.gd")
+const Grid = preload("res://engine/grid.gd")
+const Director = preload("res://game/director.gd")
+const Rules = preload("res://rules/fifth.gd")
+const Rulings = preload("res://game/rulings.gd")
+const Content = preload("res://engine/content.gd")
+const PRESETS = {"story":-3, "standard":0, "perilous":3}
+
+var director
+var game := Reach.new(Rules)
+var rng := RandomNumberGenerator.new()
+
+func _init(provider):
+	director = Director.new(provider)
+
+static func authored(path: String) -> Dictionary:
+	var pack := Content.load_pack(path)
+	if not pack or pack.width != 8 or pack.height != 8 or pack.spawn != 56:
+		return {}
+	var scene := pack_layout(pack)
+	if not scene:
+		return {}
+	var s := Reach.new_state(scene,pack.intro)
+	s.pack = pack
+	return s
+
+static func pack_layout(pack: Dictionary) -> Dictionary:
+	var scene := {"name":pack.scene.name,"rocks":pack.scene.rocks}
+	for role in Reach.TARGETS:
+		scene[role] = pack.scene.get(role)
+	return Reach.layout(scene)
+
+func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
+	if not Reach.valid(s) or difficulty not in PRESETS:
+		return false
+	if s.version == 1:
+		s.version = 2
+		s.party = {"host":Party.create("Rowan", "Guardian", false)}
+		s.party.host.at = s.at
+		s.claims = {} if dedicated else {"host":"local"}
+		s.combat = {}
+		s.cleared = false
+		s.summary = ""
+		s.summarized = 0
+		s.difficulty = difficulty
+		s.customized = []
+		await World.initialize(s, director.models)
+	if not s.has("marks"):
+		s.marks = {}
+		s.bonds = {}
+		s.discretion = true
+	Party.upgrade(s)
+	return valid(s)
+
+static func valid(s) -> bool:
+	if not Reach.valid(s) or s.version != 2 or not Memory.valid(s):
+		return false
+	if "guide" in s and not Reach.text_ok(s.guide,2000):
+		return false
+	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
+		return false
+	if s.get("difficulty") not in PRESETS or not s.get("claims") is Dictionary or not s.get("customized") is Array:
+		return false
+	if not Party.valid(s) or not World.valid(s) or not Rulings.valid(s):
+		return false
+	if "pack" in s:
+		if not Content.valid(s.pack):
+			return false
+		var court = s.scene if s.world.id == "court" else s.world.places.court.away.scene
+		if pack_layout(s.pack) != court:
+			return false
+	for key in s.claims:
+		if key not in s.party or s.party[key].ai or not Reach.text_ok(s.claims[key],64):
+			return false
+	for key in s.party:
+		if Grid.route(56,s.party[key].at,s.scene.rocks).is_empty():
+			return false
+	return true
+
+static func can_create(s, actor) -> bool:
+	var pc = s.party[actor]
+	return actor not in s.customized and s.combat.is_empty() and pc.xp == 0 and pc.hp == pc.max_hp
+
+static func snapshot(s, actor: String) -> Dictionary:
+	var data := Reach.public_view(s)
+	data.actor = actor
+	data.party = s.party
+	data.at = s.party[actor].at
+	data.combat = s.combat
+	data.current = Party.current(s)
+	data.actions = Party.actions(s,actor)
+	data.world = World.public_view(s)
+	data.props = s.marks.get(data.world.id,[]).duplicate(true)
+	data.rapport = s.bonds.get(actor,0)
+	data.summary = s.summary
+	data.difficulty = s.difficulty
+	data.can_create = can_create(s,actor)
+	data.can_recruit = s.party.size() < 4 and s.combat.is_empty()
+	data.can_ai = not companion(s).is_empty()
+	if s.combat.is_empty() and not data.world.explored:
+		data.actions.append("explore")
+	if not s.combat and data.props.any(func(p): return p.at == data.at):
+		data.actions.append("inspect")
+	if "pack" in s and s.world.id == "court":
+		if not s.combat:
+			for op in Content.actions(s.pack,data.at):
+				if not op in data.actions:
+					data.actions.append(op)
+		for id in s.pack.entities:
+			var entity = s.pack.entities[id]
+			if entity.asset or entity.role not in Reach.TARGETS:
+				data.props.append({"id":id,"at":entity.at,"label":id.capitalize(),
+					"asset":s.pack.assets.get(entity.asset,""),"lit":entity.properties.get("lit") == "yes"})
+	return data
+
+static func companion(s) -> String:
+	for key in s.party:
+		if s.party[key].ai and s.party[key].hp > 0:
+			return key
+	return ""
+
+static func add_member(s, key, name, role, ai) -> bool:
+	var member = Party.create(name,role,ai)
+	if member.is_empty() or "\n" in name or ":" in name or name.to_lower() in ["table","dm","keeper"]:
+		return false
+	for other in s.party:
+		if other != key and s.party[other].name.to_lower() == name.to_lower():
+			return false
+	member.at = s.party[key].at if key in s.party else s.at
+	s.party[key] = member
+	return true
+
+func command(s: Dictionary, actor: String, action: String) -> String:
+	var parts := action.split(" ",false,2)
+	if action in ["/inspect","/op inspect"] and not s.combat:
+		for item in s.marks.get(s.world.id,[]):
+			if item.at == s.at:
+				return "You recognize the %s left here earlier." % item.label
+	match parts[0]:
+		"/create", "/recruit":
+			var recruit := parts[0] == "/recruit"
+			if parts.size() != 3 or s.combat or (recruit and s.party.size() >= 4):
+				return ""
+			if not recruit and not can_create(s,actor):
+				return ""
+			var key := "p" + str(s.party.size()+1) if recruit else actor
+			if not add_member(s,key,parts[2].strip_edges(),parts[1],recruit):
+				return ""
+			s.customized.append(key)
+			return "%s the %s joins the expedition." % [s.party[key].name,parts[1]]
+		"/voice":
+			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
+				s.party[actor].voice = parts[1]
+				return "Voice selected."
+		"/travel":
+			if parts.size() == 2 and parts[1] in World.public_view(s).exits and not s.combat:
+				return await World.travel(s,parts[1],director.models)
+		"/op":
+			if parts.size() != 2:
+				return ""
+			if parts[1] == "explore" and not s.combat:
+				return World.explore(s)
+			if parts[1] in Party.actions(s,actor):
+				return Party.resolve(s,actor,parts[1],rng)
+			if "pack" in s and s.world.id == "court" and not s.combat:
+				return Content.interact(s.pack,s.at,parts[1])
+	return ""
+
+func turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
+	var s := original.duplicate(true)
+	var path := []
+	var outcome := ""
+	var prose := ""
+	var who: String = s.party[actor].name
+	s.at = s.party[actor].at
+	if tile != -1:
+		if s.combat:
+			return {}
+		var move := game.resolve(s,"move",1,tile)
+		if move.is_empty():
+			return {}
+		s = move.state
+		s.party[actor].at = s.at
+		path = move.path
+		outcome = move.outcome
+		action = "Walk to tile " + str(tile)
+	elif action.begins_with("/"):
+		outcome = await command(s,actor,action)
+		action = ""
+	else:
+		var public := snapshot(s,actor)
+		var choices: Array = public.actions
+		var tools := {}
+		if not s.combat:
+			for key in public.world.exits:
+				tools["walk_to_" + key] = public.world.exits[key]
+			if public.world.id == "court":
+				tools.walk_to_keeper = s.scene.keeper
+				tools.walk_to_gate = s.scene.gate
+				if not s.open and not s.inventory:
+					tools.walk_to_pearl = s.scene.relic
+			choices.append_array(tools.keys())
+		var op: String = await director.interpret(s,action,target,choices)
+		var success := true
+		if op in tools:
+			return await turn(original,actor,action,target,tools[op])
+		elif op in choices:
+			outcome = await command(s,actor,"/op " + op)
+		elif op == "attempt" and not s.combat:
+			var decision := await Rulings.adjudicate(s,actor,action,director.models,PRESETS[s.difficulty],rng)
+			outcome = decision.text
+			success = decision.success
+		else:
+			if s.combat and op != "ask":
+				return {}
+			if World.public_view(s).id != "court" and op in ["open","talk","take"]:
+				op = "ask"
+			var resolved := game.resolve(s,op,rng.randi_range(1,20),null,PRESETS[s.difficulty])
+			if resolved.is_empty():
+				return {}
+			s = resolved.state
+			outcome = resolved.outcome
+		if not outcome.is_empty():
+			var narration: String = await director.narrate(s,action,outcome)
+			if narration:
+				prose = "\n" + ("Keeper: " if op == "talk" else "DM: ") + narration
+				if success:
+					var change := await Rulings.extract(s,actor,op,narration,director.models)
+					if change:
+						prose += "\nTable: " + change
+			elif director.models:
+				prose = "\nNarration unavailable."
+	if outcome.is_empty():
+		return {}
+	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
+	if not push_entry(s,entry):
+		return {}
+	return {"state":s,"path":path}
+
+static func push_entry(s: Dictionary, text: String) -> bool:
+	if not Reach.text_ok(text,3000):
+		return false
+	s.turn += 1
+	s.journal.append(text)
+	return true
+
+func ai_turn(s, actor: String) -> bool:
+	var pc = s.party[actor]
+	var choices := Party.actions(s,actor)
+	if not s.combat:
+		choices = ["follow","scout"]
+	if choices.is_empty():
+		return false
+	var op: String = "attack" if "attack" in choices else choices[0]
+	var speech := "I'll stay close."
+	if director.models:
+		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
+Adventurer: %s
+Choices: %s
+Scene: %s
+Combat: %s
+Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name, JSON.stringify(s.combat), s.journal.slice(-3)])
+		if proposal.get("op") in choices:
+			op = proposal.op
+		if Reach.text_ok(proposal.get("say"),200):
+			speech = proposal.say.split("\n")[0]
+	var outcome := ""
+	if s.combat:
+		outcome = Party.resolve(s,actor,op,rng)
+	else:
+		var exits: Dictionary = World.public_view(s).exits
+		var destination: int = exits.values()[0] if op == "scout" and exits else s.at
+		var move := game.resolve(s,"move",1,destination)
+		if not move.is_empty():
+			pc.at = move.state.at
+			outcome = pc.name + " moves to tile " + str(pc.at) + "."
+	if outcome.is_empty():
+		return false
+	return push_entry(s,pc.name + ": " + speech + "\nTable: " + outcome)
+
+# Creative mode replaces only the final descriptive line. The already
+# committed roll, inventory and spatial effects remain binding on this branch.
+func revise(original: Dictionary, request: String) -> Dictionary:
+	var entry: String = original.journal.back()
+	var index := entry.rfind("\nDM: ")
+	if index == -1:
+		index = entry.rfind("\nKeeper: ")
+	if index == -1:
+		return {}
+	var end := entry.find("\n",index+1)
+	if end == -1:
+		end = entry.length()
+	var prefix := entry.left(index)
+	var replacement := request.trim_prefix("/edit ").strip_edges()
+	var s := original.duplicate(true)
+	if request == "/regenerate":
+		if not director.models:
+			return {}
+		var ruling := prefix.find("\nTable: ")
+		if ruling == -1:
+			return {}
+		s.journal.pop_back()
+		replacement = await director.narrate(s,prefix.left(ruling),prefix.substr(ruling+8))
+		s.journal.append(entry)
+	if not Reach.text_ok(replacement,1200) or "\n" in replacement:
+		return {}
+	var revised := entry.left(entry.find(": ",index)+2) + replacement + entry.substr(end)
+	if not Reach.text_ok(revised,3000):
+		return {}
+	s.journal[-1] = revised
+	return {"state":s,"path":[]}

@@ -6,10 +6,10 @@ var models
 func _init(provider):
 	models = provider
 
-func begin() -> Dictionary:
+func begin(guide := Reach.NOTES) -> Dictionary:
 	if not models:
 		return Reach.new_state(Reach.layout(Reach.SAMPLE), Reach.OPENING)
-	var intro = await models.generate(false, "DM notes: " + Reach.NOTES + """
+	var intro = await models.generate(false, "DM notes: " + guide + """
 The keeper stands on the stones. The loose pearl rests far from the locked gate. The tide is rising.
 
 Player: What does the flooded ferry court look like?
@@ -35,25 +35,36 @@ func options(tiles: Array, count := 3) -> Array:
 	tiles.shuffle()
 	return tiles.slice(0,count)
 
-func interpret(s, action, target) -> String:
+func interpret(s, action, target, choices := []) -> String:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
 	if not models:
+		if action.to_lower() in choices:
+			return action.to_lower()
 		return Reach.scripted(action, target)
+	var context := Reach.public_view(s)
+	context.combat = s.get("combat",{})
+	context.journal = context.journal.slice(-3)
 	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (keeper), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation, conversation), attempt (other uncertain action). Never grant outcomes. Return exactly {"op":"one value"}.
-Context: """ + JSON.stringify(Reach.public_view(s)) + "\nSelection: " + target + "\nPlayer: " + action)
-	if proposal.get("op") in ["talk","take","open","ask","attempt"]:
+Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
+	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""
 
 func narrate(s, action, result) -> String:
 	if not models:
 		if result == "No mechanical change.":
+			if s.has("world") and s.world.id != "court":
+				return "Search this area for a survey scrap or take a marked exit."
 			return "The keeper knows the gate’s secret. Try “talk to keeper”, “take pearl” or “open gate”."
 		return ""
 	var transcript := "\n".join(s.journal.slice(-5))
-	var facts := "The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.open, s.inventory]
-	var prompt: String = "DM notes: " + s.notes + "\n" + facts + """
+	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
+	if s.has("world"):
+		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty
+	# Private events and host notes can only affect public text via explicitly
+	# approved facts. The public transcript uses a separately editable guide.
+	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts + "\nEarlier: " + s.get("summary","") + """
 Session transcript
 Player: I wet my fingers in the shallows.
 Table: The water is cold.
@@ -63,7 +74,7 @@ DM: """ + transcript + "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
 	for attempt in 2:
 		var prose = await models.generate(false, prompt)
 		prose = prose.split("\n")[0]
-		if prose.is_empty():
+		if prose.is_empty() or prose.begins_with("Table:") or prose.begins_with("Player:") or prose.begins_with("DM:"):
 			continue
 		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or gate state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
 """ + facts + "\nRuling: " + result + "\nNarration: " + prose)

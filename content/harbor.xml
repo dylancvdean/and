@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pack version="1" name="Harbor of Moths" width="8" height="8" spawn="56" intro="A ferry waits at the shut gate. Pale moths circle an unlit lamp by the keeper. The pearl on the opposite bank gives off a faint, steady glow.">
+  <asset id="lamp" src="res://content/lamp.svg"/>
+  <class id="fixture" asset="lamp">
+    <property id="lit" value="no"/>
+    <interaction id="light" property="lit" requires="no" set="yes" text="Light spills across the boards. A cloud of moths reveals the keeper's footprints."/>
+    <interaction id="dim" property="lit" requires="yes" set="no" text="The last moth drifts toward the pearl as the flame fades."/>
+  </class>
+  <class id="harbor_lamp" extends="fixture">
+    <interaction id="inspect" text="The brass is polished where a thousand hands have touched it."/>
+  </class>
+  <class id="landmark"/>
+  <room id="dock" x="0" y="0" width="8" height="4"/>
+  <room id="shore" x="0" y="4" width="8" height="4"/>
+  <wall at="24"/>
+  <wall at="25"/>
+  <wall at="26"/>
+  <wall at="28"/>
+  <wall at="29"/>
+  <wall at="30"/>
+  <wall at="31"/>
+  <door id="dock_steps" room="dock" at="27"/>
+  <door id="shore_steps" room="shore" at="35"/>
+  <link from="dock_steps" to="shore_steps"/>
+  <entity id="beacon" class="harbor_lamp" at="18" role="keeper"/>
+  <entity id="moon" class="landmark" at="45" role="relic"/>
+  <entity id="crossing" class="landmark" at="6" role="gate"/>
+</pack>

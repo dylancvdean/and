@@ -1,11 +1,38 @@
-# Authority and milestones
+# Authority and roadmap
 
-One Godot project boots a local authority, ENet listen host, headless authority or remote view. The scene tree owns transport and inference lifetime. The campaign reducer receives data only. Clients send intentions against a revision. Only the host rolls, resolves paths and writes saves. A successful turn publishes a public snapshot after durable replacement. A model never supplies a snapshot update directly.
+The same Godot project runs as a local game, listen host, dedicated process or remote view. The dedicated path creates no client UI. Inference is a separate process selected at the host. The server serializes campaign changes. Every action carries the client's last known turn. The server identifies its actor from the peer, resolves a private candidate and sends each client a personalized public view only after validation and save replacement. Concurrent requests can be dropped while the host is resolving a turn.
 
-The first adventure is a flooded shrine. Raw prose becomes a typed tile scene, then a player chooses a target or walks. The mediator proposes an operation, the rules module resolves uncertainty, and the storyteller describes the actual result. A scripted version exercises the same reducer without downloads.
+## Where changes belong
 
-1. Prove one persistent room and a shared expedition across all deployments.
-2. Add a region graph, reciprocal portal reservations, lazy scene generation and a private elapsed-time simulation ledger. Test round trips without rerolling layouts.
-3. Split party control by authenticated seat. Add character creation, AI seats using the same intentions, combat rounds, resources, equipment, progression and licensed rules fixtures.
-4. Add bounded rolling summaries with pinned facts, references to archived turns, journal edits, and branch IDs for optional Creative Mode. Keep binding saves the default.
-5. Ship curated runtime installers, modular art, persistent appearance and voice manifests, audio scheduling, content tooling and Steam packaging after redistribution review.
+| Directory | Contract |
+| --- | --- |
+| engine | Rules-independent grid, XML loader, opaque seat credentials, transcript compaction and persistence |
+| rules | Deterministic fifth-edition dice, attacks, saving throws, abilities and progression calculations |
+| game | Lantern Reach campaign, encounter data, travel, simulation, rulings, party reducer and public projection |
+| client | Godot controls, isometric art, local TTS and user preferences |
+| inference | Raw completion and chat transport, MLX loader and llama.cpp process manager |
+| content | An original sample XML adventure and lamp artwork |
+| tests | Deterministic unit and campaign tests, live model runs, rendering and multi-process networking |
+
+The composition root is main.gd. The engine modules contain no reference to Lantern Reach or its classes. The transport and view still refer to this adventure. A total conversion currently requires source changes to those integration points. An independent second game should drive the design of a stable programmable plugin API.
+
+## Model boundaries
+
+The pretrained model continues a raw transcript preceded by a host-editable public guide. The mediator proposes layouts, operations, overlays and summaries. Deterministic reducers own movement, checks, spending and advancement. For an uncertain attempt, the mediator may select a known skill and propose one modest DC reduction. The host records any approved adjustment, rolls the check and asks the base model for the consequence. Successful actions may leave a small inspectable mark. Keeper dialogue can move rapport by one point. This vocabulary intentionally limits simulation. Prose review is probabilistic and can miss contradictions.
+
+The offscreen simulation uses separate private notes, elapsed turns, faction objectives, prior events and existing facts. Only enumerated signs and bounded healing can cross into play. The host stores private notes and hidden events outside the public projection. An external inference provider receives the context for its role. During a model outage, already-adjudicated results can still commit with missing narration. Region and companion generation can fall back to authored choices.
+
+The MLX host runs one request at a time. It considers the selected slot count, measured MLX allocations, a first-load disk estimate and a working-set budget. A cache miss may evict a model before loading its replacement. Prompts are reconstructed on every request. GPU pressure from unrelated applications, real-time speech and renderer workloads is not measured.
+
+## Persistence
+
+Each save includes a versioned snapshot with per-location data, party sheets, active combat, relationships, current survey, private information, summaries and recent journal entries. Compact eight public entries at a time once sixteen unsummarized entries accumulate. Structured state always takes precedence. Archive 128 summarized entries into a SHA-256-addressed page once at least sixteen more remain. Write the page before replacing the save. Missing or corrupt pages block load. Branches share these immutable files and have independent mutable snapshots. The history directory is part of the save. No page garbage collection runs automatically.
+
+## Remaining milestones
+
+1. Extend the rules fixtures to licensed full classes, spell lists and campaigns beyond the four encounter templates. Add grid combat movement, reactions, targets, ranges, death saves and encounter balance tests.
+2. Generalize the fixed four-site graph and 8×8 adapter, use layered modular art and audio assets, and provide content tooling with export validation. Preserve old snapshots with explicit migrations.
+3. Add encrypted authenticated transport, seat recovery, host controls and contention handling before public Internet play. Verify join and restore behavior under dropped packets and interrupted saves.
+4. Benchmark real Vulkan weights on a 16 GB RX 7800 XT. Test latency, sampling fidelity and peak memory before publishing profiles. Add richer model selection, KV reuse and a hardware-aware work queue.
+5. Expand the optional branch commands into a timeline editor. Evaluate indexed event retrieval only if rolling context proves insufficient. Test multi-hundred-hour campaigns and recovery after abrupt shutdown.
+6. Package a redistributable build with a license ledger and runtime checks for GitHub and Steam. No storefront upload or release signing is configured.

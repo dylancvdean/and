@@ -1,0 +1,87 @@
+extends SceneTree
+
+const Campaign = preload("res://game/expedition.gd")
+const Reach = preload("res://game/reach.gd")
+const Store = preload("res://engine/store.gd")
+const Seats = preload("res://engine/seats.gd")
+const Memory = preload("res://engine/memory.gd")
+const Models = preload("res://inference/models.gd")
+var game: Campaign
+var s: Dictionary
+var store := Store.new("crossing_" + str(OS.get_process_id()))
+
+func _initialize():
+	run.call_deferred()
+
+func check(ok: bool, label: String):
+	if not ok:
+		push_error(label)
+		quit(1)
+		assert(false,label)
+
+func take(action: String, tile := -1, actor := "host"):
+	var result := await game.turn(s,actor,action,"",tile)
+	check(not result.is_empty(),"Rejected " + action)
+	s = result.state
+	while s.combat and s.party[Campaign.Party.current(s)].ai:
+		check(await game.ai_turn(s,Campaign.Party.current(s)),"AI stalled")
+	await Memory.compact(s,game.director.models)
+	check(Campaign.valid(s),"Invalid state after " + action)
+	check(store.write(s),"Save failed")
+	s = store.read()
+	check(Campaign.valid(s),"Reload failed")
+	print(s.turn," ",s.journal.back().left(150))
+
+func run():
+	var provider = Models.new() if "--live" in OS.get_cmdline_user_args() else null
+	if provider:
+		root.add_child(provider)
+	game = Campaign.new(provider)
+	game.rng.seed = 91
+	s = Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
+	check(await game.initialize(s,true,"standard"),"Legacy migration failed")
+	var seats := Seats.new()
+	seats.enqueue(11,"a".repeat(64))
+	check(seats.assign(11,s.claims,s.party,false) == "host","Dedicated host")
+	seats.leave(11)
+	seats.enqueue(15,"a".repeat(64))
+	check(seats.assign(15,s.claims,s.party,false) == "host","Reconnect")
+	seats.enqueue(12,"a".repeat(64))
+	check(seats.assign(12,s.claims,s.party,false) == "","Duplicate claim")
+	await take("/create Mage Fern")
+	await take("/recruit Guardian Mira")
+	check(await game.ai_turn(s,"p2"),"Scout")
+	check((await game.turn(s,"host","/travel quay","",-1)).is_empty(),"Travel through closed gate")
+	await take("/voice profile3")
+	await take("/op explore")
+	await take("walk",s.scene.relic)
+	await take("take pearl")
+	await take("walk",s.scene.gate)
+	await take("open gate")
+	await take("/travel quay")
+	var quay: Dictionary = s.scene.duplicate(true)
+	await take("/op explore")
+	await take("/op challenge")
+	for i in 30:
+		if not s.combat:
+			break
+		var choices: Array = Campaign.Party.actions(s,"host")
+		await take("/op burst" if "burst" in choices else "/op attack")
+	check(s.cleared,"Encounter failed")
+	await take("/op equip")
+	for destination in ["archive","quay","fen","quay","court"]:
+		var view := Campaign.snapshot(s,"host")
+		await take("walk",view.world.exits[destination])
+		await take("/travel " + destination)
+		if destination == "quay":
+			check(s.scene == quay and s.cleared,"Lost persistence")
+		if destination in ["archive","fen"]:
+			await take("/op explore")
+	var rendered := Campaign.snapshot(s,"host")
+	check(rendered.world.scraps == 4 and rendered.world.visits == 2,"Region incomplete")
+	check(not rendered.summary.is_empty() and s.summarized > 0,"Compaction failed")
+	check(not "private_event" in JSON.stringify(rendered) and not rendered.has("claims") and not rendered.has("notes"),"Disclosure")
+	check(s.party.host.voice == "profile3" and s.party.host.level >= 2,"Progression")
+	DirAccess.remove_absolute(store.path)
+	print("PASS seats, migration, recruitment, equipment, combat, journal, region and return")
+	quit()

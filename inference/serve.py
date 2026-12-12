@@ -2,29 +2,54 @@
 import argparse
 import gc
 import json
+from pathlib import Path
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import mlx.core as mx
+from huggingface_hub import snapshot_download
 from mlx_lm import load, stream_generate
 from mlx_lm.sample_utils import make_sampler
 
 
+REVISIONS = {
+    "thinkingmachines/Inkling-2-Mini-Base": "b733a3f3232b24bf3f8015d80ca16705d972d40a",
+    "thinkingmachines/Inkling-2-Mini": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c",
+}
+
+
+def checkpoint(name):
+    if name in REVISIONS:
+        return snapshot_download(name, revision=REVISIONS[name], local_files_only=True,
+                                 allow_patterns=["*.json", "model-*.safetensors", "*.jinja"])
+    return name
+
+
 class Pool:
-    def __init__(self, limit):
+    def __init__(self, limit, budget):
         self.limit = limit
+        self.budget = budget
         self.models = OrderedDict()
+        self.estimates = {}
 
     def acquire(self, name):
         if name in self.models:
             self.models.move_to_end(name)
         else:
-            if len(self.models) >= self.limit:
+            path = checkpoint(name)
+            # Include conversion overhead. Replace the disk estimate with the
+            # measured allocation after the first load.
+            weights = sum(p.stat().st_size for p in Path(path).glob("*.safetensors"))
+            required = self.estimates.get(name, int(weights * 1.6) or self.budget)
+            while self.models and (len(self.models) >= self.limit or
+                                   mx.get_active_memory() + required > self.budget):
                 self.models.popitem(last=False)
                 gc.collect()
                 mx.clear_cache()
             print("Loading", name, flush=True)
-            self.models[name] = load(name)
+            before = mx.get_active_memory()
+            self.models[name] = load(path)
+            self.estimates[name] = max(weights, mx.get_active_memory() - before)
         return self.models[name]
 
 
@@ -37,7 +62,9 @@ def complete(body, chat):
         prompt = tokenizer.apply_chat_template(
             body["messages"], tokenize=False, add_generation_prompt=True,
             reasoning_effort="none"
-        ) + "<|message_model|><|content_text|>"
+        )
+        if name == "thinkingmachines/Inkling-2-Mini":
+            prompt += "<|message_model|><|content_text|>"
         prompt = tokenizer.encode(prompt, add_special_tokens=False)
     else:
         prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
@@ -88,10 +115,19 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--slots", type=int, choices=[1, 2], default=2)
+    parser.add_argument("--budget-gib", type=int, default=0)
+    parser.add_argument("--download", action="store_true")
     parser.add_argument("--port", type=int, default=8291)
     parser.add_argument("--base", default="thinkingmachines/Inkling-2-Mini-Base")
     parser.add_argument("--instruct", default="thinkingmachines/Inkling-2-Mini")
     args = parser.parse_args()
     allowed = {args.base, args.instruct}
-    pool = Pool(args.slots)
+    if args.download:
+        for name in sorted(allowed):
+            snapshot_download(name, revision=REVISIONS.get(name), ignore_patterns=["mtp.safetensors"])
+        raise SystemExit(0)
+    recommended = mx.device_info()["max_recommended_working_set_size"]
+    budget = args.budget_gib * 2**30 if args.budget_gib else int(recommended * .8)
+    print(f"MLX model budget {budget / 2**30:.1f} GiB, up to {args.slots} resident", flush=True)
+    pool = Pool(args.slots, budget)
     HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

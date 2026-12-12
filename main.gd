@@ -1,15 +1,17 @@
 extends Node
 
+const Campaign = preload("res://game/expedition.gd")
+const Party = preload("res://game/party.gd")
 const Reach = preload("res://game/reach.gd")
-const Rules = preload("res://rules/fifth.gd")
-const Director = preload("res://game/director.gd")
+const Memory = preload("res://engine/memory.gd")
+const Seats = preload("res://engine/seats.gd")
 const Store = preload("res://engine/store.gd")
 const Models = preload("res://inference/models.gd")
 const View = preload("res://client/view.gd")
 
-var game := Reach.new(Rules)
 var state := {}
-var director
+var seats := Seats.new()
+var game: Campaign
 var store
 var view
 var busy := true
@@ -26,7 +28,6 @@ func _ready():
 	testing = "--smoke" in args
 	var dedicated := "--server" in args
 	var joining := option("--join","")
-	var online := dedicated or "--host" in args or joining != ""
 	var live := "--live" in args
 	var slot := option("--slot", "live" if live else "demo")
 	if not slot.is_valid_identifier():
@@ -36,37 +37,79 @@ func _ready():
 		add_child(view)
 		view.command.connect(submit)
 		view.status("Connecting…" if joining else "Preparing the crossing…")
-	if online:
+	if dedicated or "--host" in args or joining:
 		var peer := ENetMultiplayerPeer.new()
 		var port := int(option("--port","7134"))
-		var err := peer.create_server(port, 4) if not joining else peer.create_client(joining, port)
+		var err := peer.create_server(port,4) if not joining else peer.create_client(joining,port)
 		if err != OK:
 			return fail("Network unavailable.")
 		multiplayer.multiplayer_peer = peer
 		multiplayer.server_disconnected.connect(func(): fail("Host disconnected."))
 		multiplayer.connection_failed.connect(func(): fail("Could not connect."))
 		if joining:
+			var token := Seats.credential(joining + ":" + str(port),option("--profile","default"))
+			if not token:
+				return fail("Could not save reconnect credential.")
+			multiplayer.connected_to_server.connect(func(): register_player.rpc_id(1,token))
 			return
-		multiplayer.peer_connected.connect(welcome)
+		multiplayer.peer_disconnected.connect(disconnected)
 	store = Store.new(slot)
 	var provider = Models.new() if live else null
 	if provider:
 		add_child(provider)
-	director = Director.new(provider)
-	if FileAccess.file_exists(store.path):
-		var saved = store.read()
-		if not Reach.valid(saved):
-			return fail("Invalid save. Original preserved at " + store.path)
-		saved.scene = Reach.layout(saved.scene)
-		saved.turn = int(saved.turn)
-		saved.at = int(saved.at)
-		state = saved
+	game = Campaign.new(provider)
+	var existing := FileAccess.file_exists(store.path)
+	var branch := option("--branch-from","")
+	var pack := option("--pack","")
+	var guide := Reach.NOTES
+	if option("--guide",""):
+		guide = FileAccess.get_file_as_string(option("--guide","")).strip_edges()
+		if not Reach.text_ok(guide,2000):
+			return fail("The public-facing guide must contain 1–2000 characters.")
+	var saved
+	if branch:
+		if existing or not branch.is_valid_identifier() or pack:
+			return fail("Branch requires a source slot and a new destination slot.")
+		var source := Store.new(branch)
+		if not FileAccess.file_exists(source.path):
+			return fail("Branch source does not exist.")
+		saved = source.read()
+	elif existing:
+		saved = store.read()
+	elif pack:
+		saved = Campaign.authored(pack)
 	else:
-		state = await director.begin()
-		if not Reach.valid(state) or not store.write(state):
-			return fail("Scene generation or save failed. Check endpoints and slot.")
+		saved = await game.director.begin(guide)
+	if not saved is Dictionary or not await game.initialize(saved,dedicated,option("--difficulty","standard")):
+		return fail("Could not initialize campaign. Check the slot, difficulty and endpoints. Existing save preserved.")
+	var notes := option("--notes","")
+	if notes:
+		var text := FileAccess.get_file_as_string(notes).strip_edges()
+		if not Reach.text_ok(text,2000):
+			return fail("Notes must contain 1–2000 characters.")
+		saved.notes = text
+	if "--strict" in args:
+		saved.discretion = false
+	if option("--guide",""):
+		saved.guide = guide
+	if branch:
+		saved.origin = {"slot":branch,"turn":saved.turn}
+	if dedicated and saved.claims.get("host") == "local":
+		saved.claims.erase("host")
+	if not dedicated:
+		seats.peers[1] = "host"
+		if not saved.claims.has("host"):
+			saved.claims.host = "local"
+	if not store.write(saved):
+		return fail("Cannot write campaign.")
+	state = saved
 	print("Ready: ", store.path)
 	publish([])
+
+func disconnected(peer: int):
+	seats.leave(peer)
+	if not busy:
+		publish([])
 
 func fail(reason: String):
 	push_error(reason)
@@ -75,64 +118,104 @@ func fail(reason: String):
 	if testing or not view:
 		get_tree().quit(1)
 
-func welcome(id):
-	if not state.is_empty() and Reach.valid(state):
-		display.rpc_id(id, Reach.public_view(state), [], "")
+@rpc("any_peer","call_remote","reliable")
+func register_player(token: String):
+	if not multiplayer.is_server():
+		return
+	seats.enqueue(multiplayer.get_remote_sender_id(),token)
+	if not busy:
+		publish([])
+
+func admit():
+	for peer in seats.pending.keys():
+		var next := state.duplicate(true)
+		var actor := seats.assign(peer,next.claims,next.party,not next.combat.is_empty())
+		seats.pending.erase(peer)
+		if actor.is_empty():
+			refused.rpc_id(peer,"Seat unavailable. Reconnect with your profile or wait until combat ends.")
+			continue
+		if actor not in next.party:
+			var pc = Party.create("Traveler " + actor.substr(1),"Guardian",false)
+			pc.at = next.at
+			next.party[actor] = pc
+		if not Campaign.valid(next) or not store.write(next):
+			seats.leave(peer)
+			refused.rpc_id(peer,"Could not save seat.")
+			continue
+		state = next
+
+@rpc("authority","call_remote","reliable")
+func refused(message: String):
+	fail(message)
 
 func submit(action: String, target: String, tile: int, revision: int):
 	if multiplayer.is_server():
-		request(action, target, tile, revision)
+		request(action,target,tile,revision)
 	else:
-		request.rpc_id(1, action, target, tile, revision)
+		request.rpc_id(1,action,target,tile,revision)
 
-@rpc("any_peer", "call_remote", "reliable")
+@rpc("any_peer","call_remote","reliable")
 func request(action: String, target: String, tile: int, revision: int):
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or busy:
 		return
-	var sender := multiplayer.get_remote_sender_id()
-	if busy or state.is_empty() or revision != state.turn or not Reach.text_ok(action, 500) or not (target == "" or target in Reach.TARGETS):
-		if sender:
-			welcome(sender)
+	var sender := maxi(1,multiplayer.get_remote_sender_id())
+	if sender not in seats.peers:
 		return
+	if revision != state.turn or not Reach.text_ok(action,500) or not (target == "" or target in Reach.TARGETS):
+		return send_view(sender,[],"Action expired. Try again.")
 	busy = true
 	if view:
 		view.status("Resolving…")
-	action = action.strip_edges().replace("\n"," ")
-	var move := tile != -1
-	if move:
-		action = "Walk to tile " + str(tile)
-	var op = "move" if move else await director.interpret(state, action, target)
-	var result := game.resolve(state, op, randi_range(1,20), tile)
-	if result.is_empty():
-		return publish([], "No valid action. Try again.")
+	var actor: String = seats.peers[sender]
+	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
+	var result := {}
+	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
+		result = await game.revise(state,action)
+	elif action == "/ai" and tile == -1:
+		var key := Party.current(state) if state.combat else Campaign.companion(state)
+		if key and key not in seats.peers.values():
+			var copy := state.duplicate(true)
+			if await game.ai_turn(copy,key):
+				result = {"state":copy,"path":[]}
+	else:
+		result = await game.turn(state,actor,action,target,tile)
+	if not result:
+		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	var candidate: Dictionary = result.state
-	var line: String = "Player: " + action + "\nTable: " + result.outcome
-	if not move:
-		var prose = await director.narrate(candidate, action, result.outcome)
-		if not prose.is_empty():
-			line += "\nDM: " + prose
-		elif director.models:
-			line += "\nNarration unavailable."
-	candidate.turn += 1
-	candidate.journal.append(line)
-	if not Reach.valid(candidate) or not store.write(candidate):
-		return publish([], "Save failed. Turn cancelled.")
+	# A bounded batch prevents an all-companion initiative loop from blocking the host.
+	for step in 8:
+		var key := Party.current(candidate)
+		if not key or not candidate.party[key].ai:
+			break
+		if not await game.ai_turn(candidate,key):
+			break
+	await Memory.compact(candidate,game.director.models)
+	if not Campaign.valid(candidate) or not store.write(candidate):
+		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
-	publish(result.path)
+	publish(result.path,"",actor)
 
-func publish(path: Array, notice := ""):
+func publish(path: Array, notice := "", moved := ""):
 	busy = false
-	var snapshot := Reach.public_view(state)
-	if multiplayer.get_peers().size():
-		display.rpc(snapshot, path, notice)
-	if view:
-		display(snapshot, path, notice)
+	admit()
+	for peer in seats.peers:
+		send_view(peer,path if moved == seats.peers[peer] else [],notice)
 
-@rpc("authority", "call_remote", "reliable")
+func send_view(peer: int,path: Array,notice: String):
+	var snapshot := Campaign.snapshot(state,seats.peers[peer])
+	if snapshot.current:
+		snapshot.can_ai = snapshot.current not in seats.peers.values()
+	if peer == 1:
+		display(snapshot,path,notice)
+	else:
+		display.rpc_id(peer,snapshot,path,notice)
+
+@rpc("authority","call_remote","reliable")
 func display(snapshot: Dictionary, path: Array, notice: String):
 	if not view:
 		return
-	view.refresh(snapshot, path, notice)
+	view.actor = snapshot.actor
+	view.refresh(snapshot,path,notice)
 	if testing:
 		print("Snapshot ", snapshot.turn, " ", snapshot.journal.back())
 		if notice or "notes" in snapshot or "Narration unavailable" in snapshot.journal.back():

@@ -1,1 +1,4 @@
 mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@de9a97b3080b56a8f8de5846c0562c7a84ffba85
+mlx==0.32.5
+transformers==5.27.1
+huggingface-hub==2.7.0

@@ -13,3 +13,6 @@ window/stretch/aspect="keep"
 [rendering]
 renderer/rendering_method="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.043, 0.086, 0.113, 1)
+
+[audio]
+general/text_to_speech=true

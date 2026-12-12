@@ -1,0 +1,243 @@
+extends RefCounted
+
+const Reach = preload("res://game/reach.gd")
+const Grid = preload("res://engine/grid.gd")
+const REGION = {
+	"premise":"Two guilds dispute the last safe channel through Lantern Reach. Find four scraps of a survey to chart it before the tide turns.",
+	"quay":"Rushlight Quay", "archive":"The Bell Archive", "fen":"The Glass Fen",
+	"guild":"Reed Pilots", "rival":"Bell Wardens"
+}
+const SITES = {
+	"court":"A landing where ferries wait for the tide gate.",
+	"quay":"A fishing settlement on stilts. Two paths leave the dock, one for the archive and one for the fen.",
+	"archive":"Inside the stone archive, tide marks climb a spiral of shelves.",
+	"fen":"Reeds brush against a silver causeway. Eels trace black threads through the pools."
+}
+const CLUES = {
+	"court":"A passenger's sketch marks the old mooring beneath the steps.",
+	"quay":"A pilot offers a sounding chart in exchange for a copy of the completed survey.",
+	"archive":"The surveyor hid a bell schedule inside the ledger's spine.",
+	"fen":"Through the reeds you find the surveyor's final bearing carved into a post."
+}
+const SIGNS = {
+	"shelter":"Someone has left a dry lean-to and a pot of warm broth.",
+	"lanterns":"Fresh lanterns line the path toward the landing.",
+	"silence":"The bell ropes hang slack. Nobody answers your call."
+}
+
+# Each crossing reserves both endpoint tiles before the far map exists.
+static func _exits(world: Dictionary, id: String) -> Dictionary:
+	# Opposite banks meet on the same row. The court's gate column determines
+	# how far inland the two branch paths cross their respective banks.
+	var east := 8 * (2 + int(world.gate) % 3)
+	var west := 8 * (4 + int(world.gate) % 3)
+	match id:
+		"court":
+			return {"quay":int(world.gate)}
+		"quay":
+			return {"court":56 + int(world.gate) % 8, "archive":east+7, "fen":west}
+		"archive":
+			return {"quay":east}
+		"fen":
+			return {"quay":west+7}
+	return {}
+
+static func _region_valid(value) -> bool:
+	if not value is Dictionary or value.size() != REGION.size():
+		return false
+	for key in REGION:
+		if not Reach.text_ok(value.get(key), 360 if key == "premise" else 48):
+			return false
+	if value.guild == value.rival:
+		return false
+	return value.quay != value.archive and value.quay != value.fen and value.archive != value.fen
+
+static func _place() -> Dictionary:
+	return {"visits":1, "explored":false, "sign":"", "private_event":""}
+
+static func initialize(s: Dictionary, models) -> void:
+	if s.has("world"):
+		return
+	var region = REGION.duplicate()
+	if models:
+		var draft = await models.generate(false, """DM notes: A flooded valley. Two guilds compete to chart the safe ferry channel. There is a port, its indoor archive and a nearby marsh. Four pieces of a lost survey hold the answer.
+Player: What trouble lies beyond the tide gate at %s?
+DM:""" % s.scene.name)
+		if Reach.text_ok(draft,1200):
+			var proposal = await models.structured("""Write six JSON string fields for this valley. 'premise' is the public conflict over the four survey scraps in one sentence. 'quay' is a port name, 'archive' an archive name, 'fen' a marsh name, 'guild' and 'rival' two competing guild names. Keep names under 48 characters.
+""" + draft)
+			if _region_valid(proposal):
+				region = proposal
+	s.world = {"version":1, "id":"court", "arrival":56, "gate":int(s.scene.gate),
+		"region":region, "places":{"court":_place()}, "court_name":s.scene.name}
+
+static func _name(world: Dictionary, id: String) -> String:
+	return world.court_name if id == "court" else world.region[id]
+
+static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
+	var scene := Reach.layout(raw)
+	if scene.is_empty() or scene.name != _name(world,id):
+		return false
+	if id == "court":
+		return scene.gate == world.gate
+	for cell in _exits(world,id).values():
+		if cell in [scene.keeper,scene.relic,scene.gate] or Grid.route(56,cell,scene.rocks).is_empty():
+			return false
+	return true
+
+static func _generate(world: Dictionary, id: String, models) -> Dictionary:
+	var title := _name(world,id)
+	var desc: String = SITES[id]
+	var layouts := {
+		"quay":[9,12,18,30,45,51], "archive":[10,13,26,29,42,45], "fen":[11,16,21,30,41,44]
+	}
+	var scene := {"name":title, "keeper":19, "relic":37, "gate":5, "rocks":layouts[id]}
+	if models:
+		var prose = await models.generate(false, """DM notes: %s
+%s. %s
+Player: What do we see when we step into %s?
+DM:""" % [world.region.premise,title,desc,title])
+		if Reach.text_ok(prose,1200):
+			var data = await models.structured("""Convert this description into an 8x8 room in row-major tile order. Return integer keeper from [17,18,19], integer relic from [36,37,38], integer gate from [3,4,5], and rocks, an array of 4 to 7 obstacle IDs chosen from [9,11,13,20,22,26,28,30,34,41,43,45,51]. No other keys.
+""" + prose)
+			if data is Dictionary:
+				data.name = title
+				if _layout_ok(world,id,data):
+					scene = Reach.layout(data)
+					desc = prose.left(600)
+	return {"scene":scene, "description":desc}
+
+static func _absence(s: Dictionary, id: String, models) -> String:
+	var w: Dictionary = s.world
+	var place: Dictionary = w.places[id]
+	var elapsed := maxi(1,int(s.turn) - int(place.away.turn))
+	var sign: String = ["shelter","lanterns","silence"][(elapsed + int(place.visits) + 1) % 3]
+	var event := "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
+	if models:
+		var draft = await models.generate(false, """Private DM notes: %s
+%s
+The pilots of %s want to keep the ferry running. %s wants exclusive access. The keeper wants the passengers home safely.
+Previous private event: %s
+Recent public events: %s
+Location: %s. Gate open: %s. Threat cleared: %s. Survey clue found: %s.
+Table: The players have been away for %d turns. What happened here out of sight?
+DM:""" % [s.notes,w.region.premise,w.region.guild,w.region.rival,place.private_event,
+			JSON.stringify(s.journal.slice(-3)).right(1200),_name(w,id),place.away.open,
+			place.away.cleared,place.explored,elapsed])
+		if Reach.text_ok(draft,1200):
+			var data = await models.structured("""Select one outward effect that fits the private event. Return {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not include any prose.
+""" + draft)
+			if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
+				event = draft
+				sign = data.sign
+	place.private_event = event
+	place.sign = sign
+	place.visits += 1
+	var healed := false
+	if sign == "shelter":
+		for member in s.party.values():
+			if member.get("hp",0) > 0 and member.hp < member.max_hp:
+				member.hp += 1
+				healed = true
+	return "After %d turns away, you return to %s. %s%s" % [
+		elapsed,_name(w,id),SIGNS[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
+
+static func travel(s: Dictionary, destination: String, models) -> String:
+	var w: Dictionary = s.world
+	var origin: String = w.id
+	var departures := _exits(w,origin)
+	if destination not in departures or s.at != departures[destination] or not s.open or not s.combat.is_empty():
+		return ""
+	var text: String
+	var next: Dictionary
+	if destination in w.places:
+		text = await _absence(s,destination,models)
+		next = w.places[destination].away
+		w.places[destination].erase("away")
+	else:
+		var generated := await _generate(w,destination,models)
+		next = {"scene":generated.scene, "open":true, "inventory":[], "cleared":false}
+		text = "%s. %s" % [next.scene.name,generated.description]
+		w.places[destination] = _place()
+	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,
+		"cleared":s.cleared, "turn":s.turn}
+	w.id = destination
+	w.arrival = _exits(w,destination)[origin]
+	s.scene = Reach.layout(next.scene)
+	s.open = next.open
+	s.inventory = next.inventory
+	s.cleared = next.cleared
+	s.at = w.arrival
+	for member in s.party.values():
+		member.at = w.arrival
+	return text
+
+static func _found(w: Dictionary) -> int:
+	return w.places.values().filter(func(p): return p.explored).size()
+
+static func explore(s: Dictionary) -> String:
+	var w: Dictionary = s.world
+	if not s.combat.is_empty() or w.places[w.id].explored:
+		return ""
+	w.places[w.id].explored = true
+	var count := _found(w)
+	var text := "%s Survey scraps recovered %d/%d." % [CLUES[w.id],count,SITES.size()]
+	if count == SITES.size():
+		text += " You chart a safe passage. %s and %s agree to share the ferry route." % [w.region.guild,w.region.rival]
+	return text
+
+static func public_view(s: Dictionary) -> Dictionary:
+	var w: Dictionary = s.world
+	var place: Dictionary = w.places[w.id]
+	var exits := _exits(w,w.id)
+	var destinations := {}
+	for id in exits:
+		destinations[id] = _name(w,id)
+	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive",
+		"exits":exits, "destinations":destinations, "premise":w.region.premise,
+		"factions":[w.region.guild,w.region.rival], "event":SIGNS.get(place.sign,""),
+		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w)}
+
+static func _count(n) -> bool:
+	return typeof(n) in [TYPE_INT,TYPE_FLOAT] and n >= 0 and n <= 2147483647 and n == int(n)
+
+static func valid(s: Dictionary) -> bool:
+	var w = s.get("world")
+	if not w is Dictionary or w.get("version") != 1 or not _region_valid(w.get("region")):
+		return false
+	if not Grid.cell(w.get("gate")) or not Grid.cell(w.get("arrival")) or not Reach.text_ok(w.get("court_name"),48):
+		return false
+	if not w.get("places") is Dictionary or not w.get("id") in SITES or not w.places.has_all(["court",w.id]):
+		return false
+	if w.places.size() > 1 and not "quay" in w.places:
+		return false
+	var arrivals := _exits(w,w.id).values()
+	if w.id == "court":
+		arrivals.append(56)
+	if int(w.arrival) not in arrivals:
+		return false
+	for id in w.places:
+		var place = w.places[id]
+		if id not in SITES or not place is Dictionary or not _count(place.get("visits")) or place.visits == 0:
+			return false
+		if not place.get("explored") is bool or not place.get("private_event") is String or place.private_event.length() > 1200:
+			return false
+		if place.visits == 1:
+			if place.get("sign") != "" or not place.private_event.is_empty():
+				return false
+		elif place.get("sign") not in SIGNS or place.private_event.is_empty():
+			return false
+		if id == w.id:
+			if "away" in place or not _layout_ok(w,id,s.get("scene")):
+				return false
+			if id != "court" and (s.get("open") != true or s.get("inventory") != []):
+				return false
+		else:
+			var away = place.get("away")
+			if not away is Dictionary or not _layout_ok(w,id,away.get("scene")):
+				return false
+			if not _count(away.get("turn")) or away.turn > s.turn or not away.get("cleared") is bool:
+				return false
+			if away.get("open") != true or away.get("inventory") != []:
+				return false
+	return true

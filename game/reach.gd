@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Grid = preload("res://engine/grid.gd")
+const Store = preload("res://engine/store.gd")
 const TARGETS = ["keeper", "relic", "gate"]
 const NOTES = "Lantern Reach, a drowned valley at dusk. Quiet folklore, fair danger. The keeper wants the ferry home. The pearl opens the tide gate. Reward inventive solutions. Never dictate player choices."
 const SAMPLE = {"name":"The Salt Steps", "keeper":18, "relic":37, "gate":6, "rocks":[3, 12, 28, 41, 50, 54]}
@@ -41,13 +42,14 @@ static func new_state(scene: Dictionary, intro: String) -> Dictionary:
 		"turn":0, "journal":[intro], "notes":NOTES}
 
 static func valid(s) -> bool:
-	if not s is Dictionary or s.get("version") != 1 or layout(s.get("scene")).is_empty():
+	if not s is Dictionary or (s.get("version") != 1 and s.get("version") != 2) or layout(s.get("scene")).is_empty():
 		return false
 	if not Grid.cell(s.get("at")) or Grid.route(56, s.at, s.scene.rocks).is_empty():
 		return false
 	if not s.get("open") is bool or not s.get("inventory") in [[], ["pearl"]]:
 		return false
-	if not s.get("journal") is Array or s.journal.is_empty() or s.get("turn") != s.journal.size()-1:
+	var pages = s.get("pages",[])
+	if not pages is Array or not s.get("journal") is Array or s.journal.is_empty() or s.get("turn") != pages.size() * Store.PAGE_SIZE + s.journal.size()-1:
 		return false
 	return text_ok(s.get("notes"), 2000) and s.journal.all(func(line): return text_ok(line, 3000))
 
@@ -67,7 +69,7 @@ static func scripted(action: String, target: String) -> String:
 		return "talk"
 	return "ask"
 
-func resolve(s: Dictionary, op: String, die: int, tile = null) -> Dictionary:
+func resolve(s: Dictionary, op: String, die: int, tile = null, adjustment := 0) -> Dictionary:
 	var next := s.duplicate(true)
 	var outcome := ""
 	var path := []
@@ -103,13 +105,13 @@ func resolve(s: Dictionary, op: String, die: int, tile = null) -> Dictionary:
 				next.open = true
 				outcome = "The gate accepts the pearl and opens. The ferry is free."
 			else:
-				var roll = rules.check(die, 3, 15)
+				var roll = rules.check(die, 3, 15 + adjustment)
 				next.open = roll.success
 				outcome = roll.report + (" · The gate opens. The ferry is free." if next.open else " · The gate holds.")
 		"ask":
 			outcome = "No mechanical change."
 		"attempt":
-			var roll = rules.check(die, 3, 12)
+			var roll = rules.check(die, 3, 12 + adjustment)
 			outcome = roll.report + (" · Success." if roll.success else " · Failure.") + " No inventory or gate change."
 		_:
 			return {}

@@ -10,7 +10,9 @@ run() {
   echo "$output"
   if echo "$output" | grep -q 'SCRIPT ERROR'; then exit 1; fi
 }
-run --script tests/run.gd | grep PASS
+for test in tests/{run,party,world,content,expedition,decisions,history}.gd client/checks.gd; do
+  run --script "$test" | grep PASS
+done
 run -- --slot="$slot" --smoke | grep 'Snapshot 4'
 run -- --slot="$slot" --smoke | grep 'Snapshot 4'
 for mode in server host; do
