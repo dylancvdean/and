@@ -1,0 +1,97 @@
+"""Single-flight, loopback-only MLX adapter. Run on the campaign host."""
+import argparse
+import gc
+import json
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import mlx.core as mx
+from mlx_lm import load, stream_generate
+from mlx_lm.sample_utils import make_sampler
+
+
+class Pool:
+    def __init__(self, limit):
+        self.limit = limit
+        self.models = OrderedDict()
+
+    def acquire(self, name):
+        if name in self.models:
+            self.models.move_to_end(name)
+        else:
+            if len(self.models) >= self.limit:
+                self.models.popitem(last=False)
+                gc.collect()
+                mx.clear_cache()
+            print("Loading", name, flush=True)
+            self.models[name] = load(name)
+        return self.models[name]
+
+
+def complete(body, chat):
+    name = body["model"]
+    if name not in allowed:
+        raise ValueError("Model outside configured pair")
+    model, tokenizer = pool.acquire(name)
+    if chat:
+        prompt = tokenizer.apply_chat_template(
+            body["messages"], tokenize=False, add_generation_prompt=True,
+            reasoning_effort="none"
+        ) + "<|message_model|><|content_text|>"
+        prompt = tokenizer.encode(prompt, add_special_tokens=False)
+    else:
+        prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
+    text = ""
+    stops = body.get("stop", []) + ["<|end_message|>", "<|content_model_end_sampling|>"]
+    for token in stream_generate(model, tokenizer, prompt,
+                                 max_tokens=min(body["max_tokens"], 800),
+                                 sampler=make_sampler(temp=body["temperature"])):
+        text += token.text
+        if any(s in text for s in stops):
+            break
+    for stop in stops:
+        text = text.split(stop)[0]
+    if chat:
+        text = text.split("<|content_text|>")[-1]
+        return {"message": {"role": "assistant", "content": text.strip()}}
+    return {"text": text}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/v1/health":
+            return self.send_error(404)
+        self.send_response(204)
+        self.end_headers()
+
+    def do_POST(self):
+        if self.headers.get("Origin") or self.headers.get_content_type() != "application/json":
+            return self.send_error(403)
+        if self.path not in ("/v1/completions", "/v1/chat/completions"):
+            return self.send_error(404)
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 131072:
+                return self.send_error(413)
+            result = complete(json.loads(self.rfile.read(size)), "chat" in self.path)
+            data = json.dumps({"choices": [result]}).encode()
+        except Exception as exc:
+            print(repr(exc), flush=True)
+            return self.send_error(500)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--slots", type=int, choices=[1, 2], default=2)
+    parser.add_argument("--port", type=int, default=8291)
+    parser.add_argument("--base", default="thinkingmachines/Inkling-2-Mini-Base")
+    parser.add_argument("--instruct", default="thinkingmachines/Inkling-2-Mini")
+    args = parser.parse_args()
+    allowed = {args.base, args.instruct}
+    pool = Pool(args.slots)
+    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

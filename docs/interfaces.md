@@ -1,0 +1,13 @@
+# Prototype interfaces v1
+
+The host composes the adventure and rules in main.gd. These are source-level interfaces. No untrusted scripts are loaded.
+
+* **Layout** is a JSON object with exactly five fields. The string name is 1–48 characters. The integer keeper, relic and gate denote enterable landmarks. The rocks array holds up to twelve impassable tiles. Each tile is unique and in 0–63, indexed by row × 8 + column. Reserve tile 56 for spawn. Every landmark must have a four-neighbor route from spawn. Reach.layout rejects invalid proposals before play.
+* **State** has version 1, scene, at, inventory, open, turn, journal and notes. Inventory is empty or contains one pearl. The journal starts with the opening and appends one entry per committed revision. The public projection excludes notes and truncates history. Avoid putting secrets into model prompts until stronger disclosure controls exist. Generated prose can repeat its context.
+* **Commands** carry action text, optional target ID, tile (-1 for prose) and expected revision. The host serializes turns. Stale commands can be dropped. The mediator can propose talk, take, open, ask or attempt. Movement uses the engine grid directly. Add an operation by extending the game reducer, proposal allowlist, prompt and tests. Never route model output to arbitrary methods.
+* **Resolution** takes state, operation, injected die and optional destination. It returns a candidate state, path and outcome or an empty dictionary. The reference check module exposes check(die, bonus, dc) returning success and report. This narrow contract supports the adventure only. New genres should provide their own game reducer and rules module. The current client also knows the three landmark types.
+* **Inference** exposes asynchronous generate(chat, prompt) and structured(prompt). The Apple adapter serializes requests and evicts the least recently used model at its slot limit. Each request reconstructs the prompt from persisted data. Raw completion gets notes and recent turns. Chat receives public context for classification and a separate narration review. The final-answer token prefix is Inkling-specific and confined to the MLX adapter.
+
+## Next schema
+
+JSON avoids an XML parser during the one-room test. Before shipping campaigns, introduce a versioned XML import format compiled to validated data. Add stable entity IDs, class inheritance with cycle checks, asset manifests, terrain layers, room boundaries and reciprocal portal IDs. Validate both sides of a connection in one transaction. Keep changes separate from source definitions. Replace the growing JSON rewrite with transactional snapshots and an append-only turn log before long campaigns. Test migrations and interrupted saves.

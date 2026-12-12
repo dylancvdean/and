@@ -1,0 +1,25 @@
+#!/bin/bash
+set -eu
+set -o pipefail
+cd "$(dirname "$0")/.."
+godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
+slot="test_$$"
+port=$((20000 + $$ % 30000))
+run() {
+  output=$("$godot" --headless --quit-after 1200 "$@" 2>&1)
+  echo "$output"
+  if echo "$output" | grep -q 'SCRIPT ERROR'; then exit 1; fi
+}
+run --script tests/run.gd | grep PASS
+run -- --slot="$slot" --smoke | grep 'Snapshot 4'
+run -- --slot="$slot" --smoke | grep 'Snapshot 4'
+for mode in server host; do
+  "$godot" --headless --quit-after 1800 -- "--$mode" --port="$port" --slot="${slot}_$mode" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  sleep 1
+  run -- --join=127.0.0.1 --port="$port" --smoke | grep 'Snapshot 4'
+  kill "$pid"
+  wait "$pid" || true
+  trap - EXIT
+done
