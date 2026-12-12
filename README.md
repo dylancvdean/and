@@ -25,6 +25,10 @@ The setup script creates an isolated Python 3.13 environment and downloads the p
 
 The default opening is **The Fourth Shadow**. Talk to Cora in scripted play, investigate an inscription or choose any exit. Use the scroll wheel to zoom, right-drag to pan and **Fit** to see the whole map. Each expanded location has 16 interactive discoveries. The three open templates and custom campaigns allow free travel from the first turn.
 
+The hotbar updates each turn. Press **1–9** or **0** for the matching action, **E** for the contextual action and **Enter** to type. When space permits, **Nearby** lists the three closest reachable interactions by walking distance. Click a row to preview the route and choose an action. In combat, click an enemy in the turn order to target it.
+
+Click a portrait to center on that character. **F** centers on your hero and **X** toggles landmark labels. **P** or **I** opens party and equipment, **M** opens the region, **J** opens history and **V** opens voices. **Esc** closes a panel.
+
 ### Lantern Reach walkthrough
 
 1. Choose **New campaign**, name your Guardian, Mage or Healer and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.

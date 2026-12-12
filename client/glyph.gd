@@ -1,0 +1,177 @@
+extends Button
+
+# Original vector glyphs in a 40-unit square. Controls keep native focus,
+# tooltips and activation while their contents follow the live game state.
+const IVORY = Color("f2e7cb")
+const BRASS = Color("d6ae69")
+const SHADE = Color("0f141d")
+const TONES = {
+	"challenge":"ee8a64","attack":"ff9466","advance":"e5b576","flee":"f19c85",
+	"guard":"99cff2","rally":"ecc779","mend":"82dfaa","potion":"f67e98",
+	"ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
+	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5",
+	"rest":"abafff","short_rest":"ffb46e","pack":"f8bd70","light":"ffbf70"
+}
+var glyph := ""
+var caption := ""
+var hotkey := ""
+var member := {}
+var active := false
+var ink := BRASS
+
+func _ready():
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for state in ["normal","pressed","hover","focus","disabled","hover_pressed"]:
+		add_theme_stylebox_override(state,StyleBoxEmpty.new())
+	focus_mode = Control.FOCUS_NONE
+
+func stroke(points:Array, color:Color, width:=1.7):
+	draw_polyline(PackedVector2Array(points),color,width,true)
+
+func fill(points:Array,color:Color):
+	draw_colored_polygon(PackedVector2Array(points),color)
+
+func disk(x,y,r,c):
+	draw_circle(Vector2(x,y),r,c,true,-1,true)
+
+func gem(x,y,r,c):
+	fill([Vector2(x,y-r),Vector2(x+r*0.72,y),Vector2(x,y+r),Vector2(x-r*0.72,y)],c)
+
+func portrait():
+	var coat := Color.from_string(member.appearance,BRASS)
+	if member.hp <= 0:
+		coat = Color("696568")
+	disk(0,0,23,coat.darkened(0.73))
+	for i in 14:
+		var d := Vector2.UP.rotated(i*TAU/14)
+		draw_line(13*d,22*d,coat.darkened(0.49),1,true)
+	fill([Vector2(-21,18),Vector2(-15,7),Vector2(0,1),Vector2(15,7),Vector2(21,18),Vector2(0,22)],coat.darkened(0.2))
+	fill([Vector2(-19,16),Vector2(-13,7),Vector2(-5,4),Vector2(0,19)],coat)
+	fill([Vector2(19,16),Vector2(13,7),Vector2(5,4),Vector2(0,19)],coat.darkened(0.36))
+	fill([Vector2(-10,-8),Vector2(0,-15),Vector2(10,-8),Vector2(7,4),Vector2(0,10),Vector2(-7,4)],Color("352939"))
+	match member.role:
+		"Guardian":
+			fill([Vector2(-13,-4),Vector2(-11,-14),Vector2(0,-20),Vector2(11,-14),Vector2(13,-4),Vector2(0,-1)],Color("8f9fa9"))
+			fill([Vector2(0,-20),Vector2(11,-14),Vector2(13,-4),Vector2(0,-1)],Color("516079"))
+			stroke([Vector2(-12,-5),Vector2(0,-2),Vector2(12,-5)],BRASS,2.7)
+			stroke([Vector2(0,-18),Vector2(0,4)],IVORY,2.6)
+			for x in [-1,1]:
+				fill([Vector2(x*12,-5),Vector2(x*10,4),Vector2(x*4,9),Vector2(x*7,-2)],Color("afbfca"))
+		"Mage":
+			fill([Vector2(-14,-7),Vector2(-9,-17),Vector2(7,-24),Vector2(3,-18),Vector2(14,-7)],coat)
+			fill([Vector2(-14,-7),Vector2(1,-14),Vector2(14,-7)],coat.darkened(0.42))
+			stroke([Vector2(-19,-5),Vector2(0,-8),Vector2(19,-5)],BRASS,3)
+			gem(0,-10,5,IVORY)
+		_:
+			draw_arc(Vector2(0,-5),15,PI,TAU,24,BRASS,2,true)
+			stroke([Vector2(-11,8),Vector2(-11,-8),Vector2(0,-16),Vector2(11,-8),Vector2(11,8)],coat.lightened(0.22),5)
+			gem(0,-10,5,BRASS)
+	for x in [-5,5]:
+		disk(x,-0.5,1.65,IVORY)
+	gem(0,14,4,BRASS)
+	gem(0,14,2,IVORY)
+
+func icon():
+	var dim := ink.darkened(0.53)
+	match glyph:
+		"explore","center":
+			draw_arc(Vector2.ZERO,13,0,TAU,34,ink,1.6,true)
+			for i in 4:
+				var d=Vector2.UP.rotated(i*PI/2)
+				draw_line(10*d,18*d,IVORY,1.6,true)
+			if glyph == "explore":
+				fill([Vector2(-9,12),Vector2(-4,-3),Vector2(9,-12),Vector2(4,3)],dim)
+				fill([Vector2(-4,-3),Vector2(9,-12),Vector2(4,3)],IVORY)
+			disk(0,0,3,ink)
+		"challenge","attack":
+			for side in [-1,1]:
+				if side == -1 and glyph == "attack":
+					continue
+				fill([Vector2(-8*side,5),Vector2(8*side,-14),Vector2(15*side,-16),Vector2(13*side,-9),Vector2(-5*side,8)],ink)
+				stroke([Vector2(-14*side,15),Vector2(12*side,-13)],IVORY,1.8)
+				stroke([Vector2(-13*side,1),Vector2(-2*side,12)],BRASS,3)
+		"guard","ward","equip","unequip":
+			var shield := [Vector2(0,-16),Vector2(14,-10),Vector2(11,6),Vector2(0,16),Vector2(-11,6),Vector2(-14,-10),Vector2(0,-16)]
+			fill(shield,dim)
+			stroke(shield,ink,2)
+			gem(0,-1,9,IVORY)
+		"near","inspect","labels":
+			stroke([Vector2(-18,0),Vector2(-10,-7),Vector2(0,-10),Vector2(10,-7),Vector2(18,0),Vector2(9,7),Vector2(0,10),Vector2(-9,7),Vector2(-18,0)],ink)
+			disk(0,0,7,ink)
+			gem(0,0,6,SHADE)
+			for x in [-8,0,8]:
+				draw_line(Vector2(x,-11),Vector2(x*1.25,-15),IVORY,1.3,true)
+		"ai","talk":
+			for x in [-9,9,0]:
+				var y := -6 if x == 0 else 0
+				var color := IVORY if x == 0 else ink
+				disk(x,y-2,5,color)
+				fill([Vector2(x-8,y+13),Vector2(x-5,y+5),Vector2(x,y+3),Vector2(x+6,y+5),Vector2(x+8,y+13)],color)
+		"potion","mend":
+			disk(0,5,11,ink)
+			disk(0,4,9,dim)
+			stroke([Vector2(-4,-5),Vector2(-4,-14),Vector2(4,-14),Vector2(4,-5)],ink,2)
+			draw_line(Vector2(-6,-14),Vector2(6,-14),BRASS,4)
+			draw_line(Vector2(-6,5),Vector2(6,5),IVORY,3)
+			draw_line(Vector2(0,-1),Vector2(0,11),IVORY,3)
+		"advance","flee":
+			for x in [-8,3]:
+				stroke([Vector2(x-3,-12),Vector2(x+8,0),Vector2(x-3,12)],ink,4)
+		"pack","nearby":
+			var chest := Rect2(-15,-7,30,20)
+			draw_rect(chest,dim)
+			draw_rect(chest,ink,false,2)
+			stroke([Vector2(-7,-7),Vector2(-5,-13),Vector2(5,-13),Vector2(7,-7)],ink,2)
+			draw_line(Vector2(-15,1),Vector2(15,1),ink,2)
+			gem(0,3,5,IVORY)
+		"rest":
+			disk(-2,0,15,ink)
+			disk(4,-6,14,SHADE)
+			gem(9,-4,6,IVORY)
+		"short_rest","light","rally":
+			fill([Vector2(-2,16),Vector2(-13,8),Vector2(-10,-7),Vector2(-5,-2),Vector2(3,-17),Vector2(12,2),Vector2(9,12)],ink)
+			gem(0,7,9,IVORY)
+		"map":
+			stroke([Vector2(-16,13),Vector2(-16,-9),Vector2(-5,-14),Vector2(6,-9),Vector2(16,-14),Vector2(16,9),Vector2(5,14),Vector2(-6,9),Vector2(-16,13)],ink)
+			for x in [-6,6]:
+				draw_line(Vector2(x,-10),Vector2(x,10),IVORY,1.6)
+		_:
+			for i in 8:
+				var d := Vector2.UP.rotated(i*PI/4)
+				draw_line(7*d,(13 if i%2 else 18)*d,ink,2,true)
+			gem(0,0,8,IVORY)
+
+func _draw():
+	var lit := active or (is_hovered() and not disabled)
+	ink = Color(TONES.get(glyph,"edc580"))
+	var border := BRASS if active else (IVORY if lit else Color("65553e"))
+	var rect := Rect2(Vector2.ZERO,size)
+	draw_rect(rect,Color("10151c"))
+	draw_rect(rect.grow(-3),ink.darkened(0.72 if lit else 0.84))
+	draw_rect(rect.grow(-1),border,false,1)
+	draw_line(Vector2(5,3),Vector2(size.x-5,3),border.darkened(0.2),1)
+	var center := Vector2(size.x*0.5,29)
+	var font := ThemeDB.fallback_font
+	var mode := HORIZONTAL_ALIGNMENT_CENTER
+	if member:
+		draw_set_transform(center,0,Vector2.ONE*1.04)
+		portrait()
+		draw_set_transform(Vector2.ZERO)
+		draw_rect(Rect2(4,54,size.x-8,5),Color("512d35"))
+		draw_rect(Rect2(4,54,(size.x-8)*member.hp/member.max_hp,5),Color("df6263"))
+		draw_string(font,Vector2(0,73),"%d/%d"%[member.hp,member.max_hp],mode,size.x,12,IVORY)
+		if member.ai:
+			gem(size.x-8,9,4,Color("c3acff"))
+	else:
+		for i in 5:
+			draw_circle(center,25-i*4,Color(ink,0.045))
+		draw_set_transform(center)
+		icon()
+		draw_set_transform(Vector2.ZERO)
+		draw_string(font,Vector2(5,14),hotkey,HORIZONTAL_ALIGNMENT_LEFT,18,11,BRASS)
+		var n := 12
+		while n > 10 and font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,n).x > size.x-4:
+			n -= 1
+		draw_string(font,Vector2(2,size.y-8),caption,mode,size.x-4,n,IVORY)
+	if disabled:
+		draw_rect(rect,Color("12141a90"))

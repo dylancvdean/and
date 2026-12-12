@@ -18,16 +18,16 @@ var next := -1
 
 func button(parent, control: Button, title: String, callback):
 	control.text = title
-	Dashboard.skin(control)
+	Dashboard.compact(control)
 	control.pressed.connect(callback)
 	parent.add_child(control)
 
 func _ready():
-	position = Vector2(40,112)
-	size = Vector2(780,650)
-	add_theme_stylebox_override("panel",Dashboard.style(Color("19343a"),24))
+	position = Vector2(12,61)
+	size = Vector2(898,590)
+	add_theme_stylebox_override("panel",Dashboard.style(Color("171e28"),14))
 	var layout := VBoxContainer.new()
-	layout.add_theme_constant_override("separation",14)
+	layout.add_theme_constant_override("separation",8)
 	add_child(layout)
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)

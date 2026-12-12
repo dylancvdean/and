@@ -39,13 +39,28 @@ static func skin(control: Button):
 	control.add_theme_color_override("font_color",WHITE)
 	control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
+static func compact(control: Button):
+	skin(control)
+	for mode in ["normal","hover","pressed","disabled","focus"]:
+		var frame := style(Color("252d38") if mode == "normal" else Color("414655"),5)
+		frame.set_corner_radius_all(2)
+		frame.set_border_width_all(1)
+		frame.border_color = Color("766347") if mode == "normal" else GOLD
+		if mode == "focus":
+			frame.bg_color = Color.TRANSPARENT
+		if mode == "disabled":
+			frame.bg_color = Color("171c25")
+			frame.border_color = Color("363740")
+		control.add_theme_stylebox_override(mode,frame)
+	control.add_theme_font_size_override("font_size",14)
+
 func _ready():
-	position = Vector2(40,112)
-	size = Vector2(780,650)
-	add_theme_stylebox_override("panel",style(Color("19343a"),26))
+	position = Vector2(12,61)
+	size = Vector2(898,590)
+	add_theme_stylebox_override("panel",style(Color("171e28"),14))
 	var layout := VBoxContainer.new()
 	add_child(layout)
-	layout.add_theme_constant_override("separation",18)
+	layout.add_theme_constant_override("separation",8)
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)
 	bar.add_child(heading)
@@ -57,7 +72,7 @@ func _ready():
 	layout.add_child(scroller)
 	scroller.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	body.add_theme_constant_override("separation",13)
+	body.add_theme_constant_override("separation",8)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroller.add_child(body)
 	hide()
@@ -65,7 +80,7 @@ func _ready():
 func action(parent, text: String, callback) -> Button:
 	var control := Button.new()
 	control.text = text
-	skin(control)
+	compact(control)
 	control.pressed.connect(callback)
 	parent.add_child(control)
 	return control
@@ -128,7 +143,7 @@ func party():
 		var role := OptionButton.new()
 		for title in ROLES:
 			role.add_item(title)
-		skin(role)
+		compact(role)
 		line.add_child(role)
 		var feedback := Label.new()
 		feedback.hide()
@@ -147,31 +162,39 @@ func party():
 		body.add_child(feedback)
 	if snapshot.get("can_ai",false):
 		action(body,"Ask a companion to act",submit.bind("/ai"))
+	var cards := GridContainer.new()
+	cards.columns = 2
+	cards.add_theme_constant_override("h_separation",12)
+	body.add_child(cards)
 	for id in snapshot.party:
 		var m = snapshot.party[id]
-		body.add_child(HSeparator.new())
+		var card := VBoxContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_child(card)
+		card.add_child(HSeparator.new())
 		var suffix := "  ·  You" if id == actor else ("  ·  AI" if m.ai else "")
-		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20)
+		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20,card)
 		if m.get("background",""):
-			note(m.background,GOLD)
+			note(m.background,GOLD,14,card)
 		if m.get("bio",""):
-			note(m.bio,WHITE,15)
-		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus])
+			note(m.bio,WHITE,15,card)
+		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus],WHITE,14,card)
 		if m.has("abilities"):
 			var scores := []
 			for key in ["str","dex","con","int","wis","cha"]:
 				scores.append("%s %d" % [key.to_upper(),m.abilities[key]])
-			note("     ".join(scores),GOLD,15)
+			note("   ".join(scores),GOLD,14,card)
 			var condition := ", ".join(m.conditions) if m.conditions else "Healthy"
 			var spells := "   •   Spell slots %d/%d" % [m.slots,m.max_slots] if m.max_slots else ""
-			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition])
+			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition],WHITE,14,card)
 			if m.has("skills"):
-				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15)
+				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15,card)
 		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
 		var worn := ", ".join(m.equipment) if m.equipment else "None"
-		note("Pack   %s\nEquipped   %s" % [pack,worn], SEA)
+		note("Pack   %s\nEquipped   %s" % [pack,worn],SEA,14,card)
 		if id == actor:
-			var controls := row()
+			var controls := HFlowContainer.new()
+			card.add_child(controls)
 			for op in ["equip","unequip","potion","rest","short_rest"]:
 				if op in snapshot.actions:
 					action(controls,"Drink tonic" if op=="potion" else op.capitalize(),submit.bind("/op "+op))
@@ -254,7 +277,7 @@ func audio_settings():
 	for profile in Speech.PROFILES:
 		chooser.add_item(profile)
 	chooser.selected = Speech.index(mine.voice)
-	skin(chooser)
+	compact(chooser)
 	profile_line.add_child(chooser)
 	action(profile_line,"Save profile",func(): submit("/voice profile"+str(chooser.selected+1)))
 	body.add_child(HSeparator.new())
@@ -271,7 +294,7 @@ func audio_settings():
 			voice.add_item(v.name + " · " + v.language)
 		voice.selected = speech.selected_voice(speaker)+1
 		voice.item_selected.connect(func(i): speech.select_voice(speaker, speech.voices[i-1].id if i else ""))
-		skin(voice)
+		compact(voice)
 		line.add_child(voice)
 		action(line,"Preview",func():
 			var profile = "profile"+str(chooser.selected+1) if speaker == mine.name else speakers[speaker]

@@ -10,7 +10,6 @@ const Dashboard = preload("res://client/dashboard.gd")
 const History = preload("res://client/history.gd")
 const Speech = preload("res://client/speech.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
-const BUTTONS = {"challenge":"Challenge", "potion":"Drink tonic", "equip":"Equip charm", "unequip":"Unequip","short_rest":"Short rest"}
 const HELP = {
 	"challenge":"Start a turn-based encounter.",
 	"explore":"Look for a discovery in this location.",
@@ -54,6 +53,18 @@ var actor := "host"
 var audio := Speech.new()
 var dashboard := Dashboard.new()
 var history := History.new()
+const Glyph = preload("res://client/glyph.gd")
+const PartyRules = preload("res://game/party.gd")
+const PAGES = {KEY_P:"Party",KEY_M:"Region",KEY_J:"History",KEY_V:"Voices",KEY_I:"Party"}
+var rail := VBoxContainer.new()
+var initiative := HBoxContainer.new()
+var nearby := VBoxContainer.new()
+var tools := HBoxContainer.new()
+var submit := Button.new()
+var filters := HBoxContainer.new()
+var channel := "All"
+var show_labels := false
+var serif := SystemFont.new()
 var ops := GridContainer.new()
 var op_scroll := ScrollContainer.new()
 var nav := HBoxContainer.new()
@@ -79,8 +90,8 @@ var context := PanelContainer.new()
 var primary := ""
 var half_width := 42.0
 var radius := 36.0
-const MAP_CENTER := Vector2(430,380)
-const MAP_RECT := Rect2(0,108,860,524)
+const MAP_CENTER := Vector2(498,365)
+const MAP_RECT := Rect2(0,54,922,608)
 var centers: Array[Vector2] = []
 var terrain := []
 var fit_scale := 1.0
@@ -98,10 +109,10 @@ func place(control: Control, x, y, w, h, size := 16):
 	control.add_theme_color_override("font_color",WHITE)
 
 func button(control: Button, title: String, x, w, callback):
-	place(control,x,649,w,40,15)
+	place(control,x,695,w,36,14)
 	control.text = title
 	control.pressed.connect(callback)
-	Dashboard.skin(control)
+	Dashboard.compact(control)
 
 func push_button(parent, title: String, callback, tooltip := ""):
 	var control := Button.new()
@@ -110,7 +121,7 @@ func push_button(parent, title: String, callback, tooltip := ""):
 	control.tooltip_text = tooltip if tooltip else title
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	control.pressed.connect(callback)
-	Dashboard.skin(control)
+	Dashboard.compact(control)
 	parent.add_child(control)
 
 func contextual(item: Dictionary, op: String) -> String:
@@ -156,7 +167,7 @@ func pick(cell: int) -> bool:
 	context.show()
 	context.reset_size()
 	var point := pos(cell)
-	context.position = Vector2(clampf(point.x+34 if point.x < 615 else point.x-220,10,660),clampf(point.y-60,110,maxf(110,620-context.size.y)))
+	context.position = Vector2(clampf(point.x+34 if point.x < 615 else point.x-220,78,730),clampf(point.y-60,60,maxf(60,656-context.size.y)))
 	return true
 
 func toggle_panel(page: String):
@@ -180,10 +191,10 @@ func _ready():
 	context.custom_minimum_size.x = 184
 	context.add_theme_stylebox_override("panel",Dashboard.style(INK,10))
 	add_child(context)
-	place(menu,346,21,92,41)
+	place(menu,843,10,67,34)
 	menu.text = "Menu"
 	menu.disabled = waiting
-	Dashboard.skin(menu)
+	Dashboard.compact(menu)
 	menu.pressed.connect(leave)
 	confirm_leave.title = "Return to menu?"
 	confirm_leave.dialog_text = "Leaving this game will disconnect the other players.\nYour last completed turn is saved."
@@ -193,51 +204,70 @@ func _ready():
 			leave_requested.emit()
 	)
 	add_child(confirm_leave)
-	place(nav,454,21,364,41)
-	nav.add_theme_constant_override("separation",9)
+	place(nav,320,10,371,34)
+	nav.add_theme_constant_override("separation",4)
 	for page in ["Party","Region","History","Voices"]:
-		push_button(nav,page,toggle_panel.bind(page))
+		push_button(nav,page,toggle_panel.bind(page),page+"  ["+OS.get_keycode_string(PAGES.find_key(page))+"]")
 	nav.hide()
-	place(zoom_controls,625,67,193,34)
+	place(zoom_controls,703,10,128,34)
 	zoom_controls.add_theme_constant_override("separation",6)
 	push_button(zoom_controls,"−",zoom_at.bind(0.75,MAP_CENTER),"Zoom out")
 	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
 	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
 	zoom_controls.hide()
-	place(op_scroll,42,702,776,90)
-	op_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	serif.font_names = PackedStringArray(["Georgia","Cambria","Liberation Serif"])
+	place(rail,9,75,62,0)
+	place(initiative,95,62,800,32)
+	initiative.alignment = BoxContainer.ALIGNMENT_CENTER
+	initiative.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(op_scroll,227,706,478,90)
+	op_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	op_scroll.add_child(ops)
-	ops.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ops.add_theme_constant_override("h_separation",8)
-	ops.add_theme_constant_override("v_separation",7)
-	place(objective,392,660,428,40,14)
-	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	objective.max_lines_visible = 2
+	ops.add_theme_constant_override("h_separation",2)
+	place(nearby,0,706,0,72)
+	nearby.add_theme_constant_override("separation",1)
+	place(tools,714,706,200,72)
+	tools.add_theme_constant_override("separation",2)
+	place(objective,230,663,679,27,14)
+	objective.clip_text = true
 	objective.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	place(journal,895,115,351,466)
-	journal.add_theme_font_size_override("normal_font_size",17)
+	place(filters,939,56,325,30)
+	for tab in ["All","Story","Table"]:
+		push_button(filters,tab,filter_log.bind(tab))
+	place(journal,939,98,325,514)
+	journal.add_theme_font_size_override("normal_font_size",16)
 	journal.add_theme_color_override("default_color",WHITE)
-	journal.add_theme_constant_override("line_separation",6)
-	journal.scroll_following = true
-	place(hint,895,586,350,57,14)
+	journal.add_theme_constant_override("line_separation",3)
+	journal.selection_enabled = true
+	place(hint,939,627,325,64,14)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color",GOLD)
-	button(quick,"Talk to keeper",895,171,interact)
-	button(speak,"Ask the DM",1076,170,ask)
-	place(input,895,702,351,54)
-	input.placeholder_text = "Describe your action…     ↵"
+	button(quick,"Talk to keeper",939,177,interact)
+	quick.tooltip_text = "Context action  [E]"
+	button(speak,"Ask the DM",1122,142,ask)
+	place(input,939,741,278,44)
+	button(submit,"➜",1221,43,func(): send(input.text))
+	submit.position.y = 741
+	submit.size.y = 44
+	submit.tooltip_text = "Submit  [Enter]"
+	input.placeholder_text = "Describe your action…"
 	input.max_length = 500
 	input.text_submitted.connect(send)
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color("091b21")
+	box.bg_color = Color("090e17")
 	box.content_margin_left = 12
 	box.set_corner_radius_all(6)
 	input.add_theme_stylebox_override("normal",box)
 	add_child(dashboard)
 	add_child(history)
 	for panel in [dashboard,history]:
-		panel.visibility_changed.connect(func(): op_scroll.visible = not dashboard.visible and not history.visible)
+		panel.visibility_changed.connect(func():
+			var open := dashboard.visible or history.visible
+			for group in [ops,tools,nearby,rail,initiative]:
+				for control in group.get_children():
+					control.disabled = open or waiting
+		)
 	history.requested.connect(send)
 	history.browse.connect(browse.emit)
 	dashboard.requested.connect(send)
@@ -260,8 +290,11 @@ func status(message):
 	waiting = true
 	menu.disabled = true
 	confirm_leave.hide()
-	for control in ops.get_children():
-		control.disabled = true
+	context.hide()
+	submit.disabled = true
+	for group in [ops,tools,rail,initiative,nearby]:
+		for control in group.get_children():
+			control.disabled = true
 	dashboard.hide()
 	history.hide()
 	for control in nav.get_children():
@@ -299,20 +332,137 @@ func send(action):
 	if snapshot and not waiting and not action.strip_edges().is_empty():
 		if action == input.text:
 			input.clear()
+			input.release_focus()
 		status("Waiting for the table…")
 		command.emit(action,"" if action.begins_with("/") else selected,-1,snapshot.turn)
 
+func center_on(cell: int):
+	var scale_to := maxf(map_scale,1.1)
+	set_camera(scale_to,-centers[cell]*scale_to)
+
+func toggle_labels():
+	show_labels = not show_labels
+	tools.get_child(1).active = show_labels
+	tools.get_child(1).queue_redraw()
+	queue_redraw()
+
+func glyph_button(parent, id: String, title: String, key: String, help: String, callback):
+	var tile := Glyph.new()
+	tile.glyph = id
+	tile.caption = title
+	tile.hotkey = key
+	tile.tooltip_text = "%s  [%s]\n%s" % [title,key,help]
+	tile.custom_minimum_size = Vector2(65,72)
+	tile.pressed.connect(callback)
+	parent.add_child(tile)
+	return tile
+
+func refresh_roster():
+	for id in party:
+		var m = party[id]
+		var tile := Glyph.new()
+		tile.member = m
+		tile.active = id == (snapshot.current if combat else actor)
+		tile.tooltip_text = "%s  ·  %s %d%s\nCenter camera" % [m.name,m.role,m.level,"  ·  AI" if m.ai else ""]
+		tile.custom_minimum_size = Vector2(62,80)
+		tile.pressed.connect(center_on.bind(m.at))
+		rail.add_child(tile)
+	initiative.visible = not combat.is_empty()
+	if not combat:
+		return
+	var roster := party.duplicate()
+	for foe in foes.values():
+		roster[foe.get("id",focus)] = foe
+	var order: Array = combat.get("order",[]).duplicate()
+	for id in roster:
+		if id not in order and id not in party:
+			order.append(id)
+	for id in order:
+		if id not in roster:
+			continue
+		var unit = roster[id]
+		var chip := Button.new()
+		Dashboard.compact(chip)
+		chip.clip_text = true
+		chip.custom_minimum_size.x = minf(155,785.0/order.size()-4)
+		chip.text = ("▶ " if id == snapshot.current else "") + unit.name + "  " + str(unit.hp)
+		chip.tooltip_text = "%s  ·  %d/%d HP" % [unit.name,unit.hp,unit.max_hp]
+		chip.add_theme_color_override("font_color",GOLD if id == snapshot.current else (SEA if id in party else Color("ffa397")))
+		if id == focus:
+			chip.get_theme_stylebox("normal").border_color = GOLD
+		if id in party or id == focus or actor != snapshot.current:
+			chip.pressed.connect(center_on.bind(unit.at))
+		else:
+			chip.pressed.connect(change_target.bind(unit))
+		initiative.add_child(chip)
+
+func locate(cell: int):
+	if not MAP_RECT.grow(-65).has_point(pos(cell)):
+		fit_map()
+	hover = cell
+	preview = path_to(cell)
+	pick(cell)
+	queue_redraw()
+
+func refresh_nearby(count: int):
+	nearby.position.x = 231 + count*68
+	nearby.size.x = maxf(0,701-nearby.position.x)
+	if count > 4:
+		return
+	var steps := Grid.distances(snapshot.scene,snapshot.at)
+	var items: Array = []
+	if combat:
+		items = foes.values()
+	else:
+		for item in snapshot.get("interactions",[]):
+			if item.at in steps and item.ops:
+				items.append(item)
+		items.sort_custom(func(a,b): return steps[a.at] < steps[b.at])
+	for item in items.slice(0,3):
+		var entry := Button.new()
+		Dashboard.compact(entry)
+		entry.clip_text = true
+		entry.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		entry.add_theme_font_size_override("font_size",13)
+		for mode in ["normal","hover","pressed","focus","disabled"]:
+			var frame := entry.get_theme_stylebox(mode)
+			frame.content_margin_top = 1
+			frame.content_margin_bottom = 1
+		if combat:
+			entry.text = "%d/%d   %s" % [item.hp,item.max_hp,item.name]
+			entry.add_theme_color_override("font_color",GOLD if item.get("id",focus) == focus else WHITE)
+			if item.get("id",focus) == focus or snapshot.current != actor:
+				entry.pressed.connect(center_on.bind(item.at))
+			else:
+				entry.pressed.connect(change_target.bind(item))
+		else:
+			entry.text = "%02d   ·   %s" % [steps[item.at],item.label]
+			entry.pressed.connect(locate.bind(item.at))
+		entry.tooltip_text = entry.text
+		nearby.add_child(entry)
+
 func refresh_actions():
-	for child in ops.get_children():
-		ops.remove_child(child)
-		child.queue_free()
-	for op in snapshot.get("actions",[]):
-		push_button(ops,BUTTONS.get(op,op.capitalize()),send.bind("/op "+op),HELP.get(op,""))
+	for group in [ops,tools,rail,initiative,nearby]:
+		for child in group.get_children():
+			group.remove_child(child)
+			child.queue_free()
+	submit.disabled = false
+	refresh_roster()
+	var actions: Array = snapshot.get("actions",[]).duplicate()
 	if snapshot.get("can_ai",false):
-		push_button(ops,"AI turn",send.bind("/ai"),"Ask a companion to act.")
-	ops.columns = clampi(ops.get_child_count(),1,6)
-	op_scroll.position.y = 702 if ops.get_child_count() > 6 else 719
-	op_scroll.size.y = 90 if ops.get_child_count() > 6 else 46
+		actions.append("ai")
+	ops.columns = maxi(1,actions.size())
+	op_scroll.scroll_horizontal = 0
+	for op in actions:
+		var index := ops.get_child_count()
+		var key := str((index+1)%10) if index < 10 else ""
+		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn"}.get(op,op.capitalize())
+		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),send.bind("/ai" if op == "ai" else "/op "+op))
+		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
+	glyph_button(tools,"center","Center","F","Zoom to your hero.",center_on.bind(snapshot.at))
+	glyph_button(tools,"labels","Labels","X","Toggle landmark labels.",toggle_labels).active = show_labels
+	glyph_button(tools,"pack","Pack","I","Party and inventory.",toggle_panel.bind("Party"))
+	refresh_nearby(actions.size())
 	nav.visible = actor in party
 	zoom_controls.show()
 	for button_control in zoom_controls.get_children():
@@ -349,7 +499,7 @@ func refresh_actions():
 	quick.disabled = not combat.is_empty()
 	speak.disabled = false
 	input.editable = true
-	input.placeholder_text = "Describe your action…     ↵"
+	input.placeholder_text = "Describe your action…"
 	if combat:
 		var active = party.get(snapshot.current,{}).get("name","Foe")
 		if snapshot.current != actor:
@@ -370,7 +520,7 @@ func refresh_actions():
 	elif local_npc and snapshot.at == local_npc.at:
 		var bond := "Rapport %+d" % local_npc.rapport if local_npc.met else "First meeting"
 		hint.text = "%s   ·   %s\n%s" % [local_npc.name,local_npc.role.capitalize(),bond]
-		input.placeholder_text = "Speak or describe an action…     ↵"
+		input.placeholder_text = "Speak or describe an action…"
 	elif destination:
 		hint.text = "Crossing to " + world.destinations[destination] + ". Travel will move everyone."
 	elif "inspect" in snapshot.get("actions",[]):
@@ -457,6 +607,17 @@ func present(data: Dictionary, notice: String):
 		history.show_page(snapshot,actor)
 	if party:
 		audio.update(data)
+	filter_log(channel)
+	queue_redraw()
+
+func filter_log(tab: String):
+	channel = tab
+	for control in filters.get_children():
+		control.add_theme_color_override("font_color",GOLD if control.text == tab else Color("a3b0bc"))
+	var data := snapshot
+	if not data:
+		return
+	var people = data.get("npcs",[])
 	journal.scroll_following = data.turn > 0
 	journal.clear()
 	var speakers := {}
@@ -466,11 +627,14 @@ func present(data: Dictionary, notice: String):
 		speakers[npc.name] = Color.from_string(npc.appearance,GOLD).lightened(0.25)
 	for line in data.journal:
 		for part in line.split("\n"):
+			if tab != "All" and part.begins_with("Table:") != (tab == "Table"):
+				continue
 			var color = SEA if part.begins_with("Player:") else (GOLD if part.begins_with("Table:") else WHITE)
 			journal.push_color(speakers.get(part.get_slice(": ",0),color))
 			journal.add_text(part + "\n")
 			journal.pop()
-		journal.newline()
+		if tab == "All":
+			journal.newline()
 	if data.turn == 0:
 		journal.scroll_to_line(0)
 	queue_redraw()
@@ -490,7 +654,7 @@ func prepare_map():
 	terrain.sort_custom(func(a,b): return centers[a].y < centers[b].y)
 	for i in terrain:
 		centers[i] -= bounds.get_center()
-	fit_scale = minf(1.0,minf(832.0/(bounds.size.x+2*half_width),469.0/(bounds.size.y+2*radius)))
+	fit_scale = minf(1.0,minf(822.0/(bounds.size.x+2*half_width),542.0/(bounds.size.y+2*radius)))
 	set_camera(fit_scale,Vector2.ZERO)
 
 func pos(cell: int) -> Vector2:
@@ -579,6 +743,27 @@ func _unhandled_input(event):
 		history.hide()
 		input.release_focus()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and snapshot and not waiting:
+		var editor := get_viewport().gui_get_focus_owner()
+		if editor is LineEdit or editor is TextEdit or event.get_modifiers_mask() or confirm_leave.visible:
+			return
+		var key = event.keycode
+		if key in PAGES:
+			toggle_panel(PAGES[key])
+		elif not dashboard.visible and not history.visible and not context.visible:
+			if key >= KEY_0 and key <= KEY_9:
+				var index: int = 9 if key == KEY_0 else key-KEY_1
+				if index < ops.get_child_count():
+					ops.get_child(index).pressed.emit()
+			elif key == KEY_E and not quick.disabled:
+				interact()
+			elif key == KEY_F:
+				center_on(snapshot.at)
+			elif key == KEY_X:
+				toggle_labels()
+			elif key == KEY_ENTER:
+				input.grab_focus()
+		return
 	if not snapshot or waiting or dashboard.visible or history.visible:
 		return
 	if event is InputEventMagnifyGesture and MAP_RECT.has_point(event.position):
@@ -624,7 +809,7 @@ func walk(tile: int):
 	command.emit("Walk to " + LABELS.get(selected,"tile " + str(tile)), selected, tile, snapshot.turn)
 
 func _process(_dt):
-	if hover >= 0 and get_local_mouse_position().x >= 860:
+	if hover >= 0 and get_local_mouse_position().x >= 922:
 		cancel_preview()
 	if tween and tween.is_running():
 		queue_redraw()
@@ -782,9 +967,9 @@ func draw_scene():
 	if not indoors or story:
 		for y in 128:
 			var sea := Color("0b161d").lerp(backdrop,sin(PI*y/128.0))
-			box(Vector2(0,108+y*4),858,4,sea)
+			box(Vector2(0,54+y*5),922,5,sea)
 		for i in 420:
-			var v := Vector2((i*197)%820+20,135+(i*71)%540)
+			var v := Vector2((i*197)%880+20,65+(i*71)%586)
 			draw_line(v,v+Vector2(6+i%14,0),backdrop.lightened(0.07),1)
 			if i%5 == 0:
 				draw_line(v+Vector2(7,4),v+Vector2(18,4),backdrop.lightened(0.13),1)
@@ -923,13 +1108,13 @@ func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, wi
 	var bounds := Rect2(screen - Vector2(width * 0.5,height)*map_scale,Vector2(width,height+5)*map_scale)
 	occupied.append(bounds)
 	hits.append({"rect":bounds,"cell":cell})
-	if minor and cell != hover and cell != snapshot.at:
+	if minor and not show_labels and cell != hover and cell != snapshot.at:
 		return
 	if combat.is_empty() or (cell in foes and foes[cell].name == text):
 		labels.append({"cell":cell,"anchor":screen-Vector2(0,height)*map_scale,"text":text,"tint":tint})
 
 func free_label(anchor: Vector2, width: float) -> Rect2:
-	var point := Vector2(clampf(anchor.x-width/2,13,847-width),clampf(anchor.y-31,112,600))
+	var point := Vector2(clampf(anchor.x-width/2,78,915-width),clampf(anchor.y-31,60,629))
 	var original := Rect2(point,Vector2(width,24))
 	for level in 12:
 		for side in [0,-1,1]:
@@ -937,7 +1122,7 @@ func free_label(anchor: Vector2, width: float) -> Rect2:
 			for direction in [-1,1]:
 				offset.y = absf(offset.y)*direction
 				var candidate := Rect2(point+offset,original.size)
-				if not Rect2(10,112,840,514).encloses(candidate):
+				if not Rect2(76,58,842,600).encloses(candidate):
 					continue
 				if not occupied.any(func(rect): return candidate.grow(3).intersects(rect)):
 					return candidate
@@ -1244,35 +1429,62 @@ func draw_party():
 				draw_colored_polygon([p+Vector2(side*22,-20),p+Vector2(side*30,-25),p+Vector2(side*30,-15)],GOLD)
 		marker(foe.at,p,foe.name,tint,51,42)
 
+const PANEL := Color("141a23")
+const LINE := Color("806a4a")
+
+func meter(y: int, title: String, value: int, capacity: int, tint: Color):
+	box(Vector2(14,y),195,17,tint.darkened(0.78))
+	box(Vector2(14,y),195.0*value/maxi(1,capacity),17,tint)
+	draw_string(ThemeDB.fallback_font,Vector2(14,y+13),"%s   %d / %d" % [title,value,capacity],HORIZONTAL_ALIGNMENT_CENTER,195,12,WHITE)
+
 func draw_hud():
-	box(Vector2(0,632),860,168,Color("11272d"))
+	box(Vector2(0,662),922,138,PANEL)
+	box(Vector2(0,662),922,28,Color("222933"))
+	box(Vector2(0,662),922,1,LINE)
+	box(Vector2(0,690),922,1,LINE)
+	box(Vector2(218,663),1,127,LINE)
 	var me = party.get(actor,{})
 	if me:
-		label(Vector2(42,665),me.name+"    /    "+me.role+"   Lv. "+str(me.level),18,WHITE,324)
-		box(Vector2(42,680),100,6,Color("2c5050"))
-		box(Vector2(42,680),100.0*me.hp/me.max_hp,6,SEA)
-		label(Vector2(154,689),"%d/%d HP    ·    %d/%d focus" % [me.hp,me.max_hp,me.focus,me.max_focus],14,SEA)
+		draw_string(serif,Vector2(14,712),me.name,HORIZONTAL_ALIGNMENT_LEFT,144,19,WHITE)
+		label(Vector2(165,711),"Lv. "+str(me.level),13,GOLD)
+		label(Vector2(14,731),"%s    ·    AC %d    ·    %d XP" % [me.role,PartyRules.armor(me),me.xp],13,GOLD,195)
+		meter(739,"HP",me.hp,me.max_hp,Color("ac424c"))
+		meter(761,"Focus",me.focus,me.max_focus,Color("236b72"))
+		var resources := "Hit dice  %d" % me.get("hit_dice",0)
+		if me.get("max_slots",0):
+			resources += "    ·    Slots  %d/%d" % [me.slots,me.max_slots]
+		label(Vector2(14,794),resources,12,SEA)
+	label(Vector2(228,702),"ACTIONS",10,GOLD)
+	if nearby.get_child_count():
+		var x := nearby.position.x
+		if x > 281:
+			box(Vector2(281,698),x-286,1,LINE)
+		label(Vector2(maxf(285,x),702),"TARGETS   /   HP" if combat else "NEARBY   /   STEPS",10,GOLD)
+	else:
+		box(Vector2(281,698),420,1,LINE)
+	label(Vector2(715,702),"FIELD TOOLS",10,GOLD)
+	box(Vector2(787,698),125,1,LINE)
 	if combat:
-		label(Vector2(390,665),"%s   ·   %d/%d HP   ·   Round %d" % [combat.name,combat.hp,combat.max_hp,combat.round],18,GOLD,426)
+		label(Vector2(14,682),"ROUND  %02d     ·     %d moves left" % [combat.round,combat.get("remaining",0)],14,GOLD,200)
+		label(Vector2(230,682),"%s    %d/%d HP" % [combat.name,combat.hp,combat.max_hp],15,WHITE,330)
 		var distance: int = snapshot.get("distance",0)
 		var reach: int = snapshot.get("attack_range",1)
-		var detail := "%d steps away    /    Attack range %d    /    %d left to move" % [distance,reach,combat.get("remaining",0)]
-		if snapshot.current != actor:
-			detail = "Acting    /    " + party.get(snapshot.current,{}).get("name","Foe")
-		label(Vector2(390,689),detail,15,SEA if distance <= reach else WHITE,426)
+		label(Vector2(570,682),"%d steps away    ·    Attack range %d" % [distance,reach],14,SEA if distance <= reach else GOLD)
 	else:
 		var goal := "Pearl in pack" if snapshot.inventory else "Survey %d/4" % world.get("scraps",0)
 		if story:
-			goal = "%d places   ·   %s" % [snapshot.get("props",[]).size(),story.biome.capitalize()]
+			goal = "%d landmarks" % snapshot.get("props",[]).size()
 		elif snapshot.scene.get("shore") == "carried":
 			goal += "   ·   Rope"
-		label(Vector2(400,665),"Turn %03d    /    %s" % [snapshot.turn,goal],16,GOLD)
+		label(Vector2(14,682),goal,14,GOLD)
 
 func _draw():
 	if snapshot:
 		labels.clear()
 		occupied.clear()
 		hits.clear()
+		if combat:
+			occupied.append(initiative.get_rect())
 		draw_scene()
 		draw_crossings()
 		draw_props()
@@ -1282,22 +1494,21 @@ func _draw():
 		draw_set_transform(Vector2.ZERO)
 		draw_labels()
 		draw_hud()
-	box(Vector2.ZERO,860,108,Color("0b161d"))
-	box(Vector2(860,0),420,800,Color("14272d"))
-	box(Vector2(860,0),1,800,Color("385153"))
-	label(Vector2(895,52),"CAMPAIGN    /    JOURNAL",14,GOLD)
-	label(Vector2(895,86),"At the table",26,WHITE)
+	box(Vector2.ZERO,922,54,PANEL)
+	box(Vector2(0,53),922,1,LINE)
+	box(Vector2(922,0),358,800,PANEL)
+	box(Vector2(922,0),1,800,LINE)
+	box(Vector2(926,0),1,800,Color("423b33"))
+	draw_string(serif,Vector2(939,36),"Journal",HORIZONTAL_ALIGNMENT_LEFT,198,26,WHITE)
+	for y in [46,620]:
+		box(Vector2(939,y),325,1,LINE)
+		diamond(Vector2(1101,y),GOLD,0.12)
 	if not snapshot:
 		return
-	label(Vector2(43,43),story.title.to_upper() if story else "L A N T E R N    R E A C H      /      %02d" % world.get("visits",1),14,GOLD,288)
-	label(Vector2(348,91),"Scroll to zoom    ·    Right-drag to pan",14,SEA)
+	label(Vector2(1184,32),"TURN  %03d" % snapshot.turn,13,GOLD)
+	label(Vector2(15,17),story.title.to_upper() if story else "L A N T E R N    R E A C H",11,GOLD,294)
 	var title: String = snapshot.scene.name
-	var font: Font = ThemeDB.fallback_font
-	var size := 30
-	while size > 18 and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 292:
-		size -= 1
-	if font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 292:
-		while title.length() > 1 and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x > 270:
-			title = title.left(-1)
-		title += "…"
-	label(Vector2(42,91),title,size,WHITE,292)
+	var font_size := 22
+	while font_size > 15 and serif.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x > 292:
+		font_size -= 1
+	draw_string(serif,Vector2(14,42),title,HORIZONTAL_ALIGNMENT_LEFT,294,font_size,WHITE)
