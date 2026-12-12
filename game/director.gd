@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Memory = preload("res://engine/memory.gd")
 const Sites = preload("res://game/sites.gd")
 const Reach = preload("res://game/reach.gd")
 const Survey = preload("res://game/survey.gd")
@@ -64,10 +65,10 @@ func interpret(s, action, target, choices := []) -> String:
 		context.courier = Survey.public_view(s)
 	if speaking:
 		context.speaker = s.residents[Residents.LOCAL[s.world.id]].name
-	context.journal = context.journal.slice(-3)
+	context.erase("journal")
 	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
-	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
-Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
+	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
+Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""
@@ -97,7 +98,6 @@ func narrate(s, action, result) -> String:
 				return "Search this area for a survey scrap or take a marked exit."
 			return "The keeper knows the gate’s secret. Try “talk to keeper”, “take pearl” or “open gate”."
 		return ""
-	var transcript := "\n".join(s.journal.slice(-5))
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("story"):
 		facts = "Here: " + JSON.stringify(s.story.sites[s.world.id]) + ". Shards held: " + str(Sites.balance(s))
@@ -116,7 +116,7 @@ func narrate(s, action, result) -> String:
 		facts += "\nEncounter: %s, %d HP. Round %d." % [s.combat.name,s.combat.hp,s.combat.round]
 	# Private events and host notes can only affect public text via explicitly
 	# approved facts. The public transcript uses a separately editable guide.
-	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts + "\nEarlier: " + s.get("summary","") + "\nSession transcript"
+	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts
 	if not s.has("story"):
 		prompt += """
 Player: I wet my fingers in the shallows.
@@ -124,16 +124,16 @@ Table: The water is cold.
 DM: Your fingertips sting. A tiny silver fish darts between them and vanishes under a stone.
 
 DM: """
-	prompt += "\n" + transcript + "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
+	var suffix: String = "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
 	for attempt in 2:
-		var prose = await models.generate(false, prompt)
+		var prose = await Memory.request(s,models,false,prompt,suffix)
 		prose = prose.split("\n")[0].strip_edges()
 		if not is_narration(s,prose):
-			prompt += " " + result + " "
+			suffix += " " + result + " "
 			continue
 		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or world state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
 """ + facts + "\nRuling: " + result + "\nNarration: " + prose)
 		if review.get("verdict") == "accept":
 			return prose
-		prompt += " " + result + " "
+		suffix += " " + result + " "
 	return ""

@@ -90,7 +90,7 @@ func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
 		s.combat = {}
 		s.cleared = false
 		s.summary = ""
-		s.summarized = 0
+		s.summary_turn = 0
 		s.difficulty = difficulty
 		s.customized = []
 		await World.initialize(s, director.models)
@@ -99,6 +99,12 @@ func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
 static func upgrade(s: Dictionary) -> bool:
 	if not Reach.valid(s) or s.version != 2:
 		return false
+	if not s.has("summary_turn"):
+		# Older saves counted summarized entries relative to the unpaged tail.
+		if not s.get("summarized") is int or s.summarized < 0 or s.summarized > s.journal.size():
+			return false
+		s.summary_turn = s.get("pages",[]).size() * Reach.Store.PAGE_SIZE + s.summarized
+		s.erase("summarized")
 	if not s.has("marks"):
 		s.marks = {}
 		s.bonds = {}

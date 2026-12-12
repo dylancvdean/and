@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from inference.gguf import CHAT, HOST, RAW, Handler, Pool, Role
+from inference.gguf import ContextFull, REQUEST_BYTES, check_context
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -21,6 +22,13 @@ class Fake(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer " + os.environ["LLAMA_API_KEY"]:
             return self.send_error(403)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path in ("/apply-template", "/tokenize"):
+            result = ({"prompt": body["messages"][0]["content"]} if self.path == "/apply-template"
+                      else {"tokens": [1] * len(body["content"])})
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+            return
         output = body.get("prompt") if self.path == RAW else body["messages"][-1]["content"]
         choice = {"text": output} if self.path == RAW else {"message": {"content": output}}
         self.send_response(200)
@@ -95,6 +103,19 @@ class BridgeTest(unittest.TestCase):
         children = [worker.proc for worker in self.pool.active.values()]
         self.pool.close()
         self.assertTrue(all(child.poll() is not None for child in children))
+
+    def test_context(self):
+        self.assertEqual(REQUEST_BYTES, 4 * 1024 * 1024)
+        check_context(524288 - 144, 144)
+        with self.assertRaises(ContextFull):
+            check_context(524288 - 143, 144)
+        self.request(RAW, {"model": "story", "prompt": "x" * 1648})
+        self.request(RAW, {"model": "story", "prompt": "x" * 1649}, 413)
+        self.request(CHAT, {"model": "tools", "messages": [
+            {"role": "user", "content": "x" * 3697}]}, 413)
+        self.request(RAW, {"model": "wrong", "prompt": "x" * 150000}, 400)
+        self.server.max_request_bytes = 1024
+        self.request(RAW, {"model": "story", "prompt": "x" * 1024}, 413)
 
     def test_validation_before_loading(self):
         self.request(RAW, {"model": "tools", "prompt": "x"}, 400)

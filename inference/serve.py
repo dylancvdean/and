@@ -6,6 +6,11 @@ from pathlib import Path
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+if __package__:
+    from .gguf import ContextFull, REQUEST_BYTES, check_context, request_limit
+else:
+    from gguf import ContextFull, REQUEST_BYTES, check_context, request_limit
+
 import mlx.core as mx
 from huggingface_hub import snapshot_download
 from mlx_lm import load, stream_generate
@@ -68,6 +73,7 @@ def complete(body, chat):
         prompt = tokenizer.encode(prompt, add_special_tokens=False)
     else:
         prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
+    check_context(len(prompt), min(body["max_tokens"], 800))
     text = ""
     stops = body.get("stop", []) + ["<|end_message|>", "<|content_model_end_sampling|>"]
     for token in stream_generate(model, tokenizer, prompt,
@@ -98,10 +104,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             size = int(self.headers["Content-Length"])
-            if not 0 < size <= 131072:
+            if not 0 < size <= getattr(self.server, "max_request_bytes", REQUEST_BYTES):
                 return self.send_error(413)
             result = complete(json.loads(self.rfile.read(size)), "chat" in self.path)
             data = json.dumps({"choices": [result]}).encode()
+        except ContextFull:
+            return self.send_error(413, "Context full")
         except Exception as exc:
             print(repr(exc), flush=True)
             return self.send_error(500)
@@ -120,7 +128,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8291)
     parser.add_argument("--base", default="thinkingmachines/Inkling-2-Mini-Base")
     parser.add_argument("--instruct", default="thinkingmachines/Inkling-2-Mini")
-    args = parser.parse_args()
+    args = request_limit(parser)
     allowed = {args.base, args.instruct}
     if args.download:
         for name in sorted(allowed):
@@ -130,4 +138,6 @@ if __name__ == "__main__":
     budget = args.budget_gib * 2**30 if args.budget_gib else int(recommended * .8)
     print(f"MLX model budget {budget / 2**30:.1f} GiB, up to {args.slots} resident", flush=True)
     pool = Pool(args.slots, budget)
-    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    with HTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.max_request_bytes = args.max_request_kib * 1024
+        server.serve_forever()

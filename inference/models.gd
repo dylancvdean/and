@@ -1,9 +1,12 @@
 extends Node
 
+var context_full := false
+
 func setting(key: String, fallback: String) -> String:
 	return OS.get_environment(key) if OS.has_environment(key) else fallback
 
 func generate(chat: bool, prompt: String) -> String:
+	context_full = false
 	var role := "INSTRUCT" if chat else "BASE"
 	var url := setting(role + "_URL", "http://127.0.0.1:8291/v1")
 	var model := setting(role + "_MODEL", "thinkingmachines/Inkling-2-Mini" + ("" if chat else "-Base"))
@@ -20,13 +23,16 @@ func generate(chat: bool, prompt: String) -> String:
 		url += "/completions"
 	var http := HTTPRequest.new()
 	add_child(http)
-	http.timeout = 180
+	http.timeout = 1800
 	http.body_size_limit = 1048576
 	if http.request(url, headers, HTTPClient.METHOD_POST, JSON.stringify(body)) != OK:
 		http.queue_free()
 		return ""
 	var response = await http.request_completed
 	http.queue_free()
+	if response[1] == 413:
+		context_full = true
+		return ""
 	if response[1] != 200:
 		push_warning(role + " HTTP " + str(response[1]))
 		return ""

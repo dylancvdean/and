@@ -19,6 +19,27 @@ RAW = "/v1/completions"
 CHAT = "/v1/chat/completions"
 LIMIT = 1 << 20
 
+# Shared with the MLX adapter. Keep this module standard-library only.
+CONTEXT = 512 * 1024
+REQUEST_BYTES = 4 * 1024 * 1024
+
+
+class ContextFull(Exception):
+    pass
+
+
+def check_context(prompt_tokens, output_tokens, capacity=CONTEXT):
+    if prompt_tokens + output_tokens > min(capacity, CONTEXT):
+        raise ContextFull
+
+
+def request_limit(parser):
+    parser.add_argument("--max-request-kib", type=int, default=REQUEST_BYTES // 1024)
+    args = parser.parse_args()
+    if args.max_request_kib < 1:
+        parser.error("Expected a positive request size")
+    return args
+
 
 @dataclass(frozen=True)
 class Role:
@@ -64,18 +85,32 @@ class Worker:
             self.close()
             raise
 
-    def request(self, path, data, timeout):
+    def request(self, path, data, timeout, limit=LIMIT):
         headers = {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"}
         connection = http.client.HTTPConnection(HOST, self.port, timeout=timeout)
         try:
             connection.request("GET" if data is None else "POST", path, data, headers)
             response = connection.getresponse()
-            content = response.read(LIMIT + 1)
-            if len(content) > LIMIT:
+            content = response.read(limit + 1)
+            if len(content) > limit:
                 raise RuntimeError("llama-server response too large")
             return response.status, content
         finally:
             connection.close()
+
+    def count_prompt(self, payload, deadline):
+        def query(path, body, field):
+            status, data = self.request(path, json.dumps(body, ensure_ascii=False).encode(),
+                                        max(1, deadline - time.monotonic()), 32 * LIMIT)
+            if status != 200:
+                raise RuntimeError(f"{path} failed: HTTP {status}")
+            return json.loads(data)[field]
+
+        chat = "messages" in payload
+        prompt = (query("/apply-template", {"messages": payload["messages"]}, "prompt")
+                  if chat else payload["prompt"])
+        return len(query("/tokenize", {"content": prompt, "add_special": True,
+                                       "parse_special": True}, "tokens"))
 
     def close(self):
         if self.proc.poll() is None:
@@ -125,7 +160,9 @@ class Pool:
             self.active[path] = Worker(self.command, role, deadline - time.monotonic())
         self.active.move_to_end(path)
         try:
-            return self.active[path].request(path, data, max(1, deadline - time.monotonic()))
+            worker = self.active[path]
+            check_context(worker.count_prompt(payload, deadline), tokens, role.ctx)
+            return worker.request(path, data, max(1, deadline - time.monotonic()))
         except (OSError, http.client.HTTPException, RuntimeError):
             self.active.pop(path).close()
             raise
@@ -151,10 +188,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 131072:
+            if not 0 < size <= getattr(self.server, "max_request_bytes", REQUEST_BYTES):
                 return self.send_error(413)
             body = json.loads(self.rfile.read(size))
             status, content = self.server.pool.complete(self.path, body)
+        except ContextFull:
+            return self.send_error(413, "Context full")
         except (ValueError, RecursionError):
             return self.send_error(400)
         except (OSError, http.client.HTTPException, RuntimeError) as exc:
@@ -180,7 +219,7 @@ def main():
         parser.add_argument(prefix + "-file", required=True, type=Path)
         parser.add_argument(prefix + "-ctx", type=int, default=8192)
         parser.add_argument(prefix + "-layers", default="auto")
-    args = parser.parse_args()
+    args = request_limit(parser)
     executable = shutil.which(args.server)
     if not executable:
         parser.error("Set --server to the llama-server executable")
@@ -195,6 +234,7 @@ def main():
         if role.ctx < 1 or (role.layers not in ("auto", "all") and not role.layers.isdecimal()):
             parser.error("Expected a positive context and auto, all or a layer count")
     with HTTPServer((HOST, args.port), Handler) as server:
+        server.max_request_bytes = args.max_request_kib * 1024
         server.pool = Pool([executable], roles, args.slots)
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         print(f"GGUF listening on http://{HOST}:{args.port}/v1", flush=True)

@@ -24,9 +24,13 @@ The offscreen simulation uses separate private notes, elapsed turns, faction obj
 
 The MLX host runs one request at a time. It considers the selected slot count, measured MLX allocations, a first-load disk estimate and a working-set budget. A cache miss may evict a model before loading its replacement. Prompts are reconstructed on every request. GPU pressure from unrelated applications, real-time speech and renderer workloads is not measured.
 
+Narration and intent classification include the rolling summary and every subsequent public entry, including archived pages. Task-specific calls such as review and companion choices keep their smaller inputs. The local adapters return HTTP 413 when the JSON body exceeds 4 MiB by default or the tokenized prompt plus reserved reply exceeds 524,288 tokens. GGUF also respects each worker’s smaller context. MLX counts the formatted chat template and raw Base tokens before generation.
+
+On HTTP 413 the game asks Instruct to fold the oldest quarter of the remaining entries into the summary, then retries with the newer entries intact. A summary request that exceeds the limit retries with half the batch. Failed summaries leave the cursor unchanged. Scripted play has no inference requests and needs no prompt compaction. The saved `summary_turn` is the first unsummarized turn. Older saves convert the page-relative `summarized` count on upgrade.
+
 ## Persistence
 
-Each save includes a versioned snapshot with per-location data, party sheets, active combat, relationships, current survey, private information, summaries and recent journal entries. Compact eight public entries at a time once sixteen unsummarized entries accumulate. Structured state always takes precedence. Archive 128 summarized entries into a SHA-256-addressed page once at least sixteen more remain. Write the page before replacing the save. Missing or corrupt pages block load. Branches share these immutable files and have independent mutable snapshots. The history directory is part of the save. No page garbage collection runs automatically.
+Each save includes a versioned snapshot with per-location data, party sheets, active combat, relationships, current survey, private information, summaries and recent journal entries. Structured state always takes precedence. Archive 128 public entries into a SHA-256-addressed page once at least sixteen more remain. Write the page before replacing the save. Missing or corrupt pages block load. Branches share these immutable files and have independent mutable snapshots. The history directory is part of the save. No page garbage collection runs automatically.
 
 ## Remaining milestones
 

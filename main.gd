@@ -3,7 +3,6 @@ extends Node
 const Campaign = preload("res://game/expedition.gd")
 const Party = preload("res://game/party.gd")
 const Reach = preload("res://game/reach.gd")
-const Memory = preload("res://engine/memory.gd")
 const Seats = preload("res://engine/seats.gd")
 const Store = preload("res://engine/store.gd")
 const Journal = preload("res://engine/journal.gd")
@@ -326,7 +325,6 @@ func request(action: String, target: String, tile: int, revision: int):
 			break
 		if not await game.ai_turn(candidate,key):
 			break
-	await Memory.compact(candidate,game.director.models)
 	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(state):
 		return publish([],"Could not write a Creative Mode checkpoint. Turn cancelled.")
 	if not Campaign.valid(candidate) or not store.write(candidate):

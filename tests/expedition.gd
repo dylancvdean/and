@@ -25,7 +25,6 @@ func take(action: String, tile := -1, actor := "host"):
 	s = result.state
 	while s.combat and s.party[Campaign.Party.current(s)].ai:
 		check(await game.ai_turn(s,Campaign.Party.current(s)),"AI stalled")
-	await Memory.compact(s,game.director.models)
 	check(Campaign.valid(s),"Invalid state after " + action)
 	check(store.write(s),"Save failed")
 	s = store.read()
@@ -40,6 +39,13 @@ func run():
 	game.rng.seed = 91
 	s = Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
 	check(await game.initialize(s,true,"standard"),"Legacy migration failed")
+	var legacy := s.duplicate(true)
+	legacy.erase("summary_turn")
+	legacy.summarized = 1
+	legacy.summary = "The ferry waits."
+	legacy.pages = ["a".repeat(64)]
+	legacy.turn += Store.PAGE_SIZE
+	check(Campaign.upgrade(legacy) and legacy.summary_turn == Store.PAGE_SIZE + 1,"Legacy summary cursor")
 	var seats := Seats.new()
 	seats.enqueue(11,"a".repeat(64))
 	check(seats.assign(11,s.claims,s.party,false) == "host","Dedicated host")
@@ -102,7 +108,7 @@ func run():
 			await take("/talk keeper")
 	var rendered := Campaign.snapshot(s,"host")
 	check(rendered.world.scraps == 4 and rendered.world.visits == 2,"Region incomplete")
-	check(not rendered.summary.is_empty() and s.summarized > 0,"Compaction failed")
+	check(rendered.summary.is_empty() and Memory.entries(s).size() == s.turn + 1,"Premature compaction")
 	check(not "private_event" in JSON.stringify(rendered) and not rendered.has("claims") and not rendered.has("notes"),"Disclosure")
 	check(s.party.host.voice == "profile3" and s.party.host.level >= 2,"Progression")
 	DirAccess.remove_absolute(store.path)

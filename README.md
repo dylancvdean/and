@@ -19,6 +19,8 @@ For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT t
 ./play.sh
 ```
 
+Local inference accepts up to 4 MiB of JSON per request. Override this with `MAX_REQUEST_KIB=8192 ./play.sh` or pass `--max-request-kib` to either adapter. The narrator and action interpreter use the public journal until a prompt plus its reply budget would exceed 524,288 tokens or a smaller request or model limit. The game then summarizes older entries and retries. Original entries stay searchable. Long prompts can require substantial memory and processing time.
+
 The setup script creates an isolated Python 3.13 environment and downloads the pinned checkpoints. Subsequent play is offline. Use a new slot name to begin again. On the 128 GB M4 Max, the launcher permits two resident models, with an estimated budget of 80% of Metal's recommended working set. Set SLOTS=1 to force eviction or BUDGET_GIB to constrain the model estimate. These settings do not cap total system RAM. A single model must still fit. The [GGUF adapter](docs/gguf.md) is an alternative for llama.cpp and Vulkan, pending real AMD hardware validation.
 
 ### First journey

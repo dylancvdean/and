@@ -28,6 +28,8 @@ Choose one command. The bridge and the Godot client default to http://127.0.0.1:
 
 ## Residency and limits
 
+The bridge uses llama-server’s `/apply-template` and `/tokenize` endpoints to check context before generation. Each worker defaults to 8,192 tokens. To use the full campaign budget, set `--base-ctx 524288 --instruct-ctx 524288` only if both checkpoints and the available memory support it. The independent HTTP request limit defaults to 4 MiB (`--max-request-kib 4096`).
+
 - `--slots 1` evicts the running process before starting the other. `--slots 2` retains both after their first requests. Generation remains serialized. A switch reconstructs context from the campaign prompt. In-memory model caches do not survive eviction.
 - `GET /v1/health` signals that the bridge is listening. Actual model loading starts with the first raw or chat completion. Only nonstreaming text requests are supported. Failure to load a worker returns HTTP 502. Check its console and reduce the number of offloaded layers or the context size. Stop the bridge with Ctrl-C to release its workers.
 - For an RX 7800 XT with 16 GB VRAM, begin with one slot, a Vulkan-enabled llama-server and a quantization small enough to leave room for context, working buffers, display and rendering. Each layer argument accepts an integer, auto or all. Zero selects CPU layers. Lower layer counts trade host RAM and latency for lower VRAM demand. The bridge does not measure free VRAM. Match context settings to actual campaign prompts.

@@ -5,17 +5,31 @@ const Store = preload("res://engine/store.gd")
 const Memory = preload("res://engine/memory.gd")
 const Journal = preload("res://engine/journal.gd")
 
+class LimitedProvider:
+	var context_full := false
+	var fail_summary := false
+	var prompts := []
+
+	func generate(_chat, prompt):
+		prompts.append(prompt)
+		context_full = prompts.size() == 1
+		return "" if context_full else "A bell rings."
+
+	func structured(prompt):
+		assert("Summarize" in prompt and "Events: " in prompt)
+		context_full = false
+		return {} if fail_summary else {"summary":"Remember the ferry."}
+
 func _initialize():
 	var name := "history_" + str(OS.get_process_id())
 	var store := Store.new(name)
 	var branch := Store.new(name + "_fork")
 	var state := Reach.new_state(Reach.layout(Reach.SAMPLE),name)
-	state.summarized = 0
+	state.summary_turn = 0
 	state.summary = ""
 	for i in range(1,1025):
 		state.turn += 1
 		state.journal.append("Table: %s %d" % [name,i])
-		await Memory.compact(state,null)
 		assert(store.write(state))
 		assert(Reach.valid(state) and Memory.valid(state))
 		assert(state.journal.size() < 144)
@@ -41,6 +55,18 @@ func _initialize():
 	for digest in saved.pages:
 		all.append_array(Store.page(digest))
 	all.append_array(saved.journal)
+	assert(Memory.entries(saved) == all)
+	var provider := LimitedProvider.new()
+	var candidate: Dictionary = saved.duplicate(true)
+	assert(await Memory.request(candidate,provider,false,"Guide","\nDM:") == "A bell rings.")
+	assert(candidate.summary_turn == 257 and provider.prompts.size() == 2)
+	assert("Remember the ferry." in provider.prompts[1] and provider.prompts[1].ends_with("\nDM:"))
+	assert(Memory.entries(candidate) == all.slice(257) and candidate.journal == saved.journal)
+	assert(branch.write(candidate) and Memory.entries(branch.read()) == all.slice(257))
+	provider.prompts.clear()
+	provider.fail_summary = true
+	assert(await Memory.request(saved,provider,false,"Guide","\nDM:") == "")
+	assert(saved.summary_turn == 0 and saved.summary == "")
 	assert(all.size() == 1025 and all[0] == name)
 	for i in range(1,1025):
 		assert(all[i] == "Table: %s %d" % [name,i])

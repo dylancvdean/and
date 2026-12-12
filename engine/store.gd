@@ -59,7 +59,7 @@ static func page(digest) -> Array:
 	return []
 
 func write(state: Dictionary) -> bool:
-	if state.get("summarized",0) < PAGE_SIZE or state.journal.size() < PAGE_SIZE + 16:
+	if not state.has("summary_turn") or state.journal.size() < PAGE_SIZE + 16:
 		return replace(path,JSON.stringify(state))
 	# Store immutable transcript pages first. A failed snapshot write leaves
 	# the previous save fully usable. Branches can share immutable pages.
@@ -77,7 +77,6 @@ func write(state: Dictionary) -> bool:
 	candidate.pages = state.get("pages",[]).duplicate()
 	candidate.pages.append(digest)
 	candidate.journal = state.journal.slice(PAGE_SIZE)
-	candidate.summarized -= PAGE_SIZE
 	if not replace(path,JSON.stringify(candidate)):
 		return false
 	state.merge(candidate,true)
