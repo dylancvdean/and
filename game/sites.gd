@@ -111,19 +111,34 @@ static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
 				return "A recent inscription bears %s’s mark. “%s”" % [npc.name,npc.goal]
 			"fire","tent","shrine","tree":
 				var amount := 0
+				var slots_restored := 0
+				var blessed := 0
 				for member in s.party.values():
 					if f.kind in ["shrine","fire"]:
 						var gain := mini(1,member.max_focus-member.focus)
 						member.focus += gain
 						amount += gain
+						if f.kind == "shrine":
+							if "Blessed" not in member.conditions:
+								member.conditions.append("Blessed")
+								blessed += 1
+							if member.get("slots",0) < member.get("max_slots",0):
+								member.slots += 1
+								slots_restored += 1
 					else:
 						var gain := mini(4,member.max_hp-member.hp)
 						member.hp += gain
 						amount += gain
 				var effect := "The company recovers %d " % amount
 				if f.kind == "shrine":
-					return "The stone absorbs a shard. " + effect + "focus."
+					var extras := []
+					if blessed:
+						extras.append("blesses the company (+1d4 attacks & saves)")
+					if slots_restored:
+						extras.append("restores %d spell slot%s" % [slots_restored, "s" if slots_restored > 1 else ""])
+					var suffix := " It " + " and ".join(extras) + "." if extras else ""
+					return "The stone absorbs a shard and hums with pale warmth. " + effect + "focus." + suffix
 				if f.kind == "fire":
-					return "The fire catches. " + effect + "focus."
-				return ("You share a meal of ripe fruit. " if f.kind == "tree" else "You sleep out of the wind. ") + effect + "HP."
+					return "The tinder catches in a bright ring of sparks. " + effect + "focus."
+				return ("You share crisp orchard fruit from the high boughs. " if f.kind == "tree" else "You shelter beneath the canvas out of the wind. ") + effect + "HP."
 	return ""

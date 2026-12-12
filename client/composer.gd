@@ -295,9 +295,11 @@ func build_member(i: int):
 	kit.tooltip_text = "Tonic restores 2d4 + 2 HP. Focus draught restores 1 focus."
 	var spells := []
 	var spell_title := label("",0,454,646,15)
-	for n in Party.SPELLS.size():
+	var spell_count := Party.SPELLS.size()
+	var spell_step := int(652 / maxi(1, spell_count))
+	for n in spell_count:
 		var spell := Party.SPELLS.keys()[n] as String
-		var control := small(spell.capitalize(),n*218,488,210,prepare.bind(i,spell))
+		var control := small(spell.capitalize(),n*spell_step,488,spell_step-6,prepare.bind(i,spell))
 		control.tooltip_text = Party.SPELLS[spell]
 		spells.append(control)
 	var detail := label("",0,526,646,14)
@@ -391,7 +393,7 @@ func update_roster():
 		if role != m.last_role:
 			var use_default: bool = not m.last_role or (not m.dice and m.base == Party.STATS[m.last_role].array)
 			m.last_role = role
-			m.prepared = Party.SPELLBOOK.get(role,[]).duplicate()
+			m.prepared = Party.SPELLBOOK.get(role,[]).slice(0,2)
 			if use_default:
 				m.base = stats.array.duplicate()
 		var build := loadout(m)

@@ -343,7 +343,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	if tile == -1 and action.begins_with("/use "):
 		return await use_object(s,actor,action)
 	if tile != -1:
-		var move := Party.move(s,actor,tile) if s.combat else game.resolve(s,"move",1,tile)
+		var move := Party.move(s,actor,tile,rng) if s.combat else game.resolve(s,"move",1,tile)
 		if move.is_empty():
 			return {}
 		if not s.combat:

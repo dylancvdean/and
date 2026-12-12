@@ -34,29 +34,30 @@ static func modifier(scores_by_ability: Dictionary, ability: String) -> int:
 static func proficiency(level: int) -> int:
 	return 2 + floori((level - 1) / 4.0)
 
-static func _test(member: Dictionary, ability: String, trained: bool, dc: int, rng: RandomNumberGenerator, disadvantage: bool) -> Dictionary:
-	var bonus := modifier(member.abilities, ability)
+static func _test(member: Dictionary, ability: String, trained: bool, dc: int, rng: RandomNumberGenerator, disadvantage: bool, advantage := false, extra := 0) -> Dictionary:
+	var bonus := modifier(member.abilities, ability) + extra
 	if trained:
 		bonus += proficiency(member.level)
-	var die := Rules.roll(rng, 1, 20)
-	if disadvantage:
-		die = mini(die, Rules.roll(rng, 1, 20))
-	var result := Rules.check(die, bonus, dc)
-	result.report = "%s%s" % [result.report, " (disadvantage)" if disadvantage else ""]
+	var drawn := Rules.d20(rng, advantage, disadvantage)
+	var result := Rules.check(drawn.die, bonus, dc)
+	result.report = "%s%s" % [result.report, drawn.note]
 	return result
 
-static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberGenerator) -> Dictionary:
+static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberGenerator, advantage := false, disadvantage := false) -> Dictionary:
 	if skill not in SKILLS:
 		return {}
-	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, "Poisoned" in member.conditions)
+	var dis: bool = disadvantage or "Poisoned" in member.conditions or "Frightened" in member.conditions
+	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, dis, advantage)
 	result.report = "%s · %s" % [skill.capitalize(), result.report]
 	return result
 
-static func save(member: Dictionary, ability: String, dc: int, rng: RandomNumberGenerator) -> Dictionary:
+static func save(member: Dictionary, ability: String, dc: int, rng: RandomNumberGenerator, advantage := false, disadvantage := false) -> Dictionary:
 	if ability not in ABILITIES:
 		return {}
-	var result := _test(member, ability, ability in member.saves, dc, rng, false)
-	result.report = "%s save · %s" % [ability.to_upper(), result.report]
+	var bless := Rules.roll(rng, 1, 4) if "Blessed" in member.conditions else 0
+	var result := _test(member, ability, ability in member.saves, dc, rng, disadvantage, advantage, bless)
+	var suffix := " (+%d Bless)" % bless if bless else ""
+	result.report = "%s save · %s%s" % [ability.to_upper(), result.report, suffix]
 	return result
 
 # Only first-level spells are available in this adventure.

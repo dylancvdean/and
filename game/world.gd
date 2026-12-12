@@ -216,6 +216,16 @@ static func explore(s: Dictionary) -> String:
 		text += " You chart a safe passage. %s and %s agree to share the ferry route." % [w.region.guild,w.region.rival]
 	return text
 
+const PHASES = [
+	{"id":"dawn", "label":"First Light", "tint":"f7d59c"},
+	{"id":"day", "label":"High Tide", "tint":"9ae2d2"},
+	{"id":"dusk", "label":"Amber Dusk", "tint":"f0a372"},
+	{"id":"night", "label":"Lantern Watch", "tint":"8fa9e8"}
+]
+
+static func atmosphere(turn: int) -> Dictionary:
+	return PHASES[(int(turn / 8) % PHASES.size() + PHASES.size()) % PHASES.size()]
+
 static func public_view(s: Dictionary) -> Dictionary:
 	var w: Dictionary = s.world
 	var place: Dictionary = w.places[w.id]
@@ -226,7 +236,8 @@ static func public_view(s: Dictionary) -> Dictionary:
 	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive",
 		"exits":exits, "destinations":destinations, "premise":w.region.premise,
 		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
-		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w)}
+		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w),
+		"phase":atmosphere(int(s.get("turn",0)))}
 
 static func _count(n) -> bool:
 	return typeof(n) in [TYPE_INT,TYPE_FLOAT] and n >= 0 and n <= 2147483647 and n == int(n)

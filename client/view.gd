@@ -31,7 +31,13 @@ const HELP = {
 	"guard":"Defend yourself this round.",
 	"mend":"Spend focus to heal.",
 	"burst":"Cast a burst of magic.",
-	"rally":"Spend focus to rally the party.",
+	"rally":"Spend focus to rally the party and clear fear.",
+	"shove":"Athletics check to knock an adjacent foe prone (melee advantage).",
+	"disengage":"Slip away safely without provoking opportunity attacks.",
+	"stabilize":"Steady a fallen adjacent ally and restore 1 HP.",
+	"bless":"Spend a spell slot to grant allies +1d4 to attacks and saves.",
+	"frostbite":"Spend a spell slot for 2d6 cold damage and chill the foe.",
+	"mark":"Spend focus to mark a foe for +1d6 bonus weapon damage.",
 	"flee":"Retreat from the encounter."
 }
 const GOLD = Color("ffcf83")
@@ -102,6 +108,8 @@ var map_scale := 1.0
 var pan := Vector2.ZERO
 var dragging := false
 var zoom_controls := HBoxContainer.new()
+var clock := 0.0
+var floaters := []
 const VERBS = {"take":"Take pearl","open":"Open gate","salvage":"Take rope","rig":"Rig winch","hear_bell":"Listen","light":"Light lamp","dim":"Dim lamp"}
 
 func place(control: Control, x, y, w, h, size := 16):
@@ -575,7 +583,13 @@ func arrive(data: Dictionary, notice: String):
 	if not tween:
 		settled.emit()
 
+func spawn_floater(cell: int, text: String, color: Color):
+	if cell >= 0 and cell < centers.size():
+		floaters.append({"cell":cell, "text":text, "color":color, "age":0.0})
+
 func present(data: Dictionary, notice: String):
+	var prev_party := party.duplicate(true)
+	var prev_foes := foes.duplicate(true)
 	var changed: bool = world.get("id","") != data.get("world",{}).get("id","") or centers.size() != Grid.count(data.scene) or snapshot.get("scene",{}).get("shape") != data.scene.get("shape")
 	snapshot = data
 	party = data.get("party",{})
@@ -583,6 +597,7 @@ func present(data: Dictionary, notice: String):
 	story = data.get("story",{})
 	court = story.is_empty() and world.get("id","court") == "court"
 	if changed:
+		floaters.clear()
 		prepare_map()
 	combat = data.get("combat",{})
 	foes.clear()
@@ -591,6 +606,27 @@ func present(data: Dictionary, notice: String):
 		for foe in data.get("foes",[combat]):
 			if foe.hp > 0:
 				foes[foe.at] = foe
+	if not changed and not prev_party.is_empty():
+		for id in party:
+			if id in prev_party:
+				var delta := int(party[id].hp) - int(prev_party[id].hp)
+				if delta < 0:
+					spawn_floater(int(party[id].at), str(delta), Color("ff7a7a"))
+				elif delta > 0:
+					spawn_floater(int(party[id].at), "+%d HP" % delta, Color("7ee8b2"))
+		var latest: String = data.journal.back() if data.get("journal",[]) else ""
+		var was_crit := "critically hits" in latest
+		for prev_cell in prev_foes:
+			var pf: Dictionary = prev_foes[prev_cell]
+			var matched := false
+			for cell in foes:
+				if foes[cell].get("id") == pf.get("id"):
+					matched = true
+					var fdelta := int(foes[cell].hp) - int(pf.hp)
+					if fdelta < 0:
+						spawn_floater(int(cell), "%d CRIT!" % fdelta if was_crit else str(fdelta), GOLD if was_crit else Color("ff9e75"))
+			if not matched:
+				spawn_floater(int(prev_cell), "DEFEATED!", GOLD)
 	var people = data.get("npcs",[])
 	local_npc = people.front() if people else {}
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
@@ -632,10 +668,31 @@ func filter_log(tab: String):
 		for part in line.split("\n"):
 			if tab != "All" and part.begins_with("Table:") != (tab == "Table"):
 				continue
-			var color = SEA if part.begins_with("Player:") else (GOLD if part.begins_with("Table:") else WHITE)
-			journal.push_color(speakers.get(part.get_slice(": ",0),color))
-			journal.add_text(part + "\n")
-			journal.pop()
+			var is_table: bool = part.begins_with("Table:")
+			var color = SEA if part.begins_with("Player:") else (GOLD if is_table else WHITE)
+			var prefix: String = part.get_slice(": ",0)
+			if ": " in part:
+				var body_text: String = part.substr(prefix.length() + 2)
+				var speaker_color: Color = speakers.get(prefix, color)
+				journal.push_bold()
+				journal.push_color(speaker_color)
+				journal.add_text(prefix + ": ")
+				journal.pop()
+				journal.pop()
+				var body_color: Color = Color("e8d2a2") if is_table else WHITE
+				if "critically hits" in body_text or "Natural 20" in body_text or "Rule of Cool" in body_text:
+					body_color = GOLD
+				elif "recovers" in body_text or "restores" in body_text or "renews" in body_text or "blessing" in body_text:
+					body_color = Color("8de8bc")
+				elif "Opportunity attack" in body_text or "Poisoned" in body_text or "Frightened" in body_text or "Knocked prone" in body_text:
+					body_color = Color("ffa094")
+				journal.push_color(body_color)
+				journal.add_text(body_text + "\n")
+				journal.pop()
+			else:
+				journal.push_color(color)
+				journal.add_text(part + "\n")
+				journal.pop()
 		if tab == "All":
 			journal.newline()
 	if data.turn == 0:
@@ -811,10 +868,22 @@ func walk(tile: int):
 	status("Walking…")
 	command.emit("Walk to " + LABELS.get(selected,"tile " + str(tile)), selected, tile, snapshot.turn)
 
-func _process(_dt):
+func _process(dt):
 	if hover >= 0 and get_local_mouse_position().x >= 922:
 		cancel_preview()
-	if tween and tween.is_running():
+	var alive := false
+	if floaters.size() > 0:
+		var kept := []
+		for f in floaters:
+			f.age += dt
+			if f.age < 1.35:
+				kept.append(f)
+		floaters = kept
+		alive = true
+	if snapshot and visible and not DisplayServer.get_name().to_lower().contains("headless"):
+		clock += dt
+		alive = true
+	if alive or (tween and tween.is_running()):
 		queue_redraw()
 
 func label(p, value, size, color, width := -1):
@@ -1106,6 +1175,27 @@ func draw_path():
 	draw_circle(end,12,INK)
 	var steps := str(preview.size()-1)
 	label(end+Vector2(-4*steps.length(),5),steps,14,WHITE)
+	if combat and snapshot.get("current","") == actor:
+		var oa := PartyRules.provokes_oa(snapshot, actor, hover)
+		for threat in oa:
+			var fp := map_pos(int(threat.at))
+			draw_line(fp, map_pos(int(snapshot.at)), Color("ff6b6b"), 3.0, true)
+			draw_circle(fp, 24, Color("ff6b6b33"))
+		var tags := []
+		if oa.size() > 0:
+			tags.append(["OPPORTUNITY ATTACK!", Color("ff7a7a")])
+		if PartyRules.flanking(snapshot, actor, hover):
+			tags.append(["FLANKING · ADV", GOLD])
+		if PartyRules.has_cover(snapshot, hover):
+			tags.append(["HALF COVER +2 AC", SEA])
+		var ty := -34.0
+		for tag in tags:
+			var tw: float = ThemeDB.fallback_font.get_string_size(tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12
+			var rect := Rect2(end + Vector2(-tw * 0.5, ty), Vector2(tw, 20))
+			draw_rect(rect, Color("0f151ee6"))
+			draw_rect(rect, tag[1], false, 1.2)
+			label(rect.position + Vector2(6, 14), tag[0], 12, tag[1])
+			ty -= 23.0
 
 func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, width: int = 38, minor := false):
 	var screen := project(base)
@@ -1459,7 +1549,10 @@ func draw_hud():
 		var resources := "Hit dice  %d" % me.get("hit_dice",0)
 		if me.get("max_slots",0):
 			resources += "    ·    Slots  %d/%d" % [me.slots,me.max_slots]
-		label(Vector2(14,794),resources,12,SEA)
+		var conds: Array = me.get("conditions",[])
+		if conds:
+			resources += "  ·  " + ", ".join(conds)
+		label(Vector2(14,794),resources,12,SEA,200)
 	label(Vector2(228,702),"ACTIONS",10,GOLD)
 	if nearby.get_child_count():
 		var x := nearby.position.x
@@ -1472,10 +1565,18 @@ func draw_hud():
 	box(Vector2(787,698),125,1,LINE)
 	if combat:
 		label(Vector2(14,682),"ROUND  %02d     ·     %d moves left" % [combat.round,combat.get("remaining",0)],14,GOLD,200)
-		label(Vector2(230,682),"%s    %d/%d HP" % [combat.name,combat.hp,combat.max_hp],15,WHITE,330)
+		var trait_name := PartyRules.foe_trait(snapshot, focus)
+		var foe_conds := PartyRules.foe_effects(snapshot, focus)
+		var foe_line := "%s" % combat.name
+		if trait_name:
+			foe_line += " · " + trait_name
+		foe_line += "   %d/%d HP" % [combat.hp,combat.max_hp]
+		if foe_conds:
+			foe_line += "  [" + ", ".join(foe_conds) + "]"
+		label(Vector2(230,682),foe_line,14,WHITE,340)
 		var distance: int = snapshot.get("distance",0)
 		var reach: int = snapshot.get("attack_range",1)
-		label(Vector2(570,682),"%d steps away    ·    Attack range %d" % [distance,reach],14,SEA if distance <= reach else GOLD)
+		label(Vector2(575,682),"%d steps away    ·    Range %d" % [distance,reach],14,SEA if distance <= reach else GOLD)
 	else:
 		var goal := "Pearl in pack" if snapshot.inventory else "Survey %d/4" % world.get("scraps",0)
 		if story:
@@ -1483,6 +1584,37 @@ func draw_hud():
 		elif snapshot.scene.get("shore") == "carried":
 			goal += "   ·   Rope"
 		label(Vector2(14,682),goal,14,GOLD)
+
+func draw_atmosphere():
+	var biome: String = story.get("biome","")
+	var indoors: bool = world.get("interior",false) and not story
+	var mote_color := Color("ffd98a")
+	if biome == "frost":
+		mote_color = Color("dff4ff")
+	elif biome == "ember":
+		mote_color = Color("ff934f")
+	elif indoors:
+		mote_color = Color("e8cf96")
+	elif world.get("id","") == "fen":
+		mote_color = Color("9af2d6")
+	for i in 26:
+		var seed_f := float(i) * 1.73
+		var speed := 14.0 if biome == "frost" else (18.0 if biome == "ember" else 8.0)
+		var x := fmod(35.0 + float((i * 193) % 850) + sin(clock * 0.7 + seed_f) * 22.0 + (clock * 9.0 if biome == "frost" else 0.0), 895.0)
+		var y_raw := float((i * 89) % 560) + (clock * speed if biome == "frost" else -clock * speed)
+		var y := 66.0 + fposmod(y_raw, 575.0)
+		var pulse := 0.35 + 0.45 * absf(sin(clock * 1.4 + seed_f))
+		var r := 2.4 if biome == "frost" else (2.0 if i % 3 == 0 else 1.4)
+		draw_circle(Vector2(x, y), r * 2.4, Color(mote_color, pulse * 0.14))
+		draw_circle(Vector2(x, y), r, Color(mote_color, pulse * 0.68))
+
+func draw_floaters():
+	for f in floaters:
+		var p := pos(f.cell) + Vector2(0, -48.0 - f.age * 36.0)
+		var alpha := clampf(1.0 - maxf(0.0, (f.age - 0.55) / 0.8), 0.0, 1.0)
+		var tw: float = ThemeDB.fallback_font.get_string_size(f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		label(p + Vector2(-tw * 0.5 + 1, 1), f.text, 15, Color(0, 0, 0, alpha * 0.8))
+		label(p + Vector2(-tw * 0.5, 0), f.text, 15, Color(f.color, alpha))
 
 func _draw():
 	if snapshot:
@@ -1498,7 +1630,9 @@ func _draw():
 		draw_people()
 		draw_party()
 		draw_set_transform(Vector2.ZERO)
+		draw_atmosphere()
 		draw_labels()
+		draw_floaters()
 		draw_hud()
 	box(Vector2.ZERO,922,54,PANEL)
 	box(Vector2(0,53),922,1,LINE)
@@ -1512,6 +1646,9 @@ func _draw():
 	if not snapshot:
 		return
 	label(Vector2(1184,32),"TURN  %03d" % snapshot.turn,13,GOLD)
+	var phase: Dictionary = world.get("phase",{})
+	if phase:
+		label(Vector2(1078,32),str(phase.get("label","")).to_upper(),11,Color.from_string(phase.get("tint","ffcf83"),GOLD))
 	label(Vector2(15,17),story.title.to_upper() if story else "L A N T E R N    R E A C H",11,GOLD,294)
 	var title: String = snapshot.scene.name
 	var font_size := 22

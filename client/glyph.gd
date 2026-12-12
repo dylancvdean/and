@@ -9,6 +9,7 @@ const TONES = {
 	"challenge":"ee8a64","attack":"ff9466","advance":"e5b576","flee":"f19c85",
 	"guard":"99cff2","rally":"ecc779","mend":"82dfaa","potion":"f67e98",
 	"renew":"67efbd","draught":"70d5f4","volley":"ace178","ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
+	"shove":"f2a359","disengage":"7dd3c8","stabilize":"6ee7b7","bless":"fde68a","frostbite":"7dd3fc","mark":"f87171",
 	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5",
 	"rest":"abafff","short_rest":"ffb46e","pack":"f8bd70","light":"ffbf70"
 }
@@ -125,6 +126,35 @@ func icon():
 		"advance","flee":
 			for x in [-8,3]:
 				stroke([Vector2(x-3,-12),Vector2(x+8,0),Vector2(x-3,12)],ink,4)
+		"disengage":
+			for x in [8,-3]:
+				stroke([Vector2(x+3,-11),Vector2(x-7,0),Vector2(x+3,11)],ink,3.2)
+			draw_arc(Vector2(2,0),15,-0.9,0.9,14,IVORY,2,true)
+		"shove":
+			fill([Vector2(-15,-8),Vector2(-3,-8),Vector2(-3,-14),Vector2(12,0),Vector2(-3,14),Vector2(-3,8),Vector2(-15,8)],ink)
+			draw_arc(Vector2(4,0),13,-0.8,0.8,14,IVORY,2.2,true)
+		"stabilize":
+			draw_arc(Vector2.ZERO,15,0,TAU,28,ink,1.8,true)
+			draw_line(Vector2(-10,0),Vector2(10,0),IVORY,4)
+			draw_line(Vector2(0,-10),Vector2(0,10),IVORY,4)
+		"bless":
+			for i in 8:
+				var d := Vector2.UP.rotated(i*PI/4)
+				draw_line(4*d,(17 if i%2==0 else 11)*d,IVORY if i%2==0 else ink,2.2,true)
+			draw_arc(Vector2.ZERO,9,0,TAU,20,BRASS,1.5,true)
+		"frostbite":
+			for i in 6:
+				var d := Vector2.UP.rotated(i*PI/3)
+				draw_line(Vector2.ZERO,16*d,ink,2,true)
+				draw_line(10*d,14*d+d.orthogonal()*4,IVORY,1.5,true)
+				draw_line(10*d,14*d-d.orthogonal()*4,IVORY,1.5,true)
+			gem(0,0,4,IVORY)
+		"mark":
+			draw_arc(Vector2.ZERO,12,0,TAU,24,ink,2,true)
+			for i in 4:
+				var d := Vector2.UP.rotated(i*PI/2)
+				draw_line(7*d,17*d,IVORY,2,true)
+			disk(0,0,3,ink)
 		"pack","nearby":
 			var chest := Rect2(-15,-7,30,20)
 			draw_rect(chest,dim)
@@ -167,9 +197,13 @@ func _draw():
 		draw_set_transform(Vector2.ZERO)
 		draw_rect(Rect2(4,54,size.x-8,5),Color("512d35"))
 		draw_rect(Rect2(4,54,(size.x-8)*member.hp/member.max_hp,5),Color("df6263"))
-		draw_string(font,Vector2(0,73),"%d/%d"%[member.hp,member.max_hp],mode,size.x,12,IVORY)
+		draw_string(font,Vector2(0,73),"%d/%d"%[member.hp,member.max_hp],mode,size.x,12,Color("ff8f8f") if member.hp <= 0 else IVORY)
 		if member.ai:
 			gem(size.x-8,9,4,Color("c3acff"))
+		var conds: Array = member.get("conditions",[])
+		for idx in mini(4, conds.size()):
+			var c_tint: Color = {"Blessed":Color("fde68a"),"Warded":Color("a7bfff"),"Poisoned":Color("86efac"),"Prone":Color("f2a359"),"Frightened":Color("e879f9"),"Disengaged":Color("7dd3c8"),"Stabilized":Color("93c5fd")}.get(conds[idx],BRASS)
+			disk(9 + idx*9, 9, 3.2, c_tint)
 	else:
 		for i in 5:
 			draw_circle(center,25-i*4,Color(ink,0.045))

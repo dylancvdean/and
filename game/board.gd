@@ -68,6 +68,10 @@ static func point(index: int, scene := {}) -> Vector2i:
 static func find(scene: Dictionary, coordinate: Vector2i) -> int:
 	return geometry(scene).points.find(coordinate)
 
+static func neighbors(scene: Dictionary, tile: int) -> Array:
+	var geo = geometry(scene)
+	return geo.edges[tile] if cell(tile, geo.points.size()) else []
+
 static func path(scene: Dictionary, start: int, end: int, extra := []) -> Array:
 	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]))
 

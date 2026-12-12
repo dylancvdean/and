@@ -21,15 +21,33 @@ static func attack(die: int, bonus: int, ac: int) -> Dictionary:
 		"report": "d20 (%d) + %d vs AC %d" % [die, bonus, ac]
 	}
 
-static func strike(rng: RandomNumberGenerator, bonus: int, ac: int, sides: int, modifier: int, disadvantage := false) -> Dictionary:
-	var die := roll(rng, 1, 20)
-	if disadvantage:
-		die = mini(die, roll(rng, 1, 20))
-	var result := attack(die, bonus, ac)
+static func d20(rng: RandomNumberGenerator, advantage := false, disadvantage := false) -> Dictionary:
+	var a := roll(rng, 1, 20)
+	if advantage == disadvantage:
+		return {"die": a, "note": ""}
+	var b := roll(rng, 1, 20)
+	if advantage:
+		return {"die": maxi(a, b), "note": " (advantage)"}
+	return {"die": mini(a, b), "note": " (disadvantage)"}
+
+static func strike(rng: RandomNumberGenerator, bonus: int, ac: int, sides: int, modifier: int, disadvantage := false, advantage := false, extra_attack := 0, extra_damage := 0) -> Dictionary:
+	var drawn := d20(rng, advantage, disadvantage)
+	var result := attack(drawn.die, bonus + extra_attack, ac)
+	result.report += drawn.note
 	result.damage = 0
 	if result.hit:
-		result.damage = maxi(0, roll(rng, 2 if result.critical else 1, sides) + modifier)
+		result.damage = maxi(0, roll(rng, 2 if result.critical else 1, sides) + modifier + extra_damage)
 	return result
+
+static func death_save(rng: RandomNumberGenerator) -> Dictionary:
+	var die := roll(rng, 1, 20)
+	if die == 20:
+		return {"die": die, "revive": true, "success": 0, "fail": 0, "report": "Death save · d20 (20) · Natural 20!"}
+	if die == 1:
+		return {"die": die, "revive": false, "success": 0, "fail": 2, "report": "Death save · d20 (1) · Two failures!"}
+	if die >= 10:
+		return {"die": die, "revive": false, "success": 1, "fail": 0, "report": "Death save · d20 (%d) · Success." % die}
+	return {"die": die, "revive": false, "success": 0, "fail": 1, "report": "Death save · d20 (%d) · Failure." % die}
 
 # The initial adventure has four levels of advancement.
 static func level(xp: int) -> int:
