@@ -12,15 +12,15 @@ func begin(guide := Reach.NOTES) -> Dictionary:
 	if not models:
 		return Reach.new_state(Reach.layout(Reach.SAMPLE), Reach.OPENING)
 	var intro = await models.generate(false, "DM notes: " + guide + """
-The keeper stands on the stones. The loose pearl rests far from the locked gate. The tide is rising.
+The keeper stands on the stones. The loose pearl rests far from the locked gate. A wreck lies west of the court and an old winch sits on the eastern pier. The tide is rising.
 
 Player: What does the flooded ferry court look like?
 DM: """)
 	if intro.is_empty():
 		return {}
-	intro += "\nThe ferry is trapped. Find the loose pearl or force the tide gate."
+	intro += "\nThe ferry is trapped. Try the pearl, the eastern winch or a check at the gate."
 	for attempt in 3:
-		var obj = await models.structured("""Map this opening to an 8x8 stone court. Choose from the given tile IDs (row-major, 0-63). Use exactly five JSON keys.
+		var obj = await models.structured("""Map the center of this waterfront to an 8x8 court of staggered hexes. Choose from the given tile IDs (row-major, 0-63). Use exactly five JSON keys.
 name: short original location name
 keeper: one integer from %s
 gate: one integer from %s
@@ -29,7 +29,7 @@ rocks: array of four distinct integers from %s
 Opening: %s""" % [options([17,18,19,25,26,33]), options([1,2,3,4,5,6]),
 			options([29,30,37,38,44,45]), options([9,11,13,16,21,23,27,32,35,39,42,46,50,52,54],8), intro])
 		var scene := Reach.layout(obj)
-		if not scene.is_empty():
+		if not scene.is_empty() and obj.size() == 5:
 			return Reach.new_state(scene, intro)
 	return {}
 
@@ -56,7 +56,7 @@ func interpret(s, action, target, choices := []) -> String:
 	if speaking:
 		context.speaker = s.residents[Residents.LOCAL[s.world.id]].name
 	context.journal = context.journal.slice(-3)
-	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation), attempt (other uncertain action). Never grant outcomes. Return exactly {"op":"one value"}.
+	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
@@ -87,6 +87,8 @@ func narrate(s, action, result) -> String:
 		return ""
 	var transcript := "\n".join(s.journal.slice(-5))
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
+	if s.scene.has("shore"):
+		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
 	if s.has("world"):
 		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty
 	if s.has("survey"):

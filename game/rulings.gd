@@ -2,7 +2,7 @@ extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 
 # Only the host may change these bounds. Model replies are proposals.
 static func adjudicate(s, actor, action, models, adjustment: int, rng) -> Dictionary:
@@ -43,7 +43,7 @@ static func valid(s) -> bool:
 		var scene = s.scene if site == s.world.id else s.world.places[site].away.scene
 		var occupied = scene.rocks.duplicate()
 		for mark in s.marks[site]:
-			if not mark is Dictionary or not Grid.cell(mark.get("at")) or mark.at in occupied:
+			if not mark is Dictionary or not Grid.cell(mark.get("at"),Grid.count(scene)) or mark.at in occupied:
 				return false
 			if not Reach.text_ok(mark.get("label"),20) or not Reach.text_ok(mark.get("id"),32) or mark.get("asset") != "":
 				return false
@@ -63,6 +63,8 @@ static func apply(s, actor, op, proposal) -> String:
 	if "\n" in label or ":" in label or label.to_lower() in ["none","null","pearl","gate","keeper"]:
 		return ""
 	var site: String = s.world.id
+	if s.scene.has("shore") and s.at in [Grid.waterfront.points.find(Vector2i(-2,2)),Grid.waterfront.points.find(Vector2i(9,5))]:
+		return ""
 	if s.at == s.survey.props[site].at:
 		return ""
 	var marks: Array = s.marks.get(site,[])

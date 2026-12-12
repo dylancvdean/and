@@ -80,6 +80,8 @@ static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 		return false
 	if id == "court":
 		return scene.gate == world.gate
+	if scene.has("shore") or scene.has("rooms"):
+		return false
 	for cell in _exits(world,id).values():
 		if cell in [scene.keeper,scene.relic,scene.gate] or Grid.route(56,cell,scene.rocks).is_empty():
 			return false
@@ -98,7 +100,7 @@ static func _generate(world: Dictionary, id: String, models) -> Dictionary:
 Player: What do we see when we step into %s?
 DM:""" % [world.region.premise,title,desc,title])
 		if Reach.text_ok(prose,1200):
-			var data = await models.structured("""Convert this description into an 8x8 room in row-major tile order. Return integer keeper from [17,18,19], integer relic from [36,37,38], integer gate from [3,4,5], and rocks, an array of 4 to 7 obstacle IDs chosen from [9,11,13,20,22,26,28,30,34,41,43,45,51]. No other keys.
+			var data = await models.structured("""Convert this description into an 8x8 room of staggered hexes in row-major tile order. Return integer keeper from [17,18,19], integer relic from [36,37,38], integer gate from [3,4,5], and rocks, an array of 4 to 7 obstacle IDs chosen from [9,11,13,20,22,26,28,30,34,41,43,45,51]. No other keys.
 """ + prose)
 			if data is Dictionary:
 				data.name = title
@@ -238,6 +240,7 @@ static func valid(s: Dictionary) -> bool:
 				return false
 			if not _count(away.get("turn")) or away.turn > s.turn or not away.get("cleared") is bool:
 				return false
-			if away.get("open") != true or away.get("inventory") != []:
+			var retained: bool = id == "court" and away.scene.get("shore") == "rigged" and away.get("inventory") == ["pearl"]
+			if away.get("open") != true or (away.get("inventory") != [] and not retained):
 				return false
 	return true

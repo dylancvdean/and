@@ -15,12 +15,12 @@ func _initialize():
 		assert(not Grid.cell(bad))
 	var scene := Reach.layout(Reach.SAMPLE)
 	assert(scene.size() == 5)
-	for obstacles in [[56], [6], [4,4], [48,57], [5,7,14], ["foo"], [null]]:
+	for obstacles in [[56], [6], [4,4], [48,49,57], [5,7,13,14], ["foo"], [null]]:
 		var invalid := scene.duplicate(true)
 		invalid.rocks = obstacles
 		assert(Reach.layout(invalid).is_empty())
-	assert(Grid.route(7,8,[]).size() == 9)
-	assert(Grid.route(7,8,[15,6]).is_empty())
+	assert(Grid.route(7,8,[]).size() == 8)
+	assert(Grid.route(7,8,[14,15,6]).is_empty())
 	var state := Reach.new_state(scene,Reach.OPENING)
 	assert(Reach.valid(state))
 	assert(not "notes" in Reach.public_view(state))

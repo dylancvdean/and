@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 const Store = preload("res://engine/store.gd")
 const TARGETS = ["keeper", "relic", "gate"]
 const NOTES = "Lantern Reach, a drowned valley at dusk. Quiet folklore, fair danger. The keeper wants the ferry home. The pearl opens the tide gate. Reward inventive solutions. Never dictate player choices."
@@ -16,11 +16,19 @@ static func text_ok(s, limit: int) -> bool:
 	return s is String and not s.strip_edges().is_empty() and s.length() <= limit
 
 static func layout(raw) -> Dictionary:
-	if not raw is Dictionary or raw.size() != 5 or not text_ok(raw.get("name"), 48):
+	if not raw is Dictionary or raw.size() != 5 + int(raw.has("shore") or raw.has("rooms")) or not text_ok(raw.get("name"), 48):
 		return {}
 	if not raw.get("rocks") is Array or raw.rocks.size() > 12:
 		return {}
 	var scene := {"name":raw.name, "rocks":[]}
+	if raw.has("shore"):
+		if raw.shore not in ["wreck","carried","rigged"]:
+			return {}
+		scene.shore = raw.shore
+	if raw.has("rooms"):
+		if not raw.rooms is Array or raw.rooms.size() != Grid.CORE or not raw.rooms.all(func(id): return Grid.cell(id)):
+			return {}
+		scene.rooms = raw.rooms
 	var used := [56]
 	for key in TARGETS:
 		if not Grid.cell(raw.get(key)) or int(raw[key]) in used:
@@ -33,7 +41,7 @@ static func layout(raw) -> Dictionary:
 		scene.rocks.append(int(tile))
 		used.append(int(tile))
 	for key in TARGETS:
-		if Grid.route(56, scene[key], scene.rocks).is_empty():
+		if Grid.path(scene,56,scene[key]).is_empty():
 			return {}
 	return scene
 
@@ -44,7 +52,9 @@ static func new_state(scene: Dictionary, intro: String) -> Dictionary:
 static func valid(s) -> bool:
 	if not s is Dictionary or (s.get("version") != 1 and s.get("version") != 2) or layout(s.get("scene")).is_empty():
 		return false
-	if not Grid.cell(s.get("at")) or Grid.route(56, s.at, s.scene.rocks).is_empty():
+	if not Grid.cell(s.get("at"),Grid.count(s.scene)) or Grid.path(s.scene,56,s.at).is_empty():
+		return false
+	if s.scene.get("shore") == "rigged" and s.get("open") != true:
 		return false
 	if not s.get("open") is bool or not s.get("inventory") in [[], ["pearl"]]:
 		return false
@@ -59,11 +69,11 @@ static func public_view(s) -> Dictionary:
 
 static func scripted(action: String, target: String) -> String:
 	var a := action.to_lower()
-	if a.begins_with("dm:"):
+	if a.begins_with("dm:") or a.ends_with("?") or "don't " in a or "do not " in a:
 		return "ask"
-	if "gate" in a or "open" in a or target == "gate":
+	if a.begins_with("open ") or a.begins_with("force ") or ("pearl" in a and "gate" in a and "fit" in a):
 		return "open"
-	if "take" in a or "pick" in a or target == "relic":
+	if ("pearl" in a or target == "relic") and ("take" in a or "pick" in a or "scoop" in a or "pocket" in a):
 		return "take"
 	if "talk" in a or "keeper" in a or target == "keeper":
 		return "talk"
@@ -75,9 +85,9 @@ func resolve(s: Dictionary, op: String, die: int, tile = null, adjustment := 0) 
 	var path := []
 	match op:
 		"move":
-			if not Grid.cell(tile):
+			if not Grid.cell(tile,Grid.count(s.scene)):
 				return {}
-			path = Grid.route(s.at, tile, s.scene.rocks)
+			path = Grid.path(s.scene,s.at,tile)
 			if path.is_empty():
 				return {}
 			next.at = int(tile)

@@ -3,7 +3,7 @@ extends RefCounted
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
 const SKILLS = Character.SKILLS
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 const FOE = "@foe"
 const ECHO = "@echo"
 const ECHO_STATS = {"name":"Salt echo", "hp":6, "ac":10, "die":4, "dex":2}
@@ -133,25 +133,25 @@ static func attack_range(s: Dictionary, actor: String) -> int:
 static func distance(s: Dictionary, actor: String) -> int:
 	if not s.combat or actor not in s.party:
 		return -1
-	return Grid.route(s.party[actor].at, s.combat.at, s.scene.rocks).size() - 1
+	return Grid.path(s.scene,s.party[actor].at,s.combat.at).size() - 1
 
 # Allies can pass one another on the narrow causeway, but cannot share a
 # destination. Living foes block every step of a movement path.
 static func _path(s: Dictionary, actor: String, tile: int) -> Array:
-	if not Grid.cell(tile) or not s.combat or actor not in s.party or actor != current(s):
+	if not Grid.cell(tile,Grid.count(s.scene)) or not s.combat or actor not in s.party or actor != current(s):
 		return []
 	if s.combat.remaining <= 0 or s.party.values().any(func(p): return p.at == tile):
 		return []
-	var blocked: Array = s.scene.rocks + [int(s.combat.at)]
+	var blocked := [int(s.combat.at)]
 	if s.combat.other:
 		blocked.append(int(s.combat.other.at))
-	var path := Grid.route(s.party[actor].at,tile,blocked)
+	var path := Grid.path(s.scene,s.party[actor].at,tile,blocked)
 	return path if path.size() - 1 <= s.combat.remaining else []
 
 static func reachable(s: Dictionary, actor: String) -> Array:
 	var tiles := []
 	if s.combat and current(s) == actor and s.combat.remaining > 0:
-		for tile in Grid.SIZE * Grid.SIZE:
+		for tile in Grid.count(s.scene):
 			if _path(s, actor, tile):
 				tiles.append(tile)
 	return tiles
@@ -169,7 +169,7 @@ static func move(s: Dictionary, actor: String, tile: int) -> Dictionary:
 
 static func _approach(s: Dictionary, actor: String) -> int:
 	# Stop at the first tile in range, or as close as this turn permits.
-	var path := Grid.route(s.party[actor].at,s.combat.at,s.scene.rocks)
+	var path := Grid.path(s.scene,s.party[actor].at,s.combat.at)
 	var goal := path.size() - 1 - attack_range(s, actor)
 	if goal <= 0:
 		return -1
@@ -186,7 +186,7 @@ static func _approach(s: Dictionary, actor: String) -> int:
 	var best := -1
 	var gap := path.size() - 1
 	for tile in reachable(s,actor):
-		var candidate := Grid.route(tile,s.combat.at,s.scene.rocks).size() - 1
+		var candidate := Grid.path(s.scene,tile,s.combat.at).size() - 1
 		if candidate > 0 and candidate < gap:
 			gap = candidate
 			best = tile
@@ -381,7 +381,7 @@ static func _spawn(s: Dictionary, reserved := -1) -> int:
 		used.append(p.at)
 	for i in Grid.SIZE * Grid.SIZE:
 		var tile := i if reserved < 0 else i + Grid.SIZE - 1 - 2 * (i % Grid.SIZE)
-		if tile not in used and not Grid.route(56, tile, s.scene.rocks).is_empty():
+		if tile not in used and not Grid.path(s.scene,56,tile).is_empty():
 			return tile
 	for tile in [s.scene.gate, s.scene.relic, s.scene.keeper]:
 		if tile != reserved and not s.party.values().any(func(p): return p.at == tile):
@@ -406,7 +406,7 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 			fight.guards.erase(id)
 			fight.remaining = SPEED
 			if fight.other:
-				var gap := Grid.route(s.party[id].at, fight.other.at, s.scene.rocks).size() - 1
+				var gap := Grid.path(s.scene,s.party[id].at,fight.other.at).size() - 1
 				if gap < distance(s,id):
 					target(s,id,fight.other.id)
 			return
@@ -421,14 +421,14 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	for target in guards + s.combat.order:
 		if target not in s.party or s.party[target].hp <= 0:
 			continue
-		var blocked: Array = s.scene.rocks.duplicate()
+		var blocked := []
 		if s.combat.other:
 			blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
 		var tile: int = s.party[target].at
 		for p in s.party.values():
 			if p.at != tile:
 				blocked.append(int(p.at))
-		var path := Grid.route(unit.at,tile,blocked)
+		var path := Grid.path(s.scene,unit.at,tile,blocked)
 		if path and (route.is_empty() or path.size() < route.size()):
 			id = target
 			route = path
@@ -493,10 +493,10 @@ static func _number(value, lower: int, upper: int) -> bool:
 	# Godot decodes JSON numbers as floats.
 	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and lower <= value and value <= upper and int(value) == value
 
-static func _valid_member(p, fighting: bool) -> bool:
+static func _valid_member(p, fighting: bool, limit: int) -> bool:
 	if not p is Dictionary or not _text(p.get("name"), 32) or not p.get("ai") is bool:
 		return false
-	if p.get("role") not in ROLES or not Grid.cell(p.get("at")):
+	if p.get("role") not in ROLES or not Grid.cell(p.get("at"),limit):
 		return false
 	if not _text(p.get("voice"), 256) or not p.get("appearance") is String:
 		return false
@@ -538,13 +538,13 @@ static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var id = unit.get("id")
 	if id != FOE and (id != ECHO or not _multiple(s)):
 		return false
-	if unit.get("name") != _foe(s,id).name or not Grid.cell(unit.get("at")):
+	if unit.get("name") != _foe(s,id).name or not Grid.cell(unit.get("at"),Grid.count(s.scene)):
 		return false
 	var health := _foe_hp(s,id)
 	if unit.get("max_hp") != health or not _number(unit.get("hp"),1,health):
 		return false
 	for member in s.party.values():
-		if Grid.route(member.at,unit.at,s.scene.rocks).size() < 2:
+		if Grid.path(s.scene,member.at,unit.at).size() < 2:
 			return false
 	return true
 
@@ -555,7 +555,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	var fight: Dictionary = s.combat
 	for id in s.party:
-		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty()):
+		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty(),Grid.count(s.get("scene",{}))):
 			return false
 	if fight.is_empty():
 		return true

@@ -2,7 +2,7 @@
 
 An experimental, offline-first RPG built in Godot 4.7. Lead up to four adventurers through a flooded ferry court, a settlement, a stone archive and a marsh. Collect a lost survey, settle a dispute between two guilds and return to places that change while you're away.
 
-![Harbor of Moths in the Godot client](docs/preview.png)
+![The Salt Steps and its western wreck and eastern pier](docs/preview.png)
 
 ## Play
 
@@ -22,7 +22,7 @@ The setup script creates an isolated Python 3.13 environment and downloads the p
 ### First journey
 
 1. Choose **New campaign**, name your Guardian, Mage or Healer and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
-2. Click the glowing pearl, take it, approach the gate and open it. You can also attempt a check at the gate. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
+2. Click the pearl and choose **Inspect** or **Take pearl**. Your hero walks over and acts in one turn. Fit the pearl into the gate from **Party**, try a check at the gate or take the rope from the fishing wreck and rig the tide winch. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
 3. Use **Explore** once at each location for the survey. **Region** shows exits and your journal. Walk onto an exit and choose **Travel together**. Your party travels as a group.
 4. **Challenge** begins a local encounter. Move on teal tiles, then choose an action or describe one. Gold edges show positions in range. Manual movement preserves your action. Advance spends it. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.
 5. Listen at the signal mast to start [Neri’s rescue](docs/survey.md). Choose a crew, find a chart and decide how the valley will remember the rescue.

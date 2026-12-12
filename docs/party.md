@@ -8,7 +8,7 @@ The archive and fen each feature two opponents. A salt echo joins the ink revena
 
 Click free tiles before choosing an action. Each turn starts with six tiles of movement. Multiple clicks spend the same budget, which also survives a save and reload. You can cross a friendly tile but cannot finish on it. All foes and rocks block movement. Resolving an action ends the turn and forfeits unused movement.
 
-Reach counts the shortest walkable route around rocks, with one step per horizontal or vertical tile. Guardians can attack one tile away, Healers four and Mages six. Burst and Shimmer share the Mage's attack range. Support abilities reach the whole party. If the foe is out of reach, **Advance** automatically approaches and ends the turn. Moving by hand lets you act afterward.
+Reach counts the shortest walkable route around rocks, with one step per adjacent hex in any of six directions. Guardians can attack one tile away, Healers four and Mages six. Burst and Shimmer share the Mage's attack range. Support abilities reach the whole party. If the foe is out of reach, **Advance** automatically approaches and ends the turn. Moving by hand lets you act afterward.
 
 Each foe moves up to four tiles per round. It pursues a reachable guard first, otherwise the nearest conscious party member, breaking ties by initiative. The foe must end next to its target before attacking.
 

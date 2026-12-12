@@ -109,6 +109,13 @@ func submit(op: String):
 	requested.emit(op)
 
 func party():
+	if snapshot.get("shared",[]):
+		note("SHARED PACK",GOLD,14)
+		for item in snapshot.shared:
+			var shared := row()
+			note(item.name,SEA,17,shared)
+			if item.command and not snapshot.combat:
+				action(shared,item.use,submit.bind(item.command))
 	if not snapshot.combat and (snapshot.can_create or snapshot.can_recruit):
 		note("YOUR COMPANY", GOLD,14)
 		note("Guardians rally, Mages burst and Healers mend. Choose a name and role, then use an available action below.")

@@ -1,12 +1,13 @@
 extends RefCounted
 
+const Objects = preload("res://game/objects.gd")
 const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
 const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 const Director = preload("res://game/director.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Rulings = preload("res://game/rulings.gd")
@@ -35,6 +36,12 @@ static func pack_layout(pack: Dictionary) -> Dictionary:
 	var scene := {"name":pack.scene.name,"rocks":pack.scene.rocks}
 	for role in Reach.TARGETS:
 		scene[role] = pack.scene.get(role)
+	var rooms := Content._rooms(pack)
+	var names: Array = pack.rooms.keys()
+	names.sort()
+	scene.rooms = []
+	for tile in Grid.CORE:
+		scene.rooms.append(names.find(rooms[tile]))
 	return Reach.layout(scene)
 
 func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
@@ -62,6 +69,19 @@ static func upgrade(s: Dictionary) -> bool:
 		s.bonds = {}
 		s.discretion = true
 	Party.upgrade(s)
+	if not World.valid(s):
+		return false
+	var court = s.scene if s.world.id == "court" else s.world.places.court.away.scene
+	if s.has("pack"):
+		if not Content.valid(s.pack):
+			return false
+		var layout := pack_layout(s.pack)
+		if not layout:
+			return false
+		if not court.has("rooms"):
+			court.rooms = layout.rooms
+	elif not court.has("shore"):
+		court.shore = "wreck"
 	if not s.has("survey") or not s.has("residents"):
 		if not valid(s,true):
 			return false
@@ -93,7 +113,7 @@ static func valid(s, migrating := false) -> bool:
 		if key not in s.party or s.party[key].ai or not Reach.text_ok(s.claims[key],64):
 			return false
 	for key in s.party:
-		if Grid.route(56,s.party[key].at,s.scene.rocks).is_empty():
+		if Grid.path(s.scene,56,s.party[key].at).is_empty():
 			return false
 	return migrating or (Survey.valid(s) and Residents.valid(s))
 
@@ -119,6 +139,15 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.props = s.marks.get(data.world.id,[]).duplicate(true)
 	data.survey = Survey.public_view(s)
 	data.props.append_array(data.survey.props)
+	data.props.append_array(Objects.shoreline(s.scene))
+	data.interactions = Objects.available(s)
+	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
+	data.shared = []
+	var held: Array = s.inventory if s.world.id == "court" else s.world.places.court.away.inventory
+	if held:
+		data.shared.append({"name":"Tide pearl","use":"Fit pearl into gate","command":"/use gate open" if not s.open else ""})
+	if court.get("shore") == "carried":
+		data.shared.append({"name":"Tarred rope","use":"Rig tide winch","command":"/use winch rig" if not s.open else ""})
 	data.actions.append_array(Survey.actions(s,data.at))
 	data.rapport = s.bonds.get(actor,0)
 	data.summary = s.summary
@@ -165,6 +194,9 @@ static func add_member(s, key, name, role, ai) -> bool:
 func command(s: Dictionary, actor: String, action: String) -> String:
 	var parts := action.split(" ",false,2)
 	if action in ["/inspect","/op inspect"] and not s.combat:
+		for item in Objects.available(s):
+			if item.at == s.at and "inspect" in item.ops:
+				return Objects.resolve(s,item,"inspect")
 		for item in s.marks.get(s.world.id,[]):
 			if item.at == s.at:
 				return "You recognize the %s left here earlier." % item.label
@@ -218,6 +250,36 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				return Content.interact(s.pack,s.at,parts[1])
 	return ""
 
+func use_object(s: Dictionary, actor: String, action: String, request := "") -> Dictionary:
+	var parts := action.split(" ",false)
+	if parts.size() != 3:
+		return {}
+	var op: String = parts[2]
+	for item in Objects.available(s):
+		if item.id != parts[1] or op not in item.ops:
+			continue
+		var path := Grid.path(s.scene,s.at,item.at)
+		if not path:
+			return {}
+		s.at = item.at
+		s.party[actor].at = s.at
+		var outcome := ""
+		if item.id in ["gate","pearl"] and op in ["take","open"]:
+			var result := game.resolve(s,op,rng.randi_range(1,20),null,PRESETS[s.difficulty])
+			s = result.state
+			outcome = result.outcome
+		else:
+			outcome = Objects.resolve(s,item,op)
+		var line := "%s: %s · %s\nTable: %s" % [s.party[actor].name,op.capitalize(),item.label,outcome]
+		if outcome and request:
+			line = "%s: %s\nTable: %s" % [s.party[actor].name,request,outcome]
+			var prose: String = await director.narrate(s,request,outcome)
+			if prose:
+				line += "\nDM: " + prose
+		if outcome and push_entry(s,line):
+			return {"state":s,"path":path}
+	return {}
+
 func turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
 	var s := original.duplicate(true)
 	var path := []
@@ -225,6 +287,12 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var prose := ""
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
+	if tile == -1 and not s.combat and not action.begins_with("/"):
+		var interaction := Objects.intent(s,action)
+		if interaction:
+			return await use_object(s,actor,interaction,action)
+	if tile == -1 and action.begins_with("/use "):
+		return await use_object(s,actor,action)
 	if tile != -1:
 		var move := Party.move(s,actor,tile) if s.combat else game.resolve(s,"move",1,tile)
 		if move.is_empty():
@@ -244,7 +312,13 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		var public := snapshot(s,actor)
 		var choices: Array = public.actions
 		var tools := {}
+		var interactions := {}
 		if not s.combat:
+			for item in public.interactions:
+				tools["walk_to_" + item.id] = item.at
+				for verb in item.ops:
+					interactions[verb + "_" + item.id] = "/use %s %s" % [item.id,verb]
+			choices.append_array(interactions.keys())
 			for npc in public.npcs:
 				tools["walk_to_" + npc.id] = npc.at
 			for prop in public.survey.props:
@@ -262,6 +336,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		if present and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
 			return await converse(s,actor,public.npcs[0].id,action)
 		var success := true
+		if op in interactions:
+			return await use_object(s,actor,interactions[op],action)
 		if op in tools:
 			return await turn(original,actor,action,target,tools[op])
 		elif op in choices:

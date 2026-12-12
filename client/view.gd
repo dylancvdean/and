@@ -4,7 +4,7 @@ signal command(action: String, target: String, tile: int, revision: int)
 signal browse(before: int, query: String)
 signal leave_requested()
 
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 const Dashboard = preload("res://client/dashboard.gd")
 const History = preload("res://client/history.gd")
 const Speech = preload("res://client/speech.gd")
@@ -71,6 +71,11 @@ var preview := []
 var labels := []
 var occupied := []
 var hits := []
+var context := PanelContainer.new()
+var primary := ""
+var half_width := 42.0
+var radius := 36.0
+const VERBS = {"take":"Take pearl","open":"Open gate","salvage":"Take rope","rig":"Rig winch","hear_bell":"Listen","light":"Light lamp","dim":"Dim lamp"}
 
 func place(control: Control, x, y, w, h, size := 16):
 	add_child(control)
@@ -95,7 +100,52 @@ func push_button(parent, title: String, callback, tooltip := ""):
 	Dashboard.skin(control)
 	parent.add_child(control)
 
+func contextual(item: Dictionary, op: String) -> String:
+	if item.id == "gate" and op == "open":
+		return "Use pearl" if snapshot.inventory else "Force gate"
+	return VERBS.get(op,op.capitalize())
+
+func choose(action: String, cell: int):
+	context.hide()
+	if action:
+		send(action)
+	else:
+		walk(cell)
+
+func pick(cell: int) -> bool:
+	context.hide()
+	var group := VBoxContainer.new()
+	for item in snapshot.get("interactions",[]):
+		if item.at != cell:
+			continue
+		var heading := Label.new()
+		heading.text = item.label
+		heading.clip_text = true
+		heading.add_theme_color_override("font_color",GOLD)
+		group.add_child(heading)
+		for op in item.ops:
+			push_button(group,contextual(item,op),choose.bind("/use %s %s" % [item.id,op],cell))
+	if cell == snapshot.get("at",-1) and destination:
+		push_button(group,"Travel together",choose.bind("/travel "+destination,cell))
+	if not group.get_child_count():
+		group.free()
+		return false
+	if cell != snapshot.at:
+		push_button(group,"Walk here",choose.bind("",cell))
+	elif local_npc.get("at",-1) == cell:
+		push_button(group,"Talk",choose.bind("/talk "+local_npc.id,cell))
+	for child in context.get_children():
+		context.remove_child(child)
+		child.queue_free()
+	context.add_child(group)
+	context.show()
+	context.reset_size()
+	var point := pos(cell)
+	context.position = Vector2(point.x+34 if point.x < 615 else point.x-220,clampf(point.y-60,110,maxf(110,620-context.size.y)))
+	return true
+
 func toggle_panel(page: String):
+	context.hide()
 	cancel_preview()
 	if page == "History":
 		dashboard.hide()
@@ -111,6 +161,10 @@ func toggle_panel(page: String):
 		dashboard.show_page(page,snapshot,actor,audio)
 
 func _ready():
+	context.hide()
+	context.custom_minimum_size.x = 184
+	context.add_theme_stylebox_override("panel",Dashboard.style(INK,10))
+	add_child(context)
 	place(menu,346,47,92,41)
 	menu.text = "Menu"
 	menu.disabled = waiting
@@ -198,7 +252,9 @@ func ask():
 	input.caret_column = 4
 
 func interact():
-	if combat:
+	if primary:
+		send(primary)
+	elif combat:
 		for foe in foes.values():
 			if foe.id != focus:
 				change_target(foe)
@@ -215,6 +271,7 @@ func interact():
 		send({"gate":"Open the gate", "relic":"Take the pearl"}.get(selected,"Talk to the keeper"))
 
 func send(action):
+	context.hide()
 	if snapshot and not waiting and not action.strip_edges().is_empty():
 		if action == input.text:
 			input.clear()
@@ -251,6 +308,15 @@ func refresh_actions():
 			quick.text = "Meet " + local_npc.name if local_npc.name.length() <= 11 else "Approach local"
 	if destination:
 		quick.text = "Travel together"
+	primary = ""
+	for item in snapshot.get("interactions",[]):
+		if item.at == snapshot.at and not destination and item.ops:
+			var op: String = item.ops[0]
+			if op == "inspect" and item.ops.size() > 1:
+				op = item.ops[1]
+			primary = "/use %s %s" % [item.id,op]
+			quick.text = contextual(item,op)
+			break
 	waiting = false
 	menu.disabled = false
 	quick.disabled = not combat.is_empty()
@@ -272,6 +338,8 @@ func refresh_actions():
 				hint.text = "Choose an action below the map to finish your turn."
 			else:
 				hint.text = "Move on teal tiles, then choose an action. Gold edges mark attack range." if in_range else "Move on teal tiles or advance toward the foe to close the distance."
+	elif primary and not selected in ["gate","relic"]:
+		hint.text = "Click the object for all actions. You can also describe what you want to do."
 	elif local_npc and snapshot.at == local_npc.at:
 		var bond := "Rapport %+d" % local_npc.rapport if local_npc.met else "First meeting"
 		hint.text = "%s   ·   %s\n%s" % [local_npc.name,local_npc.role.capitalize(),bond]
@@ -281,17 +349,22 @@ func refresh_actions():
 	elif "inspect" in snapshot.get("actions",[]):
 		hint.text = "Select Inspect below the map to examine this object, or describe what you do."
 	elif court and not snapshot.open:
-		if snapshot.inventory:
+		if snapshot.scene.get("shore") == "carried":
+			hint.text = "Take the rope to the eastern tide winch, or rig it from Party."
+		elif snapshot.inventory:
 			hint.text = "Carry the pearl to the tide gate and open it."
 		elif selected == "gate":
 			hint.text = "Try to force the gate with a check, or find the pearl for a guaranteed crossing."
 		else:
-			hint.text = "Free the ferry. Click the pearl to approach it, then take it and visit the gate."
+			hint.text = "Click the pearl to take it, or search the wreck for another way to free the ferry." if snapshot.scene.has("shore") else "Click the pearl to take it, then fit it into the tide gate."
 	else:
 		hint.text = "Click a crossing to approach. View routes and your journal in Region."
 
 func refresh(data, path, notice):
+	context.hide()
 	snapshot = data
+	half_width = 28.0 if data.scene.has("shore") else 43.0
+	radius = 29.0 if data.scene.has("shore") else 36.0
 	party = data.get("party",{})
 	world = data.get("world",{})
 	court = world.get("id","court") == "court"
@@ -307,7 +380,7 @@ func refresh(data, path, notice):
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
 	in_range.clear()
 	for cell in reachable:
-		var path_to_foe := Grid.route(cell,combat.at,snapshot.scene.rocks)
+		var path_to_foe := Grid.path(snapshot.scene,cell,combat.at)
 		if path_to_foe.size() > 0 and path_to_foe.size()-1 <= data.get("attack_range",1):
 			in_range.append(cell)
 	cancel_preview()
@@ -347,7 +420,13 @@ func refresh(data, path, notice):
 
 func pos(cell: int) -> Vector2:
 	var p := Grid.point(cell)
-	return Vector2(430+(p.x-p.y)*49,207+(p.x+p.y)*25)
+	return Vector2(430+(p.x-3.75+(p.y & 1)*0.5)*2*half_width,378+(p.y-3.5)*radius*1.5)
+
+func hex(p: Vector2, tint: Color, scale_factor := 1.0):
+	var poly := PackedVector2Array()
+	for offset in [Vector2(0,-1),Vector2(1,-0.5),Vector2(1,0.5),Vector2(0,1),Vector2(-1,0.5),Vector2(-1,-0.5)]:
+		poly.append(p+offset*Vector2(half_width,radius)*scale_factor)
+	draw_colored_polygon(poly,tint)
 
 func target_at(cell):
 	if not court:
@@ -366,14 +445,14 @@ func hit_cell(mouse: Vector2) -> int:
 	# Leave the center of every reachable tile clickable under floating labels.
 	for cell in reachable:
 		var offset := (mouse-pos(cell)).abs()
-		if offset.x/49 + offset.y/25 < 0.42:
+		if offset.x/half_width + offset.y/radius < 0.42:
 			return cell
 	for hit in hits:
 		if hit.rect.has_point(mouse) and (not combat or hit.cell in foes):
 			return hit.cell
-	for i in 64:
+	for i in Grid.count(snapshot.scene):
 		var delta := (mouse-pos(i)).abs()
-		if delta.x/49 + delta.y/25 <= 1:
+		if delta.x <= half_width and delta.y/radius + delta.x/(2*half_width) <= 1:
 			return i
 	return -1
 
@@ -385,8 +464,7 @@ func can_walk(cell: int) -> bool:
 func path_to(cell: int) -> Array:
 	if not can_walk(cell):
 		return []
-	var blocked = snapshot.scene.rocks + foes.keys()
-	return Grid.route(snapshot.at,cell,blocked)
+	return Grid.path(snapshot.scene,snapshot.at,cell,foes.keys())
 
 func change_target(foe: Dictionary):
 	if actor == snapshot.current and foe.get("id",focus) != focus:
@@ -394,6 +472,7 @@ func change_target(foe: Dictionary):
 
 func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel"):
+		context.hide()
 		dashboard.hide()
 		history.hide()
 		input.release_focus()
@@ -406,6 +485,8 @@ func _unhandled_input(event):
 		preview = path_to(cell)
 		queue_redraw()
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if not combat and pick(hover):
+			return
 		if hover in foes:
 			change_target(foes[hover])
 		elif not preview.is_empty():
@@ -537,36 +618,37 @@ func cargo(p: Vector2):
 	draw_line(p+Vector2(-11,-43),p+Vector2(11,-31),Color("94623d"),3)
 
 func site_edges(site: String):
-	match site:
-		"quay":
-			# Mooring posts and sagging rope follow the platform's exposed edges.
-			for side in [-1,1]:
-				var prev := Vector2.ZERO
-				for step in 5:
-					var base := Vector2(430+side*(55+step*81),179+step*42)
-					var top := base-Vector2(0,23)
-					if step:
-						draw_polyline([prev,prev.lerp(top,0.5)+Vector2(0,12),top],Color("ae8354"),3,true)
-					box(top-Vector2(7,4),14,46,Color("694738"))
-					box(top-Vector2(6,4),5,46,Color("a87148"))
-					diamond(top-Vector2(0,4),Color("d9ae77"),0.19)
-					for y in [4,8]:
-						box(top+Vector2(-8,y),16,2,GOLD)
-					prev = top+Vector2(0,6)
-		"fen":
-			for i in 28:
-				var p := Vector2(76+(i*187)%708,178+(i*97)%404)
-				if absf(p.x-430)+2.0*absf(p.y-382) < 408:
-					continue
-				diamond(p,Color("31534d"),0.61)
-				diamond(p+Vector2(14,6),Color("70894c"),0.25)
-				if i%3:
-					reed_bed(p,i)
-				else:
-					draw_circle(p,4,Color("f3baab"))
-		_:
-			for p in [Vector2(228,252),Vector2(632,252),Vector2(192,558),Vector2(668,558)]:
-				beacon(p)
+	if site == "court" and snapshot.scene.has("shore"):
+		harbor()
+	elif site == "fen":
+		for i in 10:
+			reed_bed(Vector2(34 if i%2 else 821,193+i*41),i)
+	else:
+		for p in [Vector2(42,246),Vector2(811,246),Vector2(42,550),Vector2(811,550)]:
+			beacon(p)
+
+func harbor():
+	# A ferry waits north of the gate, then leaves a trail of foam.
+	for i in 48:
+		var x := 70+(i*171)%734
+		var y := 170+(i*57)%440
+		if (x<165 and y>445) or (x>677 and y<227) or (x<208 and y<208):
+			reed_bed(Vector2(x,y),i)
+	var boat := Vector2(769,156) if snapshot.open else Vector2(667,156)
+	occupied.append(Rect2(boat-Vector2(64,48),Vector2(128,60)))
+	for i in 18:
+		draw_line(boat+Vector2(-68+i*7,15+i%5*4),boat+Vector2(-54+i*7,15+i%5*4),Color("66918a"),1.5)
+	draw_colored_polygon([boat+Vector2(-61,-9),boat+Vector2(64,-9),boat+Vector2(41,10),boat+Vector2(-42,10)],Color("965538"))
+	draw_line(boat+Vector2(-62,-9),boat+Vector2(63,-9),GOLD,3)
+	box(boat-Vector2(34,32),62,22,Color("593b34"))
+	for x in [-27,-9,9]:
+		box(boat+Vector2(x,-27),12,11,Color("ffc782"))
+	draw_colored_polygon([boat+Vector2(-43,-32),boat+Vector2(-24,-48),boat+Vector2(15,-48),boat+Vector2(39,-32)],Color("cd6e45"))
+	for p in [Vector2(814,375),Vector2(82,553)]:
+		beacon(p)
+	for i in 15:
+		var p := Vector2(65+i*10,178-abs(sin(i*1.8))*34)
+		draw_colored_polygon([p+Vector2(-21,30),p+Vector2(1,-26),p+Vector2(25,30)],Color("295959") if i%2 else Color("387263"))
 
 func draw_scene():
 	var indoors: bool = world.get("interior",false)
@@ -581,6 +663,9 @@ func draw_scene():
 		for p in [pos(3),pos(24)]:
 			beacon(p-Vector2(0,34))
 	else:
+		for y in 128:
+			var sea := Color("0b161d").lerp(Color("19404a"),sin(PI*y/128.0))
+			box(Vector2(0,108+y*4),858,4,sea)
 		for i in 420:
 			var v := Vector2((i*197)%820+20,135+(i*71)%540)
 			draw_line(v,v+Vector2(6+i%14,0),Color("21424a"),1)
@@ -592,17 +677,32 @@ func draw_scene():
 		"archive": palette = ["905f4b","8d614d","835e4b","996e51"]
 		"quay": palette = ["806d54","8c7b5d","84755e","726754"]
 		"fen": palette = ["526f4d","658051","49664e","547556"]
-	for i in 64:
+	var terrain := range(Grid.count(snapshot.scene))
+	terrain.sort_custom(func(a,b): return Grid.point(a).y < Grid.point(b).y)
+	for i in terrain:
 		var p := pos(i)
-		diamond(p+Vector2(0,18),Color("193b40"))
-		diamond(p+Vector2(0,6),Color("2c5050"))
+		hex(p+Vector2(0,12),Color("193b40"))
+		hex(p+Vector2(0,5),Color("2c5050"))
 		var color := Color(palette[(i*17+i/7)%4])
-		diamond(p,color,0.97)
-		diamond(p,color.lightened(0.05),0.87)
+		var bank: bool = i >= Grid.CORE
+		var pier := bank and Grid.point(i).x >= 8
+		if bank:
+			color = Color("956f50") if pier else Color(["597b51","62835a","658856","748d56"][i%4])
+		elif site == "court" and (Grid.point(i).x == 3 or Grid.point(i).y == 4):
+			color = Color("918569")
+		if site == "court" and i in snapshot.scene.rocks and snapshot.scene.has("shore"):
+			hex(p,Color("234d52"),0.99)
+			hex(p,Color("266369"),0.84)
+			for k in 5:
+				var ripple := p + Vector2((k*17+i)%24-16,k*6-12)
+				draw_line(ripple,ripple+Vector2(10,0),Color("63968b"),1)
+			continue
+		hex(p,color,0.97)
+		hex(p,color.lightened(0.05),0.87)
 		for k in 5:
 			var speck := p+Vector2(((i+11)*37+k*17)%43-21,((i+3)*11+k*23)%19-9)
 			box(speck,3+i%4,2,color.darkened(0.08))
-		if site=="quay":
+		if site=="quay" or pier:
 			for shift in [-1,1]:
 				var offset := Vector2(12*shift,6*shift)
 				draw_line(p+offset+Vector2(-22,11),p+offset+Vector2(22,-11),color.darkened(0.25),2)
@@ -610,25 +710,37 @@ func draw_scene():
 		elif indoors:
 			for n in [1,-1]:
 				draw_line(p+Vector2(19*n,-13),p+Vector2(-22*n,11),color.darkened(0.15),1)
-		elif i%5 == 1:
-			diamond(p+Vector2(-12,5),Color("426e59"),0.27)
-			diamond(p+Vector2(-2,9),Color("88a769"),0.13)
-			draw_circle(p+Vector2(-10,3),2,GOLD)
+		elif i%5 == 1 or bank:
+			for sprig in 3 if bank else 1:
+				var root := p+Vector2((i*7+sprig*13)%31-15,((i+sprig)*11)%20-6)
+				for blade in range(-2,3):
+					var tip := root+Vector2(blade*3,-5-((i+blade+sprig)*7)%9)
+					draw_line(root,tip,Color("365b48") if blade%2 else Color("92ac61"),2)
+					if (i+blade+sprig)%4 == 0:
+						draw_circle(tip,2,GOLD if i%2 else Color("ffab83"))
 		if target_at(i):
-			diamond(p,color.darkened(0.16),0.86)
+			hex(p,color.darkened(0.16),0.86)
 		if i in reachable:
-			diamond(p,Color("ffc454") if i in in_range else SEA,0.93)
-			diamond(p,Color("326963"),0.8 if i in in_range else 0.86)
-			diamond(p,Color("458e7d"),0.75)
+			hex(p,Color("ffc454") if i in in_range else SEA,0.93)
+			hex(p,Color("326963"),0.8 if i in in_range else 0.86)
+			hex(p,Color("458e7d"),0.75)
 		if preview and i == hover:
-			diamond(p,Color("ffc454") if i in in_range else WHITE,0.98)
-			diamond(p,Color("225456"),0.78)
+			hex(p,Color("ffc454") if i in in_range else WHITE,0.98)
+			hex(p,Color("225456"),0.78)
 	for i in snapshot.scene.rocks:
 		var p := pos(i)
 		if indoors:
 			shelf(p)
 		elif site=="quay":
 			cargo(p)
+		elif site == "court" and snapshot.scene.has("shore"):
+			for pad in 3:
+				var center := p+Vector2((i*5+pad*13)%30-16,(pad*11+i)%20-11)
+				diamond(center,Color("86a85e"),0.15)
+				if pad == 1:
+					draw_circle(center-Vector2(0,2),3,Color("f5aba9"))
+			for blade in 5:
+				draw_line(p+Vector2(blade*3-15,10),p+Vector2(blade*5-19,-4-(blade*i)%11),Color("9ab964"),2)
 		elif site=="fen":
 			diamond(p,Color("29574a"),0.77)
 			reed_bed(p,i)
@@ -640,7 +752,7 @@ func draw_scene():
 				draw_line(p+Vector2(x,-20),p+Vector2(x*1.5,-34+x),Color("a6bc78"),3)
 
 func draw_path():
-	if preview.size() < 2:
+	if context.visible or preview.size() < 2:
 		return
 	var points := PackedVector2Array()
 	for cell in preview:
@@ -745,6 +857,27 @@ func draw_props():
 	for prop in snapshot.get("props",[]):
 		var p := prop_position(prop)
 		diamond(p,INK,0.34)
+		if prop.id == "wreck":
+			draw_colored_polygon([p+Vector2(-26,-13),p+Vector2(27,-20),p+Vector2(13,4),p+Vector2(-18,6)],Color("794634"))
+			for x in [-17,-6,6,17]:
+				draw_line(p+Vector2(x,0),p+Vector2(x-5,-22+x%7),Color("da9760"),4)
+			if snapshot.scene.shore == "wreck":
+				for y in 4:
+					draw_arc(p+Vector2(0,-20-y*2),11,0,TAU,20,GOLD,2)
+			marker(prop.at,p,prop.label,GOLD,36,48)
+			continue
+		if prop.id == "winch":
+			for x in [-14,10]:
+				box(p+Vector2(x,-27),6,32,Color("533d33"))
+			box(p-Vector2(17,23),36,13,Color("ba8052"))
+			draw_circle(p+Vector2(13,-17),12,INK)
+			draw_arc(p+Vector2(13,-17),10,0,TAU,20,GOLD,3)
+			draw_line(p+Vector2(5,-9),p+Vector2(24,-28),GOLD,3)
+			if snapshot.scene.shore == "rigged":
+				for x in 5:
+					box(p+Vector2(-10+x*3,-24),2,16,GOLD)
+			marker(prop.at,p,prop.label,GOLD,32,46)
+			continue
 		if prop.id.begins_with("courier_"):
 			courier(p,prop)
 			marker(prop.at,p,prop.label,GOLD,50)
@@ -874,6 +1007,8 @@ func draw_hud():
 		label(Vector2(390,689),detail,15,SEA if distance <= reach else WHITE,426)
 	else:
 		var goal := "Pearl in pack" if snapshot.inventory else "Survey %d/4" % world.get("scraps",0)
+		if snapshot.scene.get("shore") == "carried":
+			goal += "   ·   Rope"
 		label(Vector2(400,665),"Turn %03d    /    %s" % [snapshot.turn,goal],16,GOLD)
 
 func _draw():
