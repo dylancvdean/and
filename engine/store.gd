@@ -8,8 +8,34 @@ func _init(slot: String):
 	assert(slot.is_valid_identifier())
 	path = ProjectSettings.globalize_path("user://" + slot + ".json")
 
+static func timeline_id() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+static func checkpoint_path(id: String, turn: int) -> String:
+	if id.length() != 32 or not id.is_valid_hex_number(false) or turn < 0:
+		return ""
+	return ProjectSettings.globalize_path("user://timelines/%s/%d.json" % [id,turn])
+
+static func checkpoint(s: Dictionary) -> bool:
+	var target := checkpoint_path(s.timeline,s.turn)
+	if target.is_empty() or DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK:
+		return false
+	return replace(target,JSON.stringify(s))
+
+static func previous(id: String, turn: int):
+	var target := checkpoint_path(id,turn)
+	if target.is_empty() or not FileAccess.file_exists(target):
+		return null
+	var saved = read_path(target)
+	if saved is Dictionary and saved.get("timeline") == id and saved.get("turn") == turn:
+		return saved
+	return null
+
 func read():
-	var value = normalized(JSON.parse_string(FileAccess.get_file_as_string(path)))
+	return read_path(path)
+
+static func read_path(source: String):
+	var value = normalized(JSON.parse_string(FileAccess.get_file_as_string(source)))
 	if value is Dictionary and value.has("pages"):
 		if not value.pages is Array:
 			return null

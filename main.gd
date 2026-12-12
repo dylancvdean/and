@@ -6,6 +6,7 @@ const Reach = preload("res://game/reach.gd")
 const Memory = preload("res://engine/memory.gd")
 const Seats = preload("res://engine/seats.gd")
 const Store = preload("res://engine/store.gd")
+const Journal = preload("res://engine/journal.gd")
 const Models = preload("res://inference/models.gd")
 const View = preload("res://client/view.gd")
 
@@ -36,6 +37,7 @@ func _ready():
 		view = View.new()
 		add_child(view)
 		view.command.connect(submit)
+		view.browse.connect(browse)
 		view.status("Connecting…" if joining else "Preparing the crossing…")
 	if dedicated or "--host" in args or joining:
 		var peer := ENetMultiplayerPeer.new()
@@ -94,6 +96,8 @@ func _ready():
 		saved.guide = guide
 	if branch:
 		saved.origin = {"slot":branch,"turn":saved.turn}
+	if branch or (can_fork() and not saved.has("timeline")):
+		saved.timeline = Store.timeline_id()
 	if dedicated and saved.claims.get("host") == "local":
 		saved.claims.erase("host")
 	if not dedicated:
@@ -154,6 +158,60 @@ func submit(action: String, target: String, tile: int, revision: int):
 	else:
 		request.rpc_id(1,action,target,tile,revision)
 
+func browse(before: int, query: String):
+	if multiplayer.is_server():
+		history_query(before,query)
+	else:
+		history_query.rpc_id(1,before,query)
+
+@rpc("any_peer","call_remote","reliable")
+func history_query(before: int, query: String):
+	if not multiplayer.is_server():
+		return
+	var peer := maxi(1,multiplayer.get_remote_sender_id())
+	if not seats.peers.has(peer) or query.length() > Journal.QUERY_LIMIT:
+		return
+	var page := Journal.search(state,before,query)
+	if peer == 1 and can_fork():
+		for row in page.rows:
+			row.checkpoint = row.turn < state.turn and FileAccess.file_exists(Store.checkpoint_path(state.timeline,row.turn))
+	if peer == 1:
+		history_result(page)
+	else:
+		history_result.rpc_id(peer,page)
+
+@rpc("authority","call_remote","reliable")
+func history_result(page: Dictionary):
+	if view:
+		view.history.receive(page)
+
+func can_fork() -> bool:
+	return "--creative" in args and "--host" not in args and "--server" not in args
+
+func fork_campaign(arguments: String) -> String:
+	var parts := arguments.split(" ",false)
+	if parts.size() not in [1,2] or (parts.size() == 2 and not parts[1].is_valid_int()):
+		return "Supply a new slot and optionally a checkpoint turn."
+	var slot := parts[0]
+	if not can_fork() or not slot.is_valid_identifier() or slot.length() > 40:
+		return "Choose a valid slot in single-player Creative Mode."
+	var destination := Store.new(slot)
+	if FileAccess.file_exists(destination.path):
+		return "That slot already exists. Choose a new name."
+	var turn := int(parts[1]) if parts.size() == 2 else int(state.turn)
+	if turn > state.turn or turn < 0:
+		return "Checkpoint unavailable."
+	var candidate = state.duplicate(true) if turn == state.turn else Store.previous(state.timeline,turn)
+	if not candidate is Dictionary:
+		return "Checkpoint unavailable. Original slot still active."
+	candidate.origin = {"slot":store.path.get_file().get_basename(),"turn":turn}
+	candidate.timeline = Store.timeline_id()
+	if not Campaign.valid(candidate) or not destination.write(candidate):
+		return "Could not save the branch. Original slot still active."
+	store = destination
+	state = candidate
+	return "Continuing in %s. The original save is unchanged." % slot
+
 @rpc("any_peer","call_remote","reliable")
 func request(action: String, target: String, tile: int, revision: int):
 	if not multiplayer.is_server() or busy:
@@ -168,6 +226,8 @@ func request(action: String, target: String, tile: int, revision: int):
 		view.status("Resolving…")
 	var actor: String = seats.peers[sender]
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
+	if sender == 1 and action.begins_with("/fork "):
+		return publish([],fork_campaign(action.trim_prefix("/fork ")))
 	var result := {}
 	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
 		result = await game.revise(state,action)
@@ -190,6 +250,8 @@ func request(action: String, target: String, tile: int, revision: int):
 		if not await game.ai_turn(candidate,key):
 			break
 	await Memory.compact(candidate,game.director.models)
+	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(state):
+		return publish([],"Could not write a Creative Mode checkpoint. Turn cancelled.")
 	if not Campaign.valid(candidate) or not store.write(candidate):
 		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
@@ -203,6 +265,7 @@ func publish(path: Array, notice := "", moved := ""):
 
 func send_view(peer: int,path: Array,notice: String):
 	var snapshot := Campaign.snapshot(state,seats.peers[peer])
+	snapshot.can_fork = peer == 1 and can_fork()
 	if snapshot.current:
 		snapshot.can_ai = snapshot.current not in seats.peers.values()
 	if peer == 1:

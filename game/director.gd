@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
+const Survey = preload("res://game/survey.gd")
 var models
 
 func _init(provider):
@@ -44,12 +45,30 @@ func interpret(s, action, target, choices := []) -> String:
 		return Reach.scripted(action, target)
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
+	if s.has("survey"):
+		context.courier = Survey.public_view(s)
 	context.journal = context.journal.slice(-3)
 	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (keeper), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation, conversation), attempt (other uncertain action). Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""
+
+static func is_narration(s: Dictionary, prose: String) -> bool:
+	if prose.is_empty() or prose.begins_with("Walk to tile ") or prose.begins_with("DM notes:"):
+		return false
+	for sentence in s.get("guide",Reach.NOTES).split("."):
+		var part: String = sentence.strip_edges()
+		if part.length() >= 20 and prose.findn(part) >= 0:
+			return false
+	var speaker := prose.get_slice(":",0).strip_edges().to_lower()
+	if ":" in prose:
+		if speaker in ["table","player","dm","gm"]:
+			return false
+		for pc in s.get("party",{}).values():
+			if speaker == pc.name.to_lower():
+				return false
+	return true
 
 func narrate(s, action, result) -> String:
 	if not models:
@@ -62,6 +81,13 @@ func narrate(s, action, result) -> String:
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("world"):
 		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty
+	if s.has("survey"):
+		var courier := Survey.public_view(s)
+		facts += "\nCourier objective: " + courier.objective
+		if courier.alliance:
+			facts += " Crew: " + courier.alliance
+	if s.get("combat"):
+		facts += "\nEncounter: %s, %d HP. Round %d." % [s.combat.name,s.combat.hp,s.combat.round]
 	# Private events and host notes can only affect public text via explicitly
 	# approved facts. The public transcript uses a separately editable guide.
 	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts + "\nEarlier: " + s.get("summary","") + """
@@ -73,8 +99,9 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 DM: """ + transcript + "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
 	for attempt in 2:
 		var prose = await models.generate(false, prompt)
-		prose = prose.split("\n")[0]
-		if prose.is_empty() or prose.begins_with("Table:") or prose.begins_with("Player:") or prose.begins_with("DM:"):
+		prose = prose.split("\n")[0].strip_edges()
+		if not is_narration(s,prose):
+			prompt += " " + result + " "
 			continue
 		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or gate state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
 """ + facts + "\nRuling: " + result + "\nNarration: " + prose)

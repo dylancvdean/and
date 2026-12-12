@@ -22,7 +22,9 @@ The setup script creates an isolated Python 3.13 environment and downloads the p
 1. Open **Party** to customize your default Guardian or choose Mage or Healer. Recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
 2. Click the glowing pearl, take it, approach the gate and open it. You can also attempt a check at the gate. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.
 3. Use **Explore** once at each location for the survey. **Region** shows exits and your journal. Walk onto an exit and choose **Travel together**. Your party travels as a group.
-4. **Challenge** begins a local encounter. Take turns using the buttons or describe an action. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.
+4. **Challenge** begins a local encounter. Move on teal tiles, then choose an action or describe one. Gold edges show positions in range. Manual movement preserves your action. Advance spends it. Companions act automatically in combat. Victories grant experience, tonics and equippable charms. See the [role and combat guide](docs/party.md) for the implemented fifth-edition subset.
+5. Listen at the signal mast to start [Neri’s rescue](docs/survey.md). Choose a crew, find a chart and decide how the valley will remember the rescue.
+6. Search **History** for earlier events. In single-player Creative Mode, [continue from a checkpoint](docs/history.md) in a new save.
 
 ### Hosting
 

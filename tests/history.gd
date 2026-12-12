@@ -3,6 +3,7 @@ extends SceneTree
 const Reach = preload("res://game/reach.gd")
 const Store = preload("res://engine/store.gd")
 const Memory = preload("res://engine/memory.gd")
+const Journal = preload("res://engine/journal.gd")
 
 func _initialize():
 	var name := "history_" + str(OS.get_process_id())
@@ -20,6 +21,22 @@ func _initialize():
 		assert(state.journal.size() < 144)
 	var saved = store.read()
 	assert(saved.turn == 1024 and saved.pages.size() == 7)
+	var before := -1
+	var expected := 1024
+	while true:
+		var result := Journal.search(saved,before,"")
+		assert(result.rows.size() <= Journal.PAGE and not result.error)
+		for row in result.rows:
+			assert(row.turn == expected)
+			expected -= 1
+		before = result.next
+		if before == -1:
+			break
+	assert(expected == -1)
+	assert(Journal.search(saved,130,"TABLE: " + name + " 127").rows[0].turn == 127)
+	assert(Journal.search(saved,-1,"absent").next == 513)
+	assert(Journal.search(saved,-1,"a".repeat(81)).error)
+	assert(Journal.search(saved,-1,saved.notes).rows.is_empty())
 	var all := []
 	for digest in saved.pages:
 		all.append_array(Store.page(digest))

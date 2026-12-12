@@ -12,6 +12,10 @@ func _initialize():
 	var game := Campaign.new(null)
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
 	assert(await game.initialize(s,false,"standard"))
+	assert(not Campaign.Director.is_narration(s,"Rowan: Walk to tile 40"))
+	assert(not Campaign.Director.is_narration(s,"Player: Open the gate"))
+	assert(not Campaign.Director.is_narration(s,"Quiet folklore, fair danger."))
+	assert(Campaign.Director.is_narration(s,"Rowan hears a distant bell."))
 	var ruling := await Rulings.adjudicate(s,"host","Read the chart",Advice.new(),0,game.rng)
 	assert("DC 10" in ruling.text and "Rule of Cool" in ruling.text)
 	s.discretion = false

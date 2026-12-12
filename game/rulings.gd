@@ -8,6 +8,9 @@ const Grid = preload("res://engine/grid.gd")
 static func adjudicate(s, actor, action, models, adjustment: int, rng) -> Dictionary:
 	var skill := "investigation"
 	var dc := 12 + adjustment
+	var watch: bool = "keep_watch" in s.survey.history
+	if watch:
+		dc -= 1
 	var reason := ""
 	if models:
 		var proposal = await models.structured("""Choose the most applicable skill for this uncertain action. A resourceful plan that uses a specific established detail of the scene can receive one modest exception. Return {"skill":"one skill","exception":"brief justification, or empty string"}. No results.
@@ -22,6 +25,8 @@ Player: %s""" % [Party.SKILLS.keys(),s.scene.name,s.journal.slice(-3),action])
 			dc -= 2
 	var roll := Party.check(s.party[actor],skill,dc,rng)
 	var report := str(roll.report)
+	if watch:
+		report += " (Night watch, DC −1)"
 	if reason:
 		report += " (Rule of Cool, DC −2: " + reason + ")"
 	return {"text":report + (" · Success." if roll.success else " · Failure."),"success":roll.success}
@@ -58,6 +63,8 @@ static func apply(s, actor, op, proposal) -> String:
 	if "\n" in label or ":" in label or label.to_lower() in ["none","null","pearl","gate","keeper"]:
 		return ""
 	var site: String = s.world.id
+	if s.at == s.survey.props[site].at:
+		return ""
 	var marks: Array = s.marks.get(site,[])
 	if marks.size() >= 8 or s.at in [s.scene.gate,s.scene.relic,s.scene.keeper]:
 		return ""

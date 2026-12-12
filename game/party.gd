@@ -5,6 +5,8 @@ const Character = preload("res://rules/fifth_character.gd")
 const SKILLS = Character.SKILLS
 const Grid = preload("res://engine/grid.gd")
 const FOE = "@foe"
+const SPEED = 6
+const RANGE = {"Guardian":1, "Healer":4, "Mage":6}
 const ROLES = ["Guardian", "Mage", "Healer"]
 const STATS = {
 	"Guardian": {"hp":13, "gain":9, "ac":16, "die":10, "skill":"rally",
@@ -62,6 +64,8 @@ static func _add_sheet(member: Dictionary):
 static func upgrade(s: Dictionary):
 	if not s.get("party") is Dictionary:
 		return
+	if s.get("combat") is Dictionary and s.combat and not s.combat.has("remaining"):
+		s.combat.remaining = SPEED
 	for member in s.party.values():
 		if not member is Dictionary or member.get("role") not in ROLES or not _number(member.get("level"),1,4):
 			continue
@@ -81,13 +85,75 @@ static func armor(member: Dictionary) -> int:
 static func current(s: Dictionary) -> String:
 	return "" if s.combat.is_empty() else s.combat.order[int(s.combat.index)]
 
+static func attack_range(s: Dictionary, actor: String) -> int:
+	return RANGE[s.party[actor].role] if actor in s.party else 0
+
+static func distance(s: Dictionary, actor: String) -> int:
+	if not s.combat or actor not in s.party:
+		return -1
+	return Grid.route(s.party[actor].at, s.combat.at, s.scene.rocks).size() - 1
+
+# Allies can pass one another on the narrow causeway, but cannot share a
+# destination. The foe blocks the entire path, including any intermediate step.
+static func _path(s: Dictionary, actor: String, tile: int) -> Array:
+	if not Grid.cell(tile) or not s.combat or actor not in s.party or actor != current(s):
+		return []
+	if s.combat.remaining <= 0 or s.party.values().any(func(p): return p.at == tile):
+		return []
+	var path := Grid.route(s.party[actor].at, tile, s.scene.rocks + [int(s.combat.at)])
+	return path if path.size() - 1 <= s.combat.remaining else []
+
+static func reachable(s: Dictionary, actor: String) -> Array:
+	var tiles := []
+	if s.combat and current(s) == actor and s.combat.remaining > 0:
+		for tile in Grid.SIZE * Grid.SIZE:
+			if _path(s, actor, tile):
+				tiles.append(tile)
+	return tiles
+
+static func move(s: Dictionary, actor: String, tile: int) -> Dictionary:
+	var path := _path(s,actor,tile)
+	if path.is_empty():
+		return {}
+	var cost := path.size() - 1
+	s.combat.remaining = int(s.combat.remaining) - cost
+	s.party[actor].at = tile
+	s.at = tile
+	return {"path":path, "outcome":"%s moves %d tiles. %d movement left." % [
+		s.party[actor].name, cost, s.combat.remaining]}
+
+static func _approach(s: Dictionary, actor: String) -> int:
+	# Stop at the first tile in range, or as close as this turn permits.
+	var path := Grid.route(s.party[actor].at,s.combat.at,s.scene.rocks)
+	var goal := path.size() - 1 - attack_range(s, actor)
+	if goal <= 0:
+		return -1
+	var steps := mini(goal, s.combat.remaining)
+	for i in range(steps,0,-1):
+		if _path(s,actor,path[i]):
+			return path[i]
+	# An ally occupies the ideal tile. Step around them if there is room.
+	for i in range(steps+1, mini(path.size()-1, int(s.combat.remaining)+1)):
+		if _path(s,actor,path[i]):
+			return path[i]
+	# Another approach may be open even when an ally occupies the tile
+	# between this actor and the foe. Prefer the closest legal endpoint.
+	var best := -1
+	var gap := path.size() - 1
+	for tile in reachable(s,actor):
+		var candidate := Grid.route(tile,s.combat.at,s.scene.rocks).size() - 1
+		if candidate > 0 and candidate < gap:
+			gap = candidate
+			best = tile
+	return best
+
 static func actions(s: Dictionary, actor: String) -> Array:
 	if not s.party.has(actor):
 		return []
 	var member: Dictionary = s.party[actor]
 	var ops := []
 	if s.combat.is_empty():
-		if not s.cleared:
+		if not s.cleared and _spawn(s) >= 0:
 			ops.append("challenge")
 		if member.hp < member.max_hp and member.hit_dice > 0:
 			ops.append("short_rest")
@@ -100,12 +166,19 @@ static func actions(s: Dictionary, actor: String) -> Array:
 	else:
 		if current(s) != actor:
 			return []
-		ops = ["attack", "guard"]
+		var gap := distance(s,actor)
+		var in_range := gap > 0 and gap <= attack_range(s,actor)
+		if in_range:
+			ops.append("attack")
+		elif _approach(s,actor) >= 0:
+			ops.append("advance")
+		ops.append("guard")
 		var wounded: bool = s.party.values().any(func(p): return p.hp < p.max_hp)
-		if member.focus > 0 and (member.role != "Healer" or wounded):
+		var usable: bool = (member.role != "Healer" or wounded) and (member.role != "Mage" or in_range)
+		if member.focus > 0 and usable:
 			ops.append(STATS[member.role].skill)
 		if member.slots > 0:
-			if member.role == "Mage":
+			if member.role == "Mage" and in_range:
 				ops.append("shimmer")
 			elif member.role == "Healer" and s.party.values().any(func(p): return "Warded" not in p.conditions):
 				ops.append("ward")
@@ -148,6 +221,9 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 		"flee":
 			_end(s)
 			return "The party escapes into the mist."
+		"advance":
+			var step := move(s,actor,_approach(s,actor))
+			log.append("%s advances to tile %d." % [member.name,step.path.back()])
 		"attack":
 			var mod := Character.modifier(member.abilities, STATS[member.role].primary)
 			var hit := Rules.strike(rng, mod + Character.proficiency(member.level), _foe(s).ac + _adjust(s), 8, mod, "Poisoned" in member.conditions)
@@ -230,7 +306,7 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 	var hp: int = foe.hp + 6 * (ids.size() - 1)
 	s.combat = {"name": foe.name, "hp": hp, "max_hp": hp,
 		"at": _spawn(s), "round": 1, "order": _order(initiative),
-		"index": -1, "initiative": initiative, "guards": []}
+		"index": -1, "initiative": initiative, "guards": [], "remaining": SPEED}
 	var rolls := PackedStringArray()
 	for id in s.combat.order:
 		var who: String = s.combat.name if id == FOE else s.party[id].name
@@ -241,10 +317,13 @@ static func _spawn(s: Dictionary) -> int:
 	var used := [s.scene.keeper, s.scene.gate, s.scene.relic]
 	for p in s.party.values():
 		used.append(p.at)
-	for tile in 64:
+	for tile in Grid.SIZE * Grid.SIZE:
 		if tile not in used and not Grid.route(56, tile, s.scene.rocks).is_empty():
 			return tile
-	return s.scene.gate
+	for tile in [s.scene.gate, s.scene.relic, s.scene.keeper]:
+		if not s.party.values().any(func(p): return p.at == tile):
+			return tile
+	return -1
 
 static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
 	var fight: Dictionary = s.combat
@@ -262,14 +341,41 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 				return
 		elif s.party[id].hp > 0:
 			fight.guards.erase(id)
+			fight.remaining = SPEED
 			return
 
 static func _wave(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
 	var guards: Array = s.combat.guards
-	var ids: Array = s.combat.order.filter(func(id): return id != FOE and s.party[id].hp > 0)
-	var id: String = guards[0] if guards else ids[rng.randi_range(0, ids.size()-1)]
+	var id := ""
+	var route := []
+	# A reachable guard draws attention. Otherwise pursue the closest
+	# conscious adventurer, breaking ties in initiative order.
+	for target in guards + s.combat.order:
+		if target == FOE or s.party[target].hp <= 0:
+			continue
+		var blocked: Array = s.scene.rocks.duplicate()
+		var tile: int = s.party[target].at
+		for p in s.party.values():
+			if p.at != tile:
+				blocked.append(int(p.at))
+		var path := Grid.route(s.combat.at,tile,blocked)
+		if path and (route.is_empty() or path.size() < route.size()):
+			id = target
+			route = path
+			if id in guards:
+				break
+	var guarded := id in guards
+	guards.clear()
+	if route.size() < 2:
+		return
+	var steps := mini(4, route.size()-2)
+	if steps:
+		s.combat.at = route[steps]
+		log.append("%s closes in on %s." % [s.combat.name, s.party[id].name])
+	if route.size() > steps + 2:
+		return
 	var victim: Dictionary = s.party[id]
-	var hit := Rules.strike(rng, 3 + _adjust(s), armor(victim), _foe(s).die, 1, not guards.is_empty())
+	var hit := Rules.strike(rng, 3 + _adjust(s), armor(victim), _foe(s).die, 1, guarded)
 	if hit.hit and "Warded" in victim.conditions:
 		hit.damage = floori(hit.damage / 2.0)
 		victim.conditions.erase("Warded")
@@ -279,7 +385,6 @@ static func _wave(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringAr
 		if not save.success:
 			victim.conditions.append("Poisoned")
 		log.append(save.report + (" · Resisted." if save.success else " · Poisoned until a long rest."))
-	guards.clear()
 
 static func _apply_hit(attacker: Dictionary, victim: Dictionary, hit: Dictionary, log: PackedStringArray):
 	victim.hp = maxi(0, victim.hp - hit.damage)
@@ -375,6 +480,13 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	if not s.get("scene") is Dictionary or not s.scene.get("rocks") is Array or fight.at in s.scene.rocks:
 		return false
+	if not _number(fight.get("remaining"), 0, SPEED):
+		return false
+	if not s.scene.rocks.all(func(tile): return Grid.cell(tile)):
+		return false
+	for id in s.party:
+		if distance(s,id) < 1:
+			return false
 	var max_hp: int = foe.hp + 6 * (s.party.size() - 1)
 	if fight.get("max_hp") != max_hp or not _number(fight.get("hp"), 1, max_hp):
 		return false

@@ -22,13 +22,14 @@ func _initialize():
 	assert(Rules.level(2699) == 3 and Rules.level(2700) == 4)
 	assert(Party.create("", "Mage", true).is_empty())
 	assert(Party.create("Name", "unknown", true).is_empty())
-	_validation()
-	_characters()
-	_spells()
-	_abilities()
-	_campaign()
-	_rescue()
-	print("PASS party, initiative, abilities, saves, conditions, spells, rests, validation, deterministic reload, progression and loot")
+	assert(_validation())
+	assert(_characters())
+	assert(_spells())
+	assert(_abilities())
+	assert(_movement())
+	assert(_campaign())
+	assert(_rescue())
+	print("PASS party, movement, initiative, abilities, saves, conditions, spells, rests, validation, deterministic reload, progression and loot")
 	quit()
 
 func _characters():
@@ -66,6 +67,7 @@ func _characters():
 	mage.erase("hit_dice")
 	Party.upgrade(s)
 	assert(not Party.valid(s))
+	return true
 
 func _spells():
 	var s := _state()
@@ -75,6 +77,7 @@ func _spells():
 	s.combat.initiative = {"p1":8, "p2":18, "p3":20, "@foe":2}
 	s.combat.order = ["p3","p2","p1","@foe"]
 	s.combat.index = 0
+	s.combat.at = 16
 	assert(Party.resolve(s, "p3", "ward", rng))
 	assert(s.party.p3.slots == 1)
 	for p in s.party.values():
@@ -89,11 +92,13 @@ func _spells():
 	for i in 50:
 		s = _state(1)
 		s.world = {"id":"fen"}
+		s.party.p1.at = 8
 		assert(Party.resolve(s, "p1", "challenge", rng))
 		if s.party.p1.conditions.has("Poisoned"):
 			poisoned = true
 			break
 	assert(poisoned)
+	return true
 
 func _validation():
 	var s := _state()
@@ -127,6 +132,7 @@ func _validation():
 	assert(before == JSON.stringify(s) and previous == rng.state)
 	assert(Party.resolve(s, Party.current(s), "flee", rng))
 	assert(not s.cleared and Party.valid(s) and s.combat.is_empty())
+	return true
 
 func _abilities():
 	var rng := RandomNumberGenerator.new()
@@ -137,6 +143,7 @@ func _abilities():
 	s.combat.initiative = {"p1":20, "p2":18, "p3":17, "@foe":2}
 	s.combat.order = ["p1","p2","p3","@foe"]
 	s.combat.index = 0
+	s.combat.at = 16
 	assert(Party.resolve(s, "p1", "rally", rng))
 	assert(s.party.p1.focus == 1 and s.combat.guards == ["p1"])
 	assert(Party.resolve(s, "p2", "burst", rng))
@@ -155,6 +162,65 @@ func _abilities():
 	assert(s.party.p2.hp > 1 and s.party.p2.inventory.is_empty())
 	assert(Party.resolve(s, "p1", "rest", rng))
 	assert(s.party.p2.hp == s.party.p2.max_hp and s.party.p2.focus == s.party.p2.max_focus)
+	return true
+
+func _movement():
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var s := _state(3)
+	assert(Party.reachable(s,"p1").is_empty())
+	assert(Party.distance(s,"p1") == -1)
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.combat.initiative = {"p1":20, "p2":18, "p3":17, "@foe":2}
+	s.combat.order = ["p1","p2","p3","@foe"]
+	s.combat.index = 0
+	s.combat.at = 0
+	s.party.p2.at = 57
+	s.scene.rocks = [48,50]
+	assert(Party.attack_range(s,"p1") == 1)
+	assert(Party.attack_range(s,"p2") == 6)
+	assert(Party.attack_range(s,"p3") == 4)
+	assert(Party.distance(s,"p1") == 9)
+	assert(Party.reachable(s,"p2").is_empty())
+	assert(not Party.move(s,"p2",49))
+	var available := Party.reachable(s,"p1")
+	assert(49 in available and 48 not in available and 57 not in available)
+	var before := JSON.stringify(s)
+	for tile in [0,-1,64,48,57,56,8]:
+		assert(not Party.move(s,"p1",tile))
+	assert(not Party.resolve(s,"p1","attack",rng))
+	assert(JSON.stringify(s) == before)
+	var result := Party.move(s,"p1",49)
+	assert(result.path == [56,57,49] and s.combat.remaining == 4)
+	assert(Party.current(s) == "p1" and s.at == 49)
+	assert(Party.valid(s))
+	var loaded = JSON.parse_string(JSON.stringify(s))
+	Party.upgrade(loaded)
+	assert(loaded.combat.remaining == 4 and Party.valid(loaded))
+	assert(Party.move(loaded,"p1",17))
+	assert(loaded.combat.remaining == 0 and not Party.reachable(loaded,"p1"))
+	assert(not Party.move(loaded,"p1",9))
+	assert(not "advance" in Party.actions(loaded,"p1"))
+	assert(Party.resolve(loaded,"p1","guard",rng))
+	assert(loaded.combat.remaining == Party.SPEED)
+	assert(not "burst" in Party.actions(loaded,"p2"))
+	assert(not "shimmer" in Party.actions(loaded,"p2"))
+	assert(Party.resolve(loaded,"p2","advance",rng))
+	assert(Party.distance(loaded,"p2") == 6)
+	assert(Party.current(loaded) == "p3")
+	assert(Party.resolve(loaded,"p3","guard",rng))
+	assert(loaded.combat.at != 0 and Party.valid(loaded))
+	assert(Party.distance(loaded,"p1") == 1)
+	assert("attack" in Party.actions(loaded,"p1"))
+	assert(not Party.move(loaded,"p1",loaded.combat.at))
+	loaded.combat.remaining = 7
+	assert(not Party.valid(loaded))
+	loaded.combat.erase("remaining")
+	Party.upgrade(loaded)
+	assert(loaded.combat.remaining == Party.SPEED and Party.valid(loaded))
+	loaded.combat.at = loaded.party.p1.at
+	assert(not Party.valid(loaded))
+	return true
 
 func _campaign():
 	var s := _state(4)
@@ -172,8 +238,9 @@ func _campaign():
 				break
 			assert(Party.valid(restored))
 			var id := Party.current(s)
-			var text := Party.resolve(s,id,"attack",rng)
-			assert(text and Party.resolve(restored,id,"attack",replay) == text)
+			var op: String = Party.actions(s,id)[0]
+			var text := Party.resolve(s,id,op,rng)
+			assert(text and Party.resolve(restored,id,op,replay) == text)
 			assert(Party.valid(s) and Party.valid(restored))
 		assert(s.cleared and restored.cleared)
 		assert(not Party.resolve(s,"p1","challenge",rng))
@@ -184,6 +251,7 @@ func _campaign():
 	assert(not Party.resolve(s,"p1","equip",rng))
 	assert(Party.resolve(s,"p1","unequip",rng))
 	assert(Party.armor(s.party.p1) == base and Party.valid(s))
+	return true
 
 func _rescue():
 	var s := _state(1)
@@ -198,3 +266,4 @@ func _rescue():
 		assert(Party.resolve(s, "p1", "guard", rng))
 	assert(s.combat.is_empty() and not s.cleared and Party.valid(s))
 	assert(s.party.p1.hp == 1 and s.party.p1.xp == 0)
+	return true

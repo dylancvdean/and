@@ -66,7 +66,12 @@ func run():
 		if not s.combat:
 			break
 		var choices: Array = Campaign.Party.actions(s,"host")
-		await take("/op burst" if "burst" in choices else "/op attack")
+		var op := "guard"
+		for choice in ["burst","attack","advance"]:
+			if choice in choices:
+				op = choice
+				break
+		await take("/op " + op)
 	check(s.cleared,"Encounter failed")
 	await take("/op equip")
 	for destination in ["archive","quay","fen","quay","court"]:

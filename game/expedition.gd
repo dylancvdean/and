@@ -3,6 +3,7 @@ extends RefCounted
 const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
+const Survey = preload("res://game/survey.gd")
 const Memory = preload("res://engine/memory.gd")
 const Grid = preload("res://engine/grid.gd")
 const Director = preload("res://game/director.gd")
@@ -55,12 +56,18 @@ func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
 		s.bonds = {}
 		s.discretion = true
 	Party.upgrade(s)
+	if not s.has("survey"):
+		if not valid(s,true):
+			return false
+		Survey.initialize(s)
 	return valid(s)
 
-static func valid(s) -> bool:
+static func valid(s, migrating := false) -> bool:
 	if not Reach.valid(s) or s.version != 2 or not Memory.valid(s):
 		return false
 	if "guide" in s and not Reach.text_ok(s.guide,2000):
+		return false
+	if "timeline" in s and (not s.timeline is String or s.timeline.length() != 32 or not s.timeline.is_valid_hex_number(false)):
 		return false
 	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
 		return false
@@ -80,7 +87,7 @@ static func valid(s) -> bool:
 	for key in s.party:
 		if Grid.route(56,s.party[key].at,s.scene.rocks).is_empty():
 			return false
-	return true
+	return migrating or Survey.valid(s)
 
 static func can_create(s, actor) -> bool:
 	var pc = s.party[actor]
@@ -93,9 +100,15 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.at = s.party[actor].at
 	data.combat = s.combat
 	data.current = Party.current(s)
+	data.reachable = Party.reachable(s,actor)
+	data.attack_range = Party.attack_range(s,actor)
+	data.distance = Party.distance(s,actor)
 	data.actions = Party.actions(s,actor)
 	data.world = World.public_view(s)
 	data.props = s.marks.get(data.world.id,[]).duplicate(true)
+	data.survey = Survey.public_view(s)
+	data.props.append_array(data.survey.props)
+	data.actions.append_array(Survey.actions(s,data.at))
 	data.rapport = s.bonds.get(actor,0)
 	data.summary = s.summary
 	data.difficulty = s.difficulty
@@ -141,6 +154,8 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		for item in s.marks.get(s.world.id,[]):
 			if item.at == s.at:
 				return "You recognize the %s left here earlier." % item.label
+		if s.at == s.survey.props[s.world.id].at:
+			return Survey.public_view(s).objective
 	match parts[0]:
 		"/create", "/recruit":
 			var recruit := parts[0] == "/recruit"
@@ -159,12 +174,27 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				return "Voice selected."
 		"/travel":
 			if parts.size() == 2 and parts[1] in World.public_view(s).exits and not s.combat:
-				return await World.travel(s,parts[1],director.models)
+				var returning: bool = parts[1] in s.world.places
+				var text := await World.travel(s,parts[1],director.models)
+				if not text:
+					return ""
+				Survey.initialize(s)
+				if returning and Survey.public_view(s).ending == "bell":
+					var healed := false
+					for pc in s.party.values():
+						if pc.hp > 0 and pc.hp < pc.max_hp:
+							pc.hp += 1
+							healed = true
+					if healed:
+						text += " Mail ferry supplies restore 1 HP to each wounded traveler."
+				return text
 		"/op":
 			if parts.size() != 2:
 				return ""
 			if parts[1] == "explore" and not s.combat:
 				return World.explore(s)
+			if parts[1] in Survey.actions(s,s.at):
+				return Survey.resolve(s,s.at,parts[1])
 			if parts[1] in Party.actions(s,actor):
 				return Party.resolve(s,actor,parts[1],rng)
 			if "pack" in s and s.world.id == "court" and not s.combat:
@@ -179,12 +209,11 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
 	if tile != -1:
-		if s.combat:
-			return {}
-		var move := game.resolve(s,"move",1,tile)
+		var move := Party.move(s,actor,tile) if s.combat else game.resolve(s,"move",1,tile)
 		if move.is_empty():
 			return {}
-		s = move.state
+		if not s.combat:
+			s = move.state
 		s.party[actor].at = s.at
 		path = move.path
 		outcome = move.outcome
@@ -197,6 +226,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		var choices: Array = public.actions
 		var tools := {}
 		if not s.combat:
+			for prop in public.survey.props:
+				tools["walk_to_" + prop.label.to_snake_case()] = prop.at
 			for key in public.world.exits:
 				tools["walk_to_" + key] = public.world.exits[key]
 			if public.world.id == "court":
@@ -259,12 +290,13 @@ func ai_turn(s, actor: String) -> bool:
 	var op: String = "attack" if "attack" in choices else choices[0]
 	var speech := "I'll stay close."
 	if director.models:
-		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
+		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Advance when too far away, attack when in reach. Only flee in danger of defeat. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
 Adventurer: %s
 Choices: %s
 Scene: %s
 Combat: %s
-Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name, JSON.stringify(s.combat), s.journal.slice(-3)])
+Distance: %d, range: %d
+Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name, JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
 		if proposal.get("op") in choices:
 			op = proposal.op
 		if Reach.text_ok(proposal.get("say"),200):

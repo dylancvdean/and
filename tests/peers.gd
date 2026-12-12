@@ -54,6 +54,13 @@ func test():
 		check(s.party.host.at == positions[s.turn][0] and s.party.p2.at == positions[s.turn][1],"Movement affected the wrong seat")
 		if s.turn == initial + 2:
 			check(sent,"Movement was not submitted by this client")
+			var panel = app.view.history
+			app.view.toggle_panel("History")
+			while panel.summary.text == "Reading journal…" and Time.get_ticks_msec() < deadline:
+				await process_frame
+			var text: String = panel.book.get_parsed_text()
+			check("Walk to tile" in text and PRIVATE_MARKER not in text,"Journal disclosure or empty result")
+			check(not panel.branch.visible,"Remote client given local controls")
 			print("PASS ",expected," revision ",s.turn)
 			quit()
 			return

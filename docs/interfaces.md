@@ -17,3 +17,11 @@ A first-slice v1 save migrates to v2 with its existing layout, pearl, journal an
 Author campaigns with --guide, --notes, an XML pack and the difficulty preset. Add a class by inheritance in a pack. Its actions appear on the current tile and can only change declared string properties. Content validation happens on load and before commit. See [Harbor of Moths](../content/harbor.xml).
 
 A new ruleset can supply its own source module and game reducer. The existing role and combat implementation depends on a specific [fifth-edition subset](party.md). The engine modules stay neutral. To add a gameplay operation, update the game reducer's legal action list and validation, add deterministic success and rejection tests and expose the action to the client and mediator. Never evaluate model-supplied source.
+
+## Tactical turns and campaign history
+
+Party.reachable returns server-approved destinations. Party.move validates the path and consumes movement while retaining initiative. Movement has a separate journal revision so a reconnect can recover the remaining budget. Legacy encounters without a budget receive six movement points on upgrade. See [movement and reach](party.md).
+
+Survey.initialize reserves a reachable landmark on each visited map. Survey.actions and Survey.resolve expose the [courier quest](survey.md) as ordinary validated choices. The mediator receives only the current public quest state.
+
+Journal.search reads up to 512 public turns from a server-selected cursor and emits up to eight rows. The [history panel](history.md) uses separate read-only RPCs. Solo Creative Mode additionally exposes available checkpoint turns. The host validates the stored state and writes a fresh destination before switching to a new branch.
