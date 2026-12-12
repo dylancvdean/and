@@ -16,11 +16,20 @@ static func text_ok(s, limit: int) -> bool:
 	return s is String and not s.strip_edges().is_empty() and s.length() <= limit
 
 static func layout(raw) -> Dictionary:
-	if not raw is Dictionary or raw.size() != 5 + int(raw.has("shore") or raw.has("rooms")) or not text_ok(raw.get("name"), 48):
+	if not raw is Dictionary or not text_ok(raw.get("name"), 48):
 		return {}
-	if not raw.get("rocks") is Array or raw.rocks.size() > 12:
+	var shaped: bool = raw.has("shape")
+	if raw.has("rooms") and (raw.has("shore") or shaped):
+		return {}
+	if raw.size() != 5 + int(raw.has("shore") or raw.has("rooms")) + int(shaped):
+		return {}
+	if not raw.get("rocks") is Array or raw.rocks.size() > (48 if shaped else 12):
 		return {}
 	var scene := {"name":raw.name, "rocks":[]}
+	if shaped:
+		if not Grid.cell(raw.shape,4) or raw.shape < 1:
+			return {}
+		scene.shape = int(raw.shape)
 	if raw.has("shore"):
 		if raw.shore not in ["wreck","carried","rigged"]:
 			return {}
@@ -30,19 +39,25 @@ static func layout(raw) -> Dictionary:
 			return {}
 		scene.rooms = raw.rooms
 	var used := [56]
+	var limit := Grid.count(scene) if shaped else Grid.CORE
 	for key in TARGETS:
-		if not Grid.cell(raw.get(key)) or int(raw[key]) in used:
+		if not Grid.cell(raw.get(key),limit) or int(raw[key]) in used:
 			return {}
 		scene[key] = int(raw[key])
 		used.append(scene[key])
 	for tile in raw.rocks:
-		if not Grid.cell(tile) or int(tile) in used:
+		if not Grid.cell(tile,limit) or int(tile) in used:
 			return {}
 		scene.rocks.append(int(tile))
 		used.append(int(tile))
+	var reachable := Grid.distances(scene,56)
 	for key in TARGETS:
-		if Grid.path(scene,56,scene[key]).is_empty():
+		if scene[key] not in reachable:
 			return {}
+	if shaped and scene.has("shore"):
+		for pos in [Vector2i(-2,2),Vector2i(9,5)]:
+			if Grid.waterfront.points.find(pos) not in reachable:
+				return {}
 	return scene
 
 static func new_state(scene: Dictionary, intro: String) -> Dictionary:
@@ -80,6 +95,8 @@ static func scripted(action: String, target: String) -> String:
 	return "ask"
 
 func resolve(s: Dictionary, op: String, die: int, tile = null, adjustment := 0) -> Dictionary:
+	if s.has("story") and op in ["take","open"]:
+		return {}
 	var next := s.duplicate(true)
 	var outcome := ""
 	var path := []
@@ -91,9 +108,9 @@ func resolve(s: Dictionary, op: String, die: int, tile = null, adjustment := 0) 
 			if path.is_empty():
 				return {}
 			next.at = int(tile)
-			outcome = "You cross the wet flagstones."
+			outcome = "You move to hex %d." % tile if s.has("story") else "You cross the wet flagstones."
 		"talk":
-			outcome = "The keeper calls, “Set the pearl into the gate. My family is aboard that ferry.”"
+			outcome = "You start a conversation." if s.has("story") else "The keeper calls, “Set the pearl into the gate. My family is aboard that ferry.”"
 		"take":
 			if s.open and s.inventory.is_empty():
 				outcome = "The crossing is complete."
@@ -122,7 +139,9 @@ func resolve(s: Dictionary, op: String, die: int, tile = null, adjustment := 0) 
 			outcome = "No mechanical change."
 		"attempt":
 			var roll = rules.check(die, 3, 12 + adjustment)
-			outcome = roll.report + (" · Success." if roll.success else " · Failure.") + " No inventory or gate change."
+			outcome = roll.report + (" · Success." if roll.success else " · Failure.")
+			if not s.has("story"):
+				outcome += " No inventory or gate change."
 		_:
 			return {}
 	return {"state":next, "outcome":outcome, "path":path}

@@ -8,7 +8,7 @@ The same Godot project runs as a local game, listen host, dedicated process or r
 | --- | --- |
 | engine | Rules-independent grid, XML loader, opaque seat credentials, transcript compaction and persistence |
 | rules | Deterministic fifth-edition dice, attacks, saving throws, abilities and progression calculations |
-| game | Lantern Reach campaign, encounter data, travel, simulation, rulings, party reducer and public projection |
+| game | Editable campaign drafts, Lantern Reach, encounter data, travel, simulation, rulings, party reducer and public projection |
 | client | Godot controls, isometric art, local TTS and user preferences |
 | inference | Raw completion and chat transport, MLX loader and llama.cpp process manager |
 | content | An original sample XML adventure and lamp artwork |
@@ -31,7 +31,7 @@ Each save includes a versioned snapshot with per-location data, party sheets, ac
 ## Remaining milestones
 
 1. Extend the rules fixtures to licensed full classes, spell lists and campaigns beyond the four encounter templates. Expand grid combat beyond two foes and add reactions, line of sight, death saves and more encounter balance tests.
-2. Generalize the fixed four-site graph and 8×8 adapter, use layered modular art and audio assets, and provide content tooling with export validation. Preserve old snapshots with explicit migrations.
+2. Generalize the four-site graphs and irregular hex outlines, use layered modular art and audio assets, and provide content tooling with export validation. Preserve old snapshots with explicit migrations.
 3. Add encrypted authenticated transport, seat recovery, host controls and contention handling before public Internet play. Verify join and restore behavior under dropped packets and interrupted saves.
 4. Benchmark real Vulkan weights on a 16 GB RX 7800 XT. Test latency, sampling fidelity and peak memory before publishing profiles. Add richer model selection, KV reuse and a hardware-aware work queue.
 5. Extend the searchable checkpoint picker with a visual branch tree and retention controls. Evaluate indexed event retrieval only if rolling context proves insufficient. Test multi-hundred-hour campaigns and recovery after abrupt shutdown.

@@ -22,6 +22,10 @@ static func initialize(s: Dictionary) -> void:
 	if "residents" in s:
 		return
 	s.residents = CAST.duplicate(true)
+	if s.has("story"):
+		for key in LOCAL:
+			var site: Dictionary = s.story.sites[key]
+			s.residents[LOCAL[key]].merge({"name":site.npc,"role":site.role,"goal":site.goal},true)
 	for id in s.residents:
 		var person: Dictionary = s.residents[id]
 		person.contacts = {}
@@ -46,11 +50,16 @@ static func valid(s: Dictionary) -> bool:
 		var person = s.residents.get(id)
 		if not person is Dictionary or person.size() != 7:
 			return false
+		if s.has("story") and person.get("name") != s.story.sites[LOCAL.find_key(id)].npc:
+			return false
 		if not _line(person.get("name"),48) or ":" in person.name or person.name.to_lower() in names:
 			return false
 		names.append(person.name.to_lower())
 		for key in ["role","goal","appearance"]:
-			if person.get(key) != CAST[id][key]:
+			var expected: String = CAST[id][key]
+			if s.has("story") and key != "appearance":
+				expected = s.story.sites[LOCAL.find_key(id)][key]
+			if person.get(key) != expected:
 				return false
 		if person.get("voice") not in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 			return false
@@ -69,7 +78,12 @@ static func valid(s: Dictionary) -> bool:
 				return false
 			if not _line(memory.get("ask"),160) or not _line(memory.get("reply"),320):
 				return false
-			if memory.get("topic") not in TOPICS or (memory.get("stage") not in Survey.ROUTES and memory.get("stage") not in Survey.FINALS):
+			if memory.get("topic") not in TOPICS:
+				return false
+			if s.has("story"):
+				if memory.get("stage") != "free":
+					return false
+			elif memory.get("stage") not in Survey.ROUTES and memory.get("stage") not in Survey.FINALS:
 				return false
 			var visits = memory.get("visits")
 			if typeof(visits) not in [TYPE_INT,TYPE_FLOAT] or visits <= 0 or visits != int(visits):
@@ -104,6 +118,8 @@ static func _topic(action: String) -> String:
 static func _advice(s: Dictionary, id: String, topic: String, quest: Dictionary, world: Dictionary) -> String:
 	if topic == "identity":
 		return "%s, %s. %s" % [s.residents[id].name,s.residents[id].role.to_lower(),s.residents[id].goal]
+	if s.has("story"):
+		return s.residents[id].goal
 	if topic == "survey":
 		if world.scraps == 4:
 			return "The guilds finally share the chart. Every pilot has a copy."
@@ -132,7 +148,7 @@ static func _scripted(person: Dictionary, pc: String, memory: Dictionary, score:
 	if score < 0:
 		return "Keep your distance, %s. %s" % [pc,advice]
 	if memory and memory.visits < world.visits:
-		return "Back across the water, %s? %s" % [pc,advice]
+		return ("Back across the water, %s? %s" if world.factions else "Back again, %s? %s") % [pc,advice]
 	if memory and memory.topic == topic and advice in memory.reply:
 		return "You asked about that before, %s. %s" % [pc,person.goal]
 	if memory or score > 0:
@@ -185,6 +201,10 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 		var facts := {"name":person.name,"role":person.role,"goal":person.goal,"visitor":pc,
 			"rapport":score,"place":world.name,"visible_sign":world.event,"visits":world.visits,
 			"crew":quest.alliance,"objective":quest.objective,"advice":advice}
+		if s.has("story"):
+			facts.situation = s.story.premise
+			facts.location = s.story.sites[s.world.id].description
+		facts.visitor_history = s.party[actor].get("bio","")
 		var proposal := await _dialogue(models,facts,memory,action)
 		if proposal:
 			response = proposal.line

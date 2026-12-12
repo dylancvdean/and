@@ -33,6 +33,7 @@ func run():
 	fields.hero.text = "Petra"
 	fields.role.select(1)
 	fields.pack.select(1)
+	app.menu.editor.select(1)
 	fields.difficulty.select(2)
 	fields.table.select(1)
 	app.menu.warning.text = ""

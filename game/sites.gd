@@ -1,0 +1,129 @@
+extends RefCounted
+
+const Grid = preload("res://game/board.gd")
+const KINDS = {
+	"cache":["Travel chest","search","A waxed canvas bundle rests under the lid."],
+	"shrine":["Offering stone","offer","A round hollow in the stone is just the size of a crystal."],
+	"fire":["Cold hearth","kindle","A blackened kettle stands over a ring of stones. Dry tinder lies underneath."],
+	"ruin":["Carved arch","decipher","Faint lettering follows the stones up to the keystone."],
+	"tree":["Fruit tree","gather","Tiny yellow fruits grow on the highest branches."],
+	"crystal":["Crystal vein","extract","One translucent shard is loose enough to pry free."],
+	"tent":["Trail camp","shelter","Someone has staked a windbreak beside a canvas tent."]
+}
+const DONE = {"cache":"Empty chest","shrine":"Awakened shrine","fire":"Campfire","ruin":"Translated arch","tree":"Picked tree","crystal":"Split vein","tent":"Rested camp"}
+const NUMBER = 16
+
+# Expand only fresh scenes. Existing boards retain their exact footprints.
+static func expand(scene: Dictionary, shape: int):
+	scene.shape = shape
+	var tiles := range(108,Grid.count(scene))
+	tiles.shuffle()
+	var reachable := Grid.distances(scene,56)
+	for tile in tiles:
+		if scene.rocks.size() >= 26:
+			break
+		if tile not in reachable:
+			continue
+		var after := Grid.distances(scene,56,[tile])
+		if after.size() == reachable.size()-1:
+			scene.rocks.append(tile)
+			reachable = after
+
+static func populate(scene:Dictionary,place:Dictionary):
+	if not scene.has("shape") or place.has("features"):
+		return
+	var available := Grid.distances(scene,56)
+	var tiles := available.keys().filter(func(t): return t >= 108 and t not in [scene.gate,scene.keeper,scene.relic])
+	tiles.shuffle()
+	var kinds := KINDS.keys() + KINDS.keys() + ["crystal","cache"]
+	kinds.shuffle()
+	var chosen := []
+	var spare := []
+	# Spread points of interest across distant branches.
+	for kind in kinds:
+		if not tiles:
+			tiles = spare
+			spare = []
+		if not tiles:
+			break
+		var tile: int = tiles.pop_back()
+		chosen.append({"kind":kind,"at":tile,"used":false})
+		var near := Grid.distances(scene,tile,[],3)
+		spare.append_array(tiles.filter(func(t): return t in near))
+		tiles = tiles.filter(func(t): return t not in near)
+	place.features = chosen
+
+static func valid(scene:Dictionary,place:Dictionary) -> bool:
+	if not scene.has("shape"):
+		return not place.has("features")
+	var items = place.get("features")
+	if not items is Array or items.size() != NUMBER:
+		return false
+	var reachable := Grid.distances(scene,56)
+	var used := [scene.keeper,scene.gate,scene.relic]
+	var kinds := KINDS.keys() + KINDS.keys() + ["crystal","cache"]
+	for item in items:
+		if not item is Dictionary or item.size()!=3 or item.get("kind") not in kinds or not item.get("used") is bool:
+			return false
+		if not Grid.cell(item.get("at"),Grid.count(scene)) or item.at < 108 or item.at in used or int(item.at) not in reachable:
+			return false
+		used.append(item.at)
+		kinds.erase(item.kind)
+	return true
+
+static func balance(s:Dictionary) -> int:
+	var total := 0
+	for place in s.world.places.values():
+		for item in place.get("features",[]):
+			if item.used:
+				total += {"shrine":-1,"crystal":1,"cache":1}.get(item.kind,0)
+	return total
+
+static func props(s:Dictionary) -> Array:
+	var result := []
+	for f in s.world.places[s.world.id].get("features",[]):
+		result.append({"id":"site_"+str(f.at),"at":f.at,"kind":f.kind,"lit":f.used,"asset":"",
+			"label":DONE[f.kind] if f.used else KINDS[f.kind][0]})
+	return result
+
+static func actions(s:Dictionary) -> Array:
+	var items := props(s)
+	for item in items:
+		item.ops = ["inspect"]
+		if not item.lit and (item.kind != "shrine" or balance(s)>0):
+			item.ops.push_front(KINDS[item.kind][1])
+	return items
+
+static func resolve(s:Dictionary,item:Dictionary,op:String) -> String:
+	for f in s.world.places[s.world.id].features:
+		if f.at != item.at:
+			continue
+		if op == "inspect":
+			return "You have already visited this spot. " + DONE[f.kind] + "." if f.used else KINDS[f.kind][2]
+		if f.used or op != KINDS[f.kind][1] or (f.kind == "shrine" and balance(s)<1):
+			return ""
+		f.used = true
+		match f.kind:
+			"cache","crystal":
+				return "You recover a crystal shard. A nearby offering stone might accept it."
+			"ruin":
+				var npc = s.residents[{"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}[s.world.id]]
+				return "A recent inscription bears %s’s mark. “%s”" % [npc.name,npc.goal]
+			"fire","tent","shrine","tree":
+				var amount := 0
+				for member in s.party.values():
+					if f.kind in ["shrine","fire"]:
+						var gain := mini(1,member.max_focus-member.focus)
+						member.focus += gain
+						amount += gain
+					else:
+						var gain := mini(4,member.max_hp-member.hp)
+						member.hp += gain
+						amount += gain
+				var effect := "The company recovers %d " % amount
+				if f.kind == "shrine":
+					return "The stone absorbs a shard. " + effect + "focus."
+				if f.kind == "fire":
+					return "The fire catches. " + effect + "focus."
+				return ("You share a meal of ripe fruit. " if f.kind == "tree" else "You sleep out of the wind. ") + effect + "HP."
+	return ""

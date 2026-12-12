@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Stories = preload("res://game/stories.gd")
+const Sites = preload("res://game/sites.gd")
 const Objects = preload("res://game/objects.gd")
 const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
@@ -20,6 +22,37 @@ var rng := RandomNumberGenerator.new()
 
 func _init(provider):
 	director = Director.new(provider)
+
+func begin_story(seed:Dictionary) -> Dictionary:
+	var story := await Stories.create(seed.title,seed.premise,seed.biome,director.models)
+	if not story:
+		return {}
+	var start: Dictionary = story.sites.court
+	var scene := Reach.layout(Reach.SAMPLE)
+	scene.name = start.name
+	Sites.expand(scene,randi_range(1,3))
+	var s := Reach.new_state(scene,story.premise + "\n\n" + start.name + " · " + start.description)
+	s.story = story
+	s.open = true
+	s.guide = "D&D 5e. " + story.title + ". " + story.premise + " Respect player choices. Follow consequences without imposing a quest or an ending."
+	s.notes = s.guide
+	return s
+
+static func form_party(s:Dictionary,group) -> bool:
+	if not group is Array or group.size() not in range(1,5) or s.party.size()!=1:
+		return false
+	for i in group.size():
+		var m = group[i]
+		if not m is Dictionary:
+			return false
+		for key in ["name","role","background","bio","appearance","voice"]:
+			if not m.get(key) is String:
+				return false
+		var id := "host" if i == 0 else "p" + str(i+1)
+		if not add_member(s,id,m.name,m.role,i>0) or not Party.customize(s.party[id],m.background,m.bio,m.appearance,m.voice):
+			return false
+		s.customized.append(id)
+	return true
 
 static func authored(path: String) -> Dictionary:
 	var pack := Content.load_pack(path)
@@ -80,7 +113,7 @@ static func upgrade(s: Dictionary) -> bool:
 			return false
 		if not court.has("rooms"):
 			court.rooms = layout.rooms
-	elif not court.has("shore"):
+	elif not court.has("shore") and not s.has("story"):
 		court.shore = "wreck"
 	if not s.has("survey") or not s.has("residents"):
 		if not valid(s,true):
@@ -100,6 +133,8 @@ static func valid(s, migrating := false) -> bool:
 	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
 		return false
 	if s.get("difficulty") not in PRESETS or not s.get("claims") is Dictionary or not s.get("customized") is Array:
+		return false
+	if s.has("story") and not Reach.text_ok(s.get("guide"),2000):
 		return false
 	if not Party.valid(s) or not World.valid(s) or not Rulings.valid(s):
 		return false
@@ -140,9 +175,15 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.survey = Survey.public_view(s)
 	data.props.append_array(data.survey.props)
 	data.props.append_array(Objects.shoreline(s.scene))
+	data.props.append_array(Sites.props(s))
+	if s.has("story"):
+		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome}
 	data.interactions = Objects.available(s)
 	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	data.shared = []
+	var shards := Sites.balance(s)
+	if shards:
+		data.shared.append({"name":"Crystal shards × %d" % shards,"use":"","command":""})
 	var held: Array = s.inventory if s.world.id == "court" else s.world.places.court.away.inventory
 	if held:
 		data.shared.append({"name":"Tide pearl","use":"Fit pearl into gate","command":"/use gate open" if not s.open else ""})
@@ -325,7 +366,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 				tools["walk_to_" + prop.label.to_snake_case()] = prop.at
 			for key in public.world.exits:
 				tools["walk_to_" + key] = public.world.exits[key]
-			if public.world.id == "court":
+			if public.world.id == "court" and not s.has("story"):
 				tools.walk_to_keeper = s.scene.keeper
 				tools.walk_to_gate = s.scene.gate
 				if not s.open and not s.inventory:
@@ -349,7 +390,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		else:
 			if s.combat and op != "ask":
 				return {}
-			if World.public_view(s).id != "court" and op in ["open","talk","take"]:
+			if (s.has("story") or World.public_view(s).id != "court") and op in ["open","talk","take"]:
 				op = "ask"
 			var resolved := game.resolve(s,op,rng.randi_range(1,20),null,PRESETS[s.difficulty])
 			if resolved.is_empty():
@@ -405,7 +446,7 @@ Choices: %s
 Scene: %s
 Combat: %s
 Distance: %d, range: %d
-Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name, JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
+Recent events: %s""" % [JSON.stringify(pc), choices, World.public_view(s).name + " " + s.get("guide",""), JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
 		if proposal.get("op") in choices:
 			op = proposal.op
 		if Reach.text_ok(proposal.get("say"),200):

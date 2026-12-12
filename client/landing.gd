@@ -1,6 +1,8 @@
 extends Control
 
 signal launch(options: PackedStringArray)
+const Composer = preload("res://client/composer.gd")
+var editor: Composer
 const Dashboard = preload("res://client/dashboard.gd")
 const Store = preload("res://engine/store.gd")
 const CREAM = Color("fff0d3")
@@ -75,11 +77,12 @@ func open(which: String):
 		child.queue_free()
 	controls.clear()
 	page = which
-	label("L A N T E R N     R E A C H",48,15,GOLD)
+	queue_redraw()
+	label("T A B L E T O P     R P G",48,15,GOLD)
 	if page == "home":
-		label("Lantern",130,64,CREAM)
-		label("Reach",202,64,CREAM)
-		label("A tabletop adventure in a drowned valley",301,18,MUTED)
+		label("Campaign",130,64,CREAM)
+		label("Library",202,64,CREAM)
+		label("Choose a world or write your own.",301,18,MUTED)
 		button("New campaign",LEFT,390,436,open.bind("new"),true)
 		button("Resume campaign",LEFT,454,436,open.bind("resume"))
 		button("Join a host",LEFT,518,436,open.bind("join"))
@@ -114,9 +117,11 @@ func open(which: String):
 		label("Role",266,16,MUTED,302)
 		input("hero","Rowan",LEFT,300,234,32)
 		choice("role",["Guardian","Mage","Healer"],302,300,190)
-		label("Opening",358)
+		label("Campaign",358)
 		label("Difficulty",358,16,MUTED,302)
-		choice("pack",["Generated court" if live else "The Salt Steps","Harbor of Moths"],LEFT,392,234)
+		var templates := Composer.CLASSICS + Composer.Stories.TEMPLATES
+		var selector := choice("pack",templates.map(func(row): return row.title) + ["Start from scratch"],LEFT,392,234)
+		selector.select(2)
 		choice("difficulty",["Standard","Story","Perilous"],302,392,190)
 	else:
 		saves = catalogue()
@@ -137,8 +142,10 @@ func open(which: String):
 	narration.select(1 if live else 0)
 	narration.set_item_disabled(1,not live)
 	if which == "new":
-		narration.item_selected.connect(func(index):
-			controls.pack.set_item_text(0,"Generated court" if index == 1 else "The Salt Steps"))
+		editor = Composer.new()
+		fields.add_child(editor)
+		editor.build(controls,live)
+	queue_redraw()
 	label("Only the host runs inference." if live else "Use ./play.sh to enable live narration.",610,15)
 
 func fresh_slot() -> String:
@@ -165,7 +172,10 @@ func catalogue() -> Array:
 		var parent := ""
 		if origin is Dictionary and origin.get("slot") is String:
 			parent = "From %s   ·   Turn %s" % [origin.slot,str(origin.get("turn","?"))]
-		items.append({"slot":file.get_basename(),"site":s.scene.name,"turn":int(s.turn),
+		var location: String = s.scene.name
+		if s.get("story") is Dictionary and s.story.get("title") is String:
+			location = s.story.title + "  ·  " + location
+		items.append({"slot":file.get_basename(),"site":location,"turn":int(s.turn),
 			"date":FileAccess.get_modified_time(path),"difficulty":str(s.get("difficulty","standard")),
 			"parent":parent,"combat":s.get("combat",{}) is Dictionary and not s.get("combat",{}).is_empty()})
 	items.sort_custom(func(a,b): return a.date > b.date)
@@ -201,8 +211,24 @@ func start():
 				warning.text = "Choose a different character name."
 				return
 			options.append_array(["--new","--slot="+slot,"--hero="+hero,"--role="+controls.role.text,"--difficulty="+controls.difficulty.text.to_lower()])
-			if controls.pack.selected == 1:
-				options.append("--pack=res://content/harbor.xml")
+			if editor.drafting:
+				return
+			var group := editor.lineup()
+			if not group:
+				editor.tabs(true)
+				warning.text = "Give everyone a unique name and limit each backstory to 240 characters."
+				return
+			options.append("--lineup="+JSON.stringify(group))
+			if editor.classic():
+				if controls.pack.selected == 1:
+					options.append("--pack=res://content/harbor.xml")
+			else:
+				var seed := editor.values()
+				if not seed.premise or seed.premise.length()>1200:
+					editor.tabs(false)
+					warning.text = "Write or accept a premise of 1–1200 characters."
+					return
+				options.append("--story="+JSON.stringify(seed))
 		elif page == "resume" and saves:
 			options.append_array(["--resume-slot","--slot="+saves[controls.save.selected].slot])
 		else:
@@ -222,6 +248,9 @@ func _unhandled_input(event):
 
 func _draw():
 	draw_rect(Rect2(0,0,1280,800),Color("10252c"))
+	if page == "new":
+		draw_rect(Rect2(548,0,732,800),Color("112f35"))
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 774
 	for y in 480:

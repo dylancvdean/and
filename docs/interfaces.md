@@ -6,7 +6,7 @@ A first-slice v1 save migrates to v2 with its existing layout, pearl, journal an
 
 * **Client intentions** carry free text up to 500 characters, a selected landmark, a tile or −1, and the last seen turn. The server obtains the actor from its seat map. Profile credentials are random, stored locally and hashed in the campaign. They only provide continuity over a trusted connection.
 * **Projection** includes the active scene, party sheets, visible marks, current turn, legal actions, recent journal, summary and known exits. Hidden scenes, private notes, seat claims, offscreen narratives and content class definitions stay on the server.
-* **Layout** in this game has a name, three distinct landmark tile IDs (keeper, relic, gate) and up to twelve blocked cells. The original 64 row-major cells use staggered hex geometry with odd rows offset east. Spawn 56 stays clear. Additional spans in game/board.gd extend the default court through tile 107. XML v1 keeps its original footprint. A derived room index prevents extra hex edges from bypassing authored doors. The general [XML content schema](content.md) supports additional roles and larger grids.
+* **Layout** in this game has a name, three distinct landmark tile IDs (keeper, relic, gate) and up to twelve blocked cells on unshaped maps. The original 64 row-major cells use staggered hex geometry with odd rows offset east. Spawn 56 stays clear. The original waterfront extends through tile 107. New maps select one of three additional sets of spans in game/board.gd with 309, 318 or 330 cells and a limit of 48 blocked tiles. XML v1 keeps its original footprint. A derived room index prevents extra hex edges from bypassing authored doors. The general [XML content schema](content.md) supports additional roles and larger grids.
 * **Turn processing** in game/expedition.gd copies the input, invokes a bounded operation, then returns state and path. Movement uses the grid directly. Combat advances by initiative. Party.resolve accepts only operations returned by Party.actions and uses an injected random number generator. The host limits consecutive companion actions before returning control to avoid an unbounded inference loop.
 * **Travel** preserves the whole group. [World state](world.md) holds reciprocal reservations, inactive layouts, last-departure turns, per-location flags and private events. Discoveries persist independently of narration.
 * **Narrative** uses generate(chat, prompt) and structured(prompt) on the configured provider. A rejected operation leaves the save unchanged. A narration failure after a valid ruling can leave a mechanical result in the journal with a notice. Rapport ranges from −3 to +3. A successful attempt can add one small mark at the actor's walkable location, up to eight per site. Once committed, the player can inspect it. Model text cannot grant XP, set HP, execute code or replace a scene.
@@ -41,3 +41,17 @@ The default court gains the shoreline on upgrade. The saved `scene.shore` field 
 ## Movement presentation
 
 A committed movement sends the path and the public party ID in `snapshot.mover` to each viewer. Clients with the matching start position animate that member over the previous snapshot, then present the new scene, inventory, journal and speech together on arrival. Further snapshots wait in order. The view emits `settled` when playback drains. Initial loads, reconnects without a matching start position and actions at the current tile display immediately. Animation never delays the host's commit.
+
+## Expanded campaigns
+
+New free-exploration saves store a validated `story` with a title, premise, biome and four site descriptions. The public snapshot exposes only title, premise and biome in `story`. Other site details are supplied as the party explores. For save compatibility the four keys remain court, quay, archive and fen. The sandbox graph connects the starting site directly to all three neighbors. Campaigns without a story retain the ferry rules.
+
+The launcher passes a JSON seed as `--story` and a JSON array as `--lineup` with `--new`. The host validates roles, backgrounds, names, coat colors, voice profiles and backstories. It constructs the character sheets itself. A dedicated server can start a new open campaign with the same public seed.
+
+```sh
+./play.sh --server --slot=orchard --story='{"title":"The Orchard","premise":"At sunset the trees trade places.","biome":"frost"}'
+```
+
+Each expanded map persists its outline index in `scene.shape`, obstacle positions in `scene.rocks` and 16 records in `world.places[id].features`. Each record has a kind, tile and used flag. Inspecting leaves that flag unchanged. Crystal balance is derived from opened caches, extracted crystals and activated shrines across all visited sites. The host checks reachability, duplicate placements, item counts and a nonnegative balance.
+
+Run `tests/new_game.gd` as a Godot script to check the editor, travel, shared discoveries, party sheets, dialogue and serialization. Add `-- --live` with the model endpoints running to include the raw draft and instruction model.

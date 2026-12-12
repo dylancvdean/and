@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
 const World = preload("res://game/world.gd")
 
 # A dispatch lost in the fen. Each action is a single-use transition. Pilot
@@ -48,7 +48,7 @@ static func _place(s: Dictionary, id: String) -> Dictionary:
 	var fallback := -1
 	# Place in the open interior where possible, then try the board edges.
 	for tile in [42,20,27,29,35,44,21,34,25,37,11,51] + range(64):
-		if tile == 56 or tile in used or Grid.route(56,tile,scene.rocks).is_empty():
+		if tile == 56 or tile in used or Grid.path(scene,56,tile).is_empty():
 			continue
 		if tile not in crew:
 			return {"at":tile}
@@ -66,7 +66,7 @@ static func initialize(s: Dictionary) -> void:
 		return
 	for id in s.world.places:
 		if id not in s.survey.props:
-			s.survey.props[id] = _place(s,id)
+			s.survey.props[id] = {"at":-1} if s.has("story") else _place(s,id)
 
 static func _options(stage: String, history: Array) -> Dictionary:
 	if stage in FINALS:
@@ -100,12 +100,16 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	for id in s.world.places:
 		var prop = quest.props.get(id)
+		if s.has("story"):
+			if prop != {"at":-1} or quest.history:
+				return false
+			continue
 		if not prop is Dictionary or prop.size() != 1 or not Grid.cell(prop.get("at")):
 			return false
 		var tile := int(prop.at)
 		if tile != 56 and tile in _reserved(s,id):
 			return false
-		if Grid.route(56,tile,_site_scene(s,id).rocks).is_empty():
+		if Grid.path(_site_scene(s,id),56,tile).is_empty():
 			return false
 	return true
 
@@ -155,6 +159,8 @@ static func _objective(s: Dictionary, stage: String, history: Array) -> String:
 	return ""
 
 static func public_view(s: Dictionary) -> Dictionary:
+	if s.has("story"):
+		return {"stage":"free","ending":"","alliance":"","props":[],"objective":"Choose a path or describe what you do."}
 	var history: Array = s.survey.history
 	var stage := _stage(history,s.world.places)
 	var site: String = s.world.id
@@ -171,7 +177,7 @@ static func public_view(s: Dictionary) -> Dictionary:
 		"objective":objective,"props":props}
 
 static func actions(s: Dictionary, at: int) -> Array:
-	if s.combat or s.survey.props[s.world.id].at != at:
+	if s.has("story") or s.combat or s.survey.props[s.world.id].at != at:
 		return []
 	var history: Array = s.survey.history
 	var stage := _stage(history,s.world.places)

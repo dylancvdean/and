@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Sites = preload("res://game/sites.gd")
 const Content = preload("res://engine/content.gd")
 const Grid = preload("res://game/board.gd")
 const Survey = preload("res://game/survey.gd")
@@ -17,7 +18,8 @@ static func available(s: Dictionary) -> Array:
 	var items := []
 	if s.combat:
 		return items
-	if s.world.id == "court":
+	items.append_array(Sites.actions(s))
+	if s.world.id == "court" and not s.has("story"):
 		if not s.open and not s.inventory:
 			items.append({"id":"pearl","label":"Pearl","at":s.scene.relic,"ops":["take","inspect"]})
 		var gate := ["inspect"] if s.open else ["open","inspect"]
@@ -45,6 +47,8 @@ static func available(s: Dictionary) -> Array:
 	return items
 
 static func resolve(s: Dictionary, item: Dictionary, op: String) -> String:
+	if item.id.begins_with("site_"):
+		return Sites.resolve(s,item,op)
 	if item.id.begins_with("pack_"):
 		return Content.interact(s.pack,s.at,op)
 	if item.id.begins_with("courier_"):
@@ -87,6 +91,8 @@ static func intent(s: Dictionary, text: String) -> String:
 		phrase = "rig winch"
 	for item in available(s):
 		var names := [item.label.to_lower(),item.id]
+		if item.has("kind"):
+			names.append(item.kind)
 		if item.id == "pack_beacon":
 			names.append("lamp")
 		for op in item.ops:

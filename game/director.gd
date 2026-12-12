@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Sites = preload("res://game/sites.gd")
 const Reach = preload("res://game/reach.gd")
 const Survey = preload("res://game/survey.gd")
 const Residents = preload("res://game/residents.gd")
@@ -10,7 +11,9 @@ func _init(provider):
 
 func begin(guide := Reach.NOTES) -> Dictionary:
 	if not models:
-		return Reach.new_state(Reach.layout(Reach.SAMPLE), Reach.OPENING)
+		var sample := Reach.layout(Reach.SAMPLE)
+		Sites.expand(sample,1)
+		return Reach.new_state(sample, Reach.OPENING)
 	var intro = await models.generate(false, "DM notes: " + guide + """
 The keeper stands on the stones. The loose pearl rests far from the locked gate. A wreck lies west of the court and an old winch sits on the eastern pier. The tide is rising.
 
@@ -30,6 +33,7 @@ Opening: %s""" % [options([17,18,19,25,26,33]), options([1,2,3,4,5,6]),
 			options([29,30,37,38,44,45]), options([9,11,13,16,21,23,27,32,35,39,42,46,50,52,54],8), intro])
 		var scene := Reach.layout(obj)
 		if not scene.is_empty() and obj.size() == 5:
+			Sites.expand(scene,randi_range(1,3))
 			return Reach.new_state(scene, intro)
 	return {}
 
@@ -48,15 +52,21 @@ func interpret(s, action, target, choices := []) -> String:
 			return action.to_lower()
 		if speaking:
 			return "talk"
+		if s.has("story"):
+			return "ask" if action.ends_with("?") else "attempt"
 		return Reach.scripted(action, target)
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
-	if s.has("survey"):
+	if s.has("story"):
+		context.setting = s.story.premise
+		context.place = s.story.sites[s.world.id].description
+	elif s.has("survey"):
 		context.courier = Survey.public_view(s)
 	if speaking:
 		context.speaker = s.residents[Residents.LOCAL[s.world.id]].name
 	context.journal = context.journal.slice(-3)
-	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), take (obtain pearl), open (any attempt to release the gate), ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
+	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
+	var proposal = await models.structured("""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context) + "\nSelection: " + target + "\nPlayer: " + action)
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
@@ -81,17 +91,23 @@ static func is_narration(s: Dictionary, prose: String) -> bool:
 func narrate(s, action, result) -> String:
 	if not models:
 		if result == "No mechanical change.":
+			if s.has("story"):
+				return s.story.sites[s.world.id].description
 			if s.has("world") and s.world.id != "court":
 				return "Search this area for a survey scrap or take a marked exit."
 			return "The keeper knows the gate’s secret. Try “talk to keeper”, “take pearl” or “open gate”."
 		return ""
 	var transcript := "\n".join(s.journal.slice(-5))
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
+	if s.has("story"):
+		facts = "Here: " + JSON.stringify(s.story.sites[s.world.id]) + ". Shards held: " + str(Sites.balance(s))
+	for pc in s.get("party",{}).values():
+		facts += "\nParty member: %s, %s. %s %s" % [pc.name,pc.role,pc.get("background",""),pc.get("bio","")]
 	if s.scene.has("shore"):
 		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
 	if s.has("world"):
 		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty
-	if s.has("survey"):
+	if s.has("survey") and not s.has("story"):
 		var courier := Survey.public_view(s)
 		facts += "\nCourier objective: " + courier.objective
 		if courier.alliance:
@@ -100,20 +116,22 @@ func narrate(s, action, result) -> String:
 		facts += "\nEncounter: %s, %d HP. Round %d." % [s.combat.name,s.combat.hp,s.combat.round]
 	# Private events and host notes can only affect public text via explicitly
 	# approved facts. The public transcript uses a separately editable guide.
-	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts + "\nEarlier: " + s.get("summary","") + """
-Session transcript
+	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts + "\nEarlier: " + s.get("summary","") + "\nSession transcript"
+	if not s.has("story"):
+		prompt += """
 Player: I wet my fingers in the shallows.
 Table: The water is cold.
 DM: Your fingertips sting. A tiny silver fish darts between them and vanishes under a stone.
 
-DM: """ + transcript + "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
+DM: """
+	prompt += "\n" + transcript + "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
 	for attempt in 2:
 		var prose = await models.generate(false, prompt)
 		prose = prose.split("\n")[0].strip_edges()
 		if not is_narration(s,prose):
 			prompt += " " + result + " "
 			continue
-		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or gate state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
+		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or world state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
 """ + facts + "\nRuling: " + result + "\nNarration: " + prose)
 		if review.get("verdict") == "accept":
 			return prose

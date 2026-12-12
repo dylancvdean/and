@@ -22,7 +22,18 @@ const STATS = {
 		"skills":["medicine","insight"], "saves":["wis","cha"], "primary":"wis"}
 }
 const PALETTE = ["5bccbf", "ed9785", "94baef", "f3cf68", "ac9af2", "afd77f"]
+const BACKGROUNDS = {
+	"Scout":"perception", "Diplomat":"persuasion", "Performer":"performance",
+	"Historian":"history", "Courier":"acrobatics", "Naturalist":"nature"
+}
+const VOICES = ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]
 const CHARM = "Tide charm"
+const STORY_CHARM = "Ward charm"
+const STORY_FOES = {
+	"grove":{"court":"Thorn fox","quay":"Briar sentry","archive":"Stone watcher","fen":"Night adder","echo":"Shade moth"},
+	"ember":{"court":"Ash hound","quay":"Cinder prowler","archive":"Bronze sentinel","fen":"Red scorpion","echo":"Coal sprite"},
+	"frost":{"court":"Rime wolf","quay":"Glacier lynx","archive":"Ice warden","fen":"Winter viper","echo":"Snow owl"}
+}
 const TONIC = "Tonic"
 const ENCOUNTERS = {
 	"court": {"name":"Mist wisp", "hp":9, "ac":12, "die":4, "dex":1},
@@ -33,12 +44,20 @@ const ENCOUNTERS = {
 const DIFFICULTY = {"story":-2, "standard":0, "perilous":2}
 
 static func _foe(s: Dictionary, id := "") -> Dictionary:
-	if id == ECHO or (id.is_empty() and focus(s) == ECHO):
-		return ECHO_STATS
 	var world = s.get("world", {})
 	if not world is Dictionary:
 		return ENCOUNTERS.court
-	return ENCOUNTERS.get(world.get("id", "court"), ENCOUNTERS.court)
+	var echo := id == ECHO or (id.is_empty() and focus(s) == ECHO)
+	var site = world.get("id","court")
+	var stats: Dictionary = ECHO_STATS if echo else ENCOUNTERS.get(site, ENCOUNTERS.court)
+	if not s.has("story"):
+		return stats
+	var biome = s.story.get("biome") if s.story is Dictionary else null
+	var names: Dictionary = STORY_FOES.get(biome,STORY_FOES.grove)
+	return stats.merged({"name":names.echo if echo else names.get(site,"Hunter")},true)
+
+static func _charm(s: Dictionary) -> String:
+	return STORY_CHARM if s.has("story") else CHARM
 
 static func _multiple(s: Dictionary) -> bool:
 	return s.get("world") is Dictionary and s.world.get("id") in ["archive", "fen"]
@@ -61,10 +80,37 @@ static func create(name: String, role: String, ai: bool) -> Dictionary:
 	_add_sheet(member)
 	return member
 
+static func _trained(role: String, background: String) -> Array:
+	var skills: Array = STATS[role].skills.duplicate()
+	if background in BACKGROUNDS:
+		skills.append(BACKGROUNDS[background])
+	return skills
+
+static func _bio_ok(text) -> bool:
+	if not text is String or text.length() > 240 or "<|" in text or "|>" in text:
+		return false
+	for c in text:
+		if c.unicode_at(0) < 32:
+			return false
+	return true
+
+static func customize(member: Dictionary, background: String, bio: String, appearance: String, voice: String) -> bool:
+	if member.get("role") not in ROLES or (background != "" and background not in BACKGROUNDS):
+		return false
+	var color := appearance.trim_prefix("#").to_lower()
+	if color.length() != 6 or not color.is_valid_html_color() or voice not in VOICES or not _bio_ok(bio):
+		return false
+	member.background = background
+	member.bio = bio.strip_edges()
+	member.skills = _trained(member.role,background)
+	member.appearance = color
+	member.voice = voice
+	return true
+
 static func _add_sheet(member: Dictionary):
 	var stats: Dictionary = STATS[member.role]
 	member.abilities = Character.scores(stats.array, stats.boosts)
-	member.skills = stats.skills.duplicate()
+	member.skills = _trained(member.role,member.get("background","") if member.get("background") is String else "")
 	member.saves = stats.saves.duplicate()
 	member.hit_dice = member.level
 	member.max_slots = Character.slots(member.level, member.role != "Guardian")
@@ -94,7 +140,7 @@ static func _needs_rest(p: Dictionary) -> bool:
 	return p.hp < p.max_hp or p.focus < p.max_focus or p.hit_dice < p.level or p.slots < p.max_slots or not p.conditions.is_empty()
 
 static func armor(member: Dictionary) -> int:
-	return STATS[member.role].ac + (1 if CHARM in member.equipment else 0)
+	return STATS[member.role].ac + (1 if CHARM in member.equipment or STORY_CHARM in member.equipment else 0)
 
 static func current(s: Dictionary) -> String:
 	return "" if s.combat.is_empty() else s.combat.order[int(s.combat.index)]
@@ -149,11 +195,16 @@ static func _path(s: Dictionary, actor: String, tile: int) -> Array:
 	return path if path.size() - 1 <= s.combat.remaining else []
 
 static func reachable(s: Dictionary, actor: String) -> Array:
-	var tiles := []
-	if s.combat and current(s) == actor and s.combat.remaining > 0:
-		for tile in Grid.count(s.scene):
-			if _path(s, actor, tile):
-				tiles.append(tile)
+	if not s.combat or current(s) != actor or s.combat.remaining <= 0:
+		return []
+	var blocked := [int(s.combat.at)]
+	if s.combat.other:
+		blocked.append(int(s.combat.other.at))
+	var distances := Grid.distances(s.scene,s.party[actor].at,blocked,s.combat.remaining)
+	for ally in s.party.values():
+		distances.erase(int(ally.at))
+	var tiles := distances.keys()
+	tiles.sort()
 	return tiles
 
 static func move(s: Dictionary, actor: String, tile: int) -> Dictionary:
@@ -185,8 +236,9 @@ static func _approach(s: Dictionary, actor: String) -> int:
 	# between this actor and the foe. Prefer the closest legal endpoint.
 	var best := -1
 	var gap := path.size() - 1
+	var distances := Grid.distances(s.scene,s.combat.at)
 	for tile in reachable(s,actor):
-		var candidate := Grid.path(s.scene,tile,s.combat.at).size() - 1
+		var candidate: int = distances.get(tile,-1)
 		if candidate > 0 and candidate < gap:
 			gap = candidate
 			best = tile
@@ -204,9 +256,9 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append("short_rest")
 		if s.party.values().any(_needs_rest):
 			ops.append("rest")
-		if CHARM in member.equipment:
+		if _charm(s) in member.equipment:
 			ops.append("unequip")
-		elif CHARM in member.inventory:
+		elif _charm(s) in member.inventory:
 			ops.append("equip")
 	else:
 		if current(s) != actor:
@@ -252,20 +304,20 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			var gained := Character.short_rest(member, STATS[member.role].die, rng)
 			return "%s spends one Hit Die during a short rest and recovers %d HP." % [member.name, gained]
 		"equip":
-			member.inventory.erase(CHARM)
-			member.equipment.append(CHARM)
-			return "%s equips the tide charm (+1 AC)." % member.name
+			member.inventory.erase(_charm(s))
+			member.equipment.append(_charm(s))
+			return "%s equips the %s (+1 AC)." % [member.name,_charm(s).to_lower()]
 		"unequip":
-			member.equipment.erase(CHARM)
-			member.inventory.append(CHARM)
-			return "%s puts the tide charm away." % member.name
+			member.equipment.erase(_charm(s))
+			member.inventory.append(_charm(s))
+			return "%s puts the %s away." % [member.name,_charm(s).to_lower()]
 		"potion":
 			member.inventory.erase(TONIC)
 			var recovered := _heal(member, Rules.roll(rng, 2, 4) + 2)
 			log.append("%s drinks a tonic and recovers %d HP." % [member.name, recovered])
 		"flee":
 			_end(s)
-			return "The party escapes into the mist."
+			return "The party retreats." if s.has("story") else "The party escapes into the mist."
 		"advance":
 			var step := move(s,actor,_approach(s,actor))
 			log.append("%s advances to tile %d." % [member.name,step.path.back()])
@@ -286,7 +338,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			log.append("%s calls down starlight on %s for %d damage." % [member.name, s.combat.name, damage])
 		"guard":
 			s.combat.guards.append(actor)
-			log.append("%s guards against the next wave." % member.name)
+			log.append("%s guards against the next attack." % member.name)
 		"burst":
 			member.focus -= 1
 			var save := Rules.check(Rules.roll(rng, 1, 20), _foe(s).dex, 13)
@@ -307,7 +359,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				if id in s.party:
 					_heal(s.party[id], Rules.roll(rng, 1, 6) + 1)
 			s.combat.guards.append(actor)
-			log.append("%s rallies the party, restoring health and drawing the next wave." % member.name)
+			log.append("%s rallies the party, restoring health and drawing the next attack." % member.name)
 	if not s.combat.is_empty():
 		if s.combat.hp <= 0 and s.combat.other:
 			# Remove the defeated creature from initiative. Re-find the acting
@@ -320,7 +372,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			s.combat.other = {}
 		if s.combat.hp <= 0:
 			_award(s)
-			log.append("The mist clears. Each ally gains 300 XP, a tonic and a tide charm.")
+			log.append("Each ally gains 300 XP, a tonic and a %s." % _charm(s).to_lower())
 		else:
 			_advance(s, rng, log)
 	return " ".join(log)
@@ -364,7 +416,7 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 		var tile := _spawn(s,spawn)
 		if tile >= 0:
 			var health := _foe_hp(s,ECHO)
-			other = {"id":ECHO, "name":ECHO_STATS.name, "hp":health, "max_hp":health, "at":tile}
+			other = {"id":ECHO, "name":_foe(s,ECHO).name, "hp":health, "max_hp":health, "at":tile}
 			initiative[ECHO] = Rules.roll(rng,1,20) + ECHO_STATS.dex
 	s.combat = {"id":FOE, "name": foe.name, "hp": hp, "max_hp": hp, "other":other,
 		"at": spawn, "round": 1, "order": _order(initiative),
@@ -379,6 +431,25 @@ static func _spawn(s: Dictionary, reserved := -1) -> int:
 	var used := [s.scene.keeper, s.scene.gate, s.scene.relic, reserved]
 	for p in s.party.values():
 		used.append(p.at)
+	if s.scene.has("shape"):
+		# Start close enough to engage even when the party has explored a
+		# distant branch. Reverse candidate order to spread paired encounters.
+		var distances := Grid.distances(s.scene,s.get("at",56))
+		var tiles := distances.keys()
+		tiles.sort()
+		if reserved >= 0:
+			tiles.reverse()
+		var candidate := -1
+		var cost := 9999
+		for tile in tiles:
+			if tile in used:
+				continue
+			var distance_cost := absi(distances[tile]-7)
+			if distance_cost < cost:
+				candidate = tile
+				cost = distance_cost
+		if candidate != -1:
+			return candidate
 	for i in Grid.SIZE * Grid.SIZE:
 		var tile := i if reserved < 0 else i + Grid.SIZE - 1 - 2 * (i % Grid.SIZE)
 		if tile not in used and not Grid.path(s.scene,56,tile).is_empty():
@@ -400,7 +471,7 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 			_wave(s, id, rng, log)
 			if s.party.values().all(func(p): return p.hp == 0):
 				_end(s)
-				log.append("The tide washes the party ashore. Rest before trying again.")
+				log.append("The party falls back to safety. Rest before trying again.")
 				return
 		elif s.party[id].hp > 0:
 			fight.guards.erase(id)
@@ -450,7 +521,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 		hit.damage = floori(hit.damage / 2.0)
 		victim.conditions.erase("Warded")
 	_apply_hit(unit, victim, hit, log)
-	if hit.damage > 0 and unit.name == ENCOUNTERS.fen.name and "Poisoned" not in victim.conditions:
+	if hit.damage > 0 and foe_id == FOE and s.get("world",{}).get("id") == "fen" and "Poisoned" not in victim.conditions:
 		var save := Character.save(victim, "con", 12, rng)
 		if not save.success:
 			victim.conditions.append("Poisoned")
@@ -477,7 +548,7 @@ static func _award(s: Dictionary):
 		p.hp = p.max_hp
 		p.focus = p.max_focus
 		p.inventory.append(TONIC)
-		p.inventory.append(CHARM)
+		p.inventory.append(_charm(s))
 	_end(s)
 
 static func _end(s: Dictionary):
@@ -493,7 +564,7 @@ static func _number(value, lower: int, upper: int) -> bool:
 	# Godot decodes JSON numbers as floats.
 	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and lower <= value and value <= upper and int(value) == value
 
-static func _valid_member(p, fighting: bool, limit: int) -> bool:
+static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	if not p is Dictionary or not _text(p.get("name"), 32) or not p.get("ai") is bool:
 		return false
 	if p.get("role") not in ROLES or not Grid.cell(p.get("at"),limit):
@@ -512,7 +583,12 @@ static func _valid_member(p, fighting: bool, limit: int) -> bool:
 	for ability in expected:
 		if p.abilities.get(ability) != expected[ability]:
 			return false
-	if p.get("skills") != stats.skills or p.get("saves") != stats.saves:
+	var background = p.get("background","")
+	if background != "" and background not in BACKGROUNDS:
+		return false
+	if not _bio_ok(p.get("bio","")) or (p.has("background") and p.voice not in VOICES):
+		return false
+	if p.get("skills") != _trained(p.role,background) or p.get("saves") != stats.saves:
 		return false
 	var slots := Character.slots(level, p.role != "Guardian")
 	if p.get("max_slots") != slots or not _number(p.get("slots"), 0, slots) or not _number(p.get("hit_dice"), 0, level):
@@ -527,12 +603,12 @@ static func _valid_member(p, fighting: bool, limit: int) -> bool:
 		return false
 	if not _number(p.get("hp"), 0 if fighting else 1, max_hp) or not _number(p.get("focus"), 0, level + 1):
 		return false
-	if not p.get("inventory") is Array or not p.get("equipment") in [[], [CHARM]]:
+	if not p.get("inventory") is Array or not p.get("equipment") in [[], [charm]]:
 		return false
-	if not p.inventory.all(func(item): return item in [TONIC, CHARM]):
+	if not p.inventory.all(func(item): return item in [TONIC, charm]):
 		return false
 	var wins := int(p.xp / 300)
-	return p.inventory.count(CHARM) + p.equipment.size() <= wins and p.inventory.count(TONIC) <= wins + 1
+	return p.inventory.count(charm) + p.equipment.size() <= wins and p.inventory.count(TONIC) <= wins + 1
 
 static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var id = unit.get("id")
@@ -555,7 +631,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	var fight: Dictionary = s.combat
 	for id in s.party:
-		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty(),Grid.count(s.get("scene",{}))):
+		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty(),Grid.count(s.get("scene",{})),_charm(s)):
 			return false
 	if fight.is_empty():
 		return true
@@ -565,7 +641,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	if not _number(fight.get("remaining"), 0, SPEED):
 		return false
-	if not s.scene.rocks.all(func(tile): return Grid.cell(tile)):
+	if not s.scene.rocks.all(func(tile): return Grid.cell(tile,Grid.count(s.scene))):
 		return false
 	if not _valid_foe(s,fight):
 		return false

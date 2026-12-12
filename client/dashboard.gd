@@ -152,6 +152,10 @@ func party():
 		body.add_child(HSeparator.new())
 		var suffix := "  ·  You" if id == actor else ("  ·  AI" if m.ai else "")
 		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20)
+		if m.get("background",""):
+			note(m.background,GOLD)
+		if m.get("bio",""):
+			note(m.bio,WHITE,15)
 		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus])
 		if m.has("abilities"):
 			var scores := []
@@ -174,9 +178,16 @@ func party():
 
 func region():
 	var world = snapshot.world
+	var story: Dictionary = snapshot.get("story",{})
 	note(world.name,GOLD,22)
-	note(world.premise)
-	note("Survey scraps   %d/4    •    Difficulty   %s" % [world.get("scraps",0),snapshot.get("difficulty","standard").capitalize()],SEA)
+	var difficulty: String = snapshot.get("difficulty","standard").capitalize()
+	if story:
+		note(story.title,SEA,18)
+		note(story.premise)
+		note("%s    •    Difficulty   %s" % [story.biome.capitalize(),difficulty],SEA)
+	else:
+		note(world.premise)
+		note("Survey scraps   %d/4    •    Difficulty   %s" % [world.get("scraps",0),difficulty],SEA)
 	if snapshot.get("npcs",[]):
 		note("PEOPLE HERE",GOLD,14)
 		for npc in snapshot.npcs:
@@ -187,7 +198,7 @@ func region():
 				action(line,"Talk",submit.bind("/talk " + npc.id)).disabled = not snapshot.combat.is_empty()
 			else:
 				action(line,"Approach",approach.bind(npc.at)).disabled = not snapshot.combat.is_empty()
-	elif snapshot.has("rapport"):
+	elif not story and snapshot.has("rapport"):
 		note("Keeper rapport   %+d" % snapshot.rapport,SEA)
 	if snapshot.get("summary",""):
 		note("CAMPAIGN JOURNAL",GOLD,14)
@@ -200,16 +211,26 @@ func region():
 		var tile := int(world.exits[destination])
 		var route := row()
 		note(world.destinations[destination],WHITE,17,route)
-		if world.id=="court" and not snapshot.open:
+		if not story and world.id=="court" and not snapshot.open:
 			note("Open the tide gate first.",GOLD,15,route)
 		elif tile == snapshot.at:
 			action(route,"Travel",submit.bind("/travel "+destination)).disabled = not snapshot.combat.is_empty()
 		else:
 			action(route,"Approach",approach.bind(tile)).disabled = not snapshot.combat.is_empty()
-	if world.get("factions",[]):
+	if not story and world.get("factions",[]):
 		note("FACTIONS",GOLD,14)
 		for faction in world.factions:
 			note(str(faction))
+	var sites: Array = snapshot.get("props",[]).filter(func(prop): return prop.id.begins_with("site_"))
+	if sites:
+		note("PLACES TO EXPLORE",GOLD,14)
+		for prop in sites:
+			var line := row()
+			note(prop.label,WHITE,16,line)
+			if snapshot.at == prop.at:
+				note("You are here",SEA,14,line)
+			else:
+				action(line,"Approach",approach.bind(prop.at)).disabled = not snapshot.combat.is_empty()
 
 func approach(tile: int):
 	hide()
@@ -254,5 +275,5 @@ func audio_settings():
 		line.add_child(voice)
 		action(line,"Preview",func():
 			var profile = "profile"+str(chooser.selected+1) if speaker == mine.name else speakers[speaker]
-			speech.say(speaker,profile,"The lanterns shine against the tide.",true)
+			speech.say(speaker,profile,"Another day begins. Shall we set out?",true)
 		)

@@ -8,7 +8,7 @@ const Grid = preload("res://game/board.gd")
 static func adjudicate(s, actor, action, models, adjustment: int, rng) -> Dictionary:
 	var skill := "investigation"
 	var dc := 12 + adjustment
-	var watch: bool = "keep_watch" in s.survey.history
+	var watch: bool = "keep_watch" in s.survey.get("history",[])
 	if watch:
 		dc -= 1
 	var reason := ""
@@ -16,8 +16,9 @@ static func adjudicate(s, actor, action, models, adjustment: int, rng) -> Dictio
 		var proposal = await models.structured("""Choose the most applicable skill for this uncertain action. A resourceful plan that uses a specific established detail of the scene can receive one modest exception. Return {"skill":"one skill","exception":"brief justification, or empty string"}. No results.
 Skills: %s
 Location: %s
+Character: %s
 Recent events: %s
-Player: %s""" % [Party.SKILLS.keys(),s.scene.name,s.journal.slice(-3),action])
+Player: %s""" % [Party.SKILLS.keys(),s.scene.name,JSON.stringify(s.party[actor]),s.journal.slice(-3),action])
 		if proposal.get("skill") in Party.SKILLS:
 			skill = proposal.skill
 		if s.discretion and Reach.text_ok(proposal.get("exception"),120) and "\n" not in proposal.exception:
@@ -31,6 +32,22 @@ Player: %s""" % [Party.SKILLS.keys(),s.scene.name,s.journal.slice(-3),action])
 		report += " (Rule of Cool, DC −2: " + reason + ")"
 	return {"text":report + (" · Success." if roll.success else " · Failure."),"success":roll.success}
 
+static func _reserved(s,site,scene) -> Array:
+	var cells: Array = scene.rocks.duplicate()
+	for feature in s.world.places[site].get("features",[]):
+		cells.append(feature.at)
+	if scene.has("shore"):
+		cells.append(Grid.waterfront.points.find(Vector2i(-2,2)))
+		cells.append(Grid.waterfront.points.find(Vector2i(9,5)))
+	if not s.has("story"):
+		cells.append_array([scene.gate,scene.relic,scene.keeper])
+	var survey = s.get("survey")
+	if survey is Dictionary and survey.get("props") is Dictionary:
+		var prop = survey.props.get(site)
+		if prop is Dictionary:
+			cells.append(prop.get("at",-1))
+	return cells
+
 static func valid(s) -> bool:
 	if not s.get("discretion") is bool or not s.get("marks") is Dictionary or not s.get("bonds") is Dictionary:
 		return false
@@ -41,9 +58,11 @@ static func valid(s) -> bool:
 		if site not in s.world.places or not s.marks[site] is Array or s.marks[site].size() > 8:
 			return false
 		var scene = s.scene if site == s.world.id else s.world.places[site].away.scene
-		var occupied = scene.rocks.duplicate()
+		var occupied := _reserved(s,site,scene)
 		for mark in s.marks[site]:
 			if not mark is Dictionary or not Grid.cell(mark.get("at"),Grid.count(scene)) or mark.at in occupied:
+				return false
+			if Grid.path(scene,56,mark.at).is_empty():
 				return false
 			if not Reach.text_ok(mark.get("label"),20) or not Reach.text_ok(mark.get("id"),32) or mark.get("asset") != "":
 				return false
@@ -56,19 +75,19 @@ static func apply(s, actor, op, proposal) -> String:
 	if op == "talk" and proposal.get("bond") in ["warmer","cooler"]:
 		var delta := 1 if proposal.bond == "warmer" else -1
 		s.bonds[actor] = clampi(s.bonds.get(actor,0) + delta,-3,3)
-		return "Keeper rapport %d" % s.bonds[actor]
+		return ("Rapport %d" if s.has("story") else "Keeper rapport %d") % s.bonds[actor]
 	if op != "attempt" or not Reach.text_ok(proposal.get("object"),20):
 		return ""
 	var label: String = proposal.object.strip_edges()
-	if "\n" in label or ":" in label or label.to_lower() in ["none","null","pearl","gate","keeper"]:
+	if "\n" in label or ":" in label or label.to_lower() in ["none","null"]:
+		return ""
+	if not s.has("story") and label.to_lower() in ["pearl","gate","keeper"]:
 		return ""
 	var site: String = s.world.id
-	if s.scene.has("shore") and s.at in [Grid.waterfront.points.find(Vector2i(-2,2)),Grid.waterfront.points.find(Vector2i(9,5))]:
-		return ""
-	if s.at == s.survey.props[site].at:
+	if s.at in _reserved(s,site,s.scene):
 		return ""
 	var marks: Array = s.marks.get(site,[])
-	if marks.size() >= 8 or s.at in [s.scene.gate,s.scene.relic,s.scene.keeper]:
+	if marks.size() >= 8:
 		return ""
 	for item in marks:
 		if item.at == s.at:
@@ -82,6 +101,6 @@ static func extract(s,actor,op,prose,models) -> String:
 		return ""
 	var question := """If an enduring small physical object or marking was left on the ground here, return {"object":"short label"}. Otherwise return {}. No inventory, landmarks or characters."""
 	if op == "talk":
-		question = """If the keeper's trust changed, return {"bond":"warmer"} or {"bond":"cooler"}. Otherwise return {}."""
+		question = """If the speaker's trust changed, return {"bond":"warmer"} or {"bond":"cooler"}. Otherwise return {}."""
 	var effect = await models.structured(question + "\nNarration: " + prose)
 	return apply(s,actor,op,effect)

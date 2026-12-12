@@ -137,6 +137,11 @@ func start_game(options: PackedStringArray):
 		saved = source.read()
 	elif existing:
 		saved = store.read()
+	elif option("--story",""):
+		var seed = JSON.parse_string(option("--story",""))
+		if not seed is Dictionary or not seed.get("title") is String or not seed.get("premise") is String or not seed.get("biome") is String:
+			return fail("Invalid campaign idea.")
+		saved = await game.begin_story(seed)
 	elif pack:
 		saved = Campaign.authored(pack)
 	else:
@@ -144,9 +149,14 @@ func start_game(options: PackedStringArray):
 	if not saved is Dictionary or not await game.initialize(saved,dedicated,option("--difficulty","standard")):
 		return fail("Could not initialize campaign. Check the slot, difficulty and endpoints. Existing save preserved.")
 	if "--new" in args:
-		if not Campaign.add_member(saved,"host",option("--hero","Rowan"),option("--role","Guardian"),false):
-			return fail("Character name or role unavailable.")
-		saved.customized.append("host")
+		if option("--lineup",""):
+			var group = JSON.parse_string(option("--lineup",""))
+			if not Campaign.form_party(saved,group):
+				return fail("Check names, roles and backstories. Each character needs a distinct name.")
+		else:
+			if not Campaign.add_member(saved,"host",option("--hero","Rowan"),option("--role","Guardian"),false):
+				return fail("Character name or role unavailable.")
+			saved.customized.append("host")
 	var notes := option("--notes","")
 	if notes:
 		var text := FileAccess.get_file_as_string(notes).strip_edges()

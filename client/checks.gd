@@ -5,6 +5,7 @@ const View = preload("res://client/view.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Residents = preload("res://game/residents.gd")
+const Stories = preload("res://game/stories.gd")
 var view := View.new()
 var emitted := []
 var searches := []
@@ -43,6 +44,50 @@ func click(cell: int):
 	event.pressed = true
 	event.position = view.pos(cell)
 	view._unhandled_input(event)
+
+func large_maps(source: Dictionary):
+	var data := source.duplicate(true)
+	data.actions = ["challenge","explore"]
+	data.world = {"id":"court","name":"Camp","interior":false,"visits":1,
+		"exits":{"quay":6},"destinations":{"quay":"Eastern Trail"}}
+	data.survey = {"objective":"Search the wilds and meet the locals."}
+	data.scene.rocks = [4,11,45,57,102,144]
+	data.scene.shore = "wreck"
+	data.props = []
+	data.interactions = []
+	data.journal = ["The trail breaks into a dozen winding paths."]
+	data.npcs[0].name = "Veya"
+	data.npcs[0].role = "Cartographer"
+	var tiles := [29,36,67,111,135,155,205]
+	for kind in ["cache","shrine","fire","tree","crystal","ruin","tent"]:
+		var tile: int = tiles.pop_front()
+		var prop := {"at":tile,"kind":kind,"label":kind.capitalize(),"asset":"","id":"site_"+kind,"lit":kind=="fire"}
+		data.props.append(prop)
+		data.interactions.append({"id":prop.id,"label":prop.label,"at":tile,"ops":["inspect"]})
+	for index in Stories.TEMPLATES.size():
+		data.story = Stories.TEMPLATES[index]
+		data.scene.shape = index+1
+		data.scene.name = Stories.CASTS[data.story.biome][0][0]
+		view.refresh(data,[],"")
+		await render(data.story.biome)
+		assert(view.centers.size()>205 and not view.court and view.target_at(6) == "")
+		for i in view.centers.size():
+			assert(view.MAP_RECT.has_point(view.pos(i)))
+			assert(view.hit_cell(view.pos(i)) == i)
+		assert(view.labels.size() <= 3)
+		assert(view.pick(29))
+		view.context.hide()
+		var start := view.pos(29)
+		view.zoom_at(2.4,start)
+		assert(view.pos(29).distance_to(start)<1 and view.hit_cell(start)==29)
+		view.hover = 29
+		view.preview = view.path_to(29)
+		await render(data.story.biome+"-zoom")
+		view.fit_map()
+		assert(view.pos(29).distance_to(start)<1)
+		view.toggle_panel("Region")
+		await render(data.story.biome+"-region")
+		view.toggle_panel("Region")
 
 func run():
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
@@ -202,5 +247,10 @@ func run():
 	view.refresh(data,[],"")
 	view.ops.get_child(1).pressed.emit()
 	assert(emitted.back()[0] == "/op attack")
+	data.combat = {}
+	data.current = ""
+	data.foes = []
+	data.reachable = []
+	await large_maps(data)
 	print("PASS client panels, actions, routes, history search, tactical movement, NPC speech, foe targeting and leave confirmation")
 	quit()

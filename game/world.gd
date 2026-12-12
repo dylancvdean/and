@@ -1,7 +1,10 @@
 extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
-const Grid = preload("res://engine/grid.gd")
+const Grid = preload("res://game/board.gd")
+const Stories = preload("res://game/stories.gd")
+const Sites = preload("res://game/sites.gd")
+const OPEN_SIGNS = {"shelter":"A traveler has left fresh supplies under a shelter.","lanterns":"Lights mark a newly cleared trail.","silence":"The air is still. The usual sounds have fallen silent."}
 const REGION = {
 	"premise":"Two guilds dispute the last safe channel through Lantern Reach. Find four scraps of a survey to chart it before the tide turns.",
 	"quay":"Rushlight Quay", "archive":"The Bell Archive", "fen":"The Glass Fen",
@@ -29,6 +32,9 @@ const SIGNS = {
 static func _exits(world: Dictionary, id: String) -> Dictionary:
 	# Opposite banks meet on the same row. The court's gate column determines
 	# how far inland the two branch paths cross their respective banks.
+	if world.get("sandbox",false):
+		return {"court":{"quay":68,"archive":80,"fen":95},"quay":{"court":95,"archive":80,"fen":68},
+			"archive":{"court":95,"quay":68},"fen":{"court":68,"quay":95}}[id]
 	var east := 8 * (2 + int(world.gate) % 3)
 	var west := 8 * (4 + int(world.gate) % 3)
 	match id:
@@ -46,7 +52,7 @@ static func _region_valid(value) -> bool:
 	if not value is Dictionary or value.size() != REGION.size():
 		return false
 	for key in REGION:
-		if not Reach.text_ok(value.get(key), 360 if key == "premise" else 48):
+		if not Reach.text_ok(value.get(key), 1200 if key == "premise" else 48):
 			return false
 	if value.guild == value.rival:
 		return false
@@ -59,7 +65,11 @@ static func initialize(s: Dictionary, models) -> void:
 	if s.has("world"):
 		return
 	var region = REGION.duplicate()
-	if models:
+	if s.has("story"):
+		var sites: Dictionary = s.story.sites
+		region = {"premise":s.story.premise,"quay":sites.quay.name,"archive":sites.archive.name,
+			"fen":sites.fen.name,"guild":sites.quay.npc,"rival":sites.archive.npc}
+	elif models:
 		var draft = await models.generate(false, """DM notes: A flooded valley. Two guilds compete to chart the safe ferry channel. There is a port, its indoor archive and a nearby marsh. Four pieces of a lost survey hold the answer.
 Player: What trouble lies beyond the tide gate at %s?
 DM:""" % s.scene.name)
@@ -70,6 +80,9 @@ DM:""" % s.scene.name)
 				region = proposal
 	s.world = {"version":1, "id":"court", "arrival":56, "gate":int(s.scene.gate),
 		"region":region, "places":{"court":_place()}, "court_name":s.scene.name}
+	if s.has("story"):
+		s.world.sandbox = true
+	Sites.populate(s.scene,s.world.places.court)
 
 static func _name(world: Dictionary, id: String) -> String:
 	return world.court_name if id == "court" else world.region[id]
@@ -78,23 +91,29 @@ static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 	var scene := Reach.layout(raw)
 	if scene.is_empty() or scene.name != _name(world,id):
 		return false
-	if id == "court":
+	if world.get("sandbox",false):
+		if not scene.has("shape") or scene.has("shore") or scene.has("rooms"):
+			return false
+	elif id == "court":
 		return scene.gate == world.gate
 	if scene.has("shore") or scene.has("rooms"):
 		return false
 	for cell in _exits(world,id).values():
-		if cell in [scene.keeper,scene.relic,scene.gate] or Grid.route(56,cell,scene.rocks).is_empty():
+		if cell in [scene.keeper,scene.relic,scene.gate] or Grid.path(scene,56,cell).is_empty():
 			return false
 	return true
 
-static func _generate(world: Dictionary, id: String, models) -> Dictionary:
+static func _generate(s: Dictionary, id: String, models) -> Dictionary:
+	var world: Dictionary = s.world
 	var title := _name(world,id)
 	var desc: String = SITES[id]
 	var layouts := {
 		"quay":[9,12,18,30,45,51], "archive":[10,13,26,29,42,45], "fen":[11,16,21,30,41,44]
 	}
 	var scene := {"name":title, "keeper":19, "relic":37, "gate":5, "rocks":layouts[id]}
-	if models:
+	if s.has("story"):
+		desc = s.story.sites[id].description
+	elif models:
 		var prose = await models.generate(false, """DM notes: %s
 %s. %s
 Player: What do we see when we step into %s?
@@ -107,6 +126,8 @@ DM:""" % [world.region.premise,title,desc,title])
 				if _layout_ok(world,id,data):
 					scene = Reach.layout(data)
 					desc = prose.left(600)
+	if s.scene.has("shape"):
+		Sites.expand(scene,1+(int(s.scene.shape)+world.places.size()-1)%3)
 	return {"scene":scene, "description":desc}
 
 static func _absence(s: Dictionary, id: String, models) -> String:
@@ -116,14 +137,17 @@ static func _absence(s: Dictionary, id: String, models) -> String:
 	var sign: String = ["shelter","lanterns","silence"][(elapsed + int(place.visits) + 1) % 3]
 	var event := "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
 	if models:
+		var motives := "The pilots of %s want to keep the ferry running. %s wants exclusive access." % [w.region.guild,w.region.rival]
+		if s.has("story"):
+			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
 		var draft = await models.generate(false, """Private DM notes: %s
 %s
-The pilots of %s want to keep the ferry running. %s wants exclusive access. The keeper wants the passengers home safely.
+%s
 Previous private event: %s
 Recent public events: %s
 Location: %s. Gate open: %s. Threat cleared: %s. Survey clue found: %s.
 Table: The players have been away for %d turns. What happened here out of sight?
-DM:""" % [s.notes,w.region.premise,w.region.guild,w.region.rival,place.private_event,
+DM:""" % [s.notes,w.region.premise,motives,place.private_event,
 			JSON.stringify(s.journal.slice(-3)).right(1200),_name(w,id),place.away.open,
 			place.away.cleared,place.explored,elapsed])
 		if Reach.text_ok(draft,1200):
@@ -142,7 +166,7 @@ DM:""" % [s.notes,w.region.premise,w.region.guild,w.region.rival,place.private_e
 				member.hp += 1
 				healed = true
 	return "After %d turns away, you return to %s. %s%s" % [
-		elapsed,_name(w,id),SIGNS[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
+		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 
 static func travel(s: Dictionary, destination: String, models) -> String:
 	var w: Dictionary = s.world
@@ -157,10 +181,11 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 		next = w.places[destination].away
 		w.places[destination].erase("away")
 	else:
-		var generated := await _generate(w,destination,models)
+		var generated := await _generate(s,destination,models)
 		next = {"scene":generated.scene, "open":true, "inventory":[], "cleared":false}
 		text = "%s. %s" % [next.scene.name,generated.description]
 		w.places[destination] = _place()
+		Sites.populate(next.scene,w.places[destination])
 	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,
 		"cleared":s.cleared, "turn":s.turn}
 	w.id = destination
@@ -182,6 +207,9 @@ static func explore(s: Dictionary) -> String:
 	if not s.combat.is_empty() or w.places[w.id].explored:
 		return ""
 	w.places[w.id].explored = true
+	if s.has("story"):
+		var local: Dictionary = s.story.sites[w.id]
+		return "%s You hear someone calling out. It is %s, the %s. “%s”" % [local.description,local.npc,local.role,local.goal]
 	var count := _found(w)
 	var text := "%s Survey scraps recovered %d/%d." % [CLUES[w.id],count,SITES.size()]
 	if count == SITES.size():
@@ -197,7 +225,7 @@ static func public_view(s: Dictionary) -> Dictionary:
 		destinations[id] = _name(w,id)
 	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive",
 		"exits":exits, "destinations":destinations, "premise":w.region.premise,
-		"factions":[w.region.guild,w.region.rival], "event":SIGNS.get(place.sign,""),
+		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
 		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w)}
 
 static func _count(n) -> bool:
@@ -207,11 +235,19 @@ static func valid(s: Dictionary) -> bool:
 	var w = s.get("world")
 	if not w is Dictionary or w.get("version") != 1 or not _region_valid(w.get("region")):
 		return false
-	if not Grid.cell(w.get("gate")) or not Grid.cell(w.get("arrival")) or not Reach.text_ok(w.get("court_name"),48):
+	if not Grid.cell(w.get("gate")) or not Grid.cell(w.get("arrival"),Grid.count(s.scene)) or not Reach.text_ok(w.get("court_name"),48):
 		return false
 	if not w.get("places") is Dictionary or not w.get("id") in SITES or not w.places.has_all(["court",w.id]):
 		return false
-	if w.places.size() > 1 and not "quay" in w.places:
+	if w.get("sandbox",false) != s.has("story"):
+		return false
+	if s.has("story"):
+		if not Stories.valid(s.story) or s.has("pack") or not s.open or s.inventory or w.region.premise != s.story.premise:
+			return false
+		for id in SITES:
+			if s.story.sites[id].name != _name(w,id):
+				return false
+	elif w.places.size() > 1 and not "quay" in w.places:
 		return false
 	var arrivals := _exits(w,w.id).values()
 	if w.id == "court":
@@ -243,4 +279,7 @@ static func valid(s: Dictionary) -> bool:
 			var retained: bool = id == "court" and away.scene.get("shore") == "rigged" and away.get("inventory") == ["pearl"]
 			if away.get("open") != true or (away.get("inventory") != [] and not retained):
 				return false
-	return true
+		var scene: Dictionary = s.scene if id == w.id else place.away.scene
+		if not Sites.valid(scene,place):
+			return false
+	return Sites.balance(s) >= 0

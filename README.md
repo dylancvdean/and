@@ -1,14 +1,16 @@
-# Lantern Reach
+# Generative RPG Engine
 
-An experimental, offline-first RPG built in Godot 4.7. Lead up to four adventurers through a flooded ferry court, a settlement, a stone archive and a marsh. Collect a lost survey, settle a dispute between two guilds and return to places that change while you're away.
+An experimental offline-first tabletop RPG built in Godot 4.7. Choose a starting mystery, invent a campaign with the base model or play the original Lantern Reach adventure. Build a party of up to four human and AI adventurers.
 
-![The Salt Steps and its western wreck and eastern pier](docs/preview.png)
+![The Fourth Shadow at Fern Steps](docs/preview.png)
 
 ## Play
 
 On the development Mac, run `./play.sh` to start the shared MLX runtime for both Inkling models and open the title screen. Choose **New campaign**, **Resume campaign** or **Join a host**. For the previous live save, select **live** under Resume. Running the project directly from Godot offers scripted play and multiplayer joining without installing models.
 
-![Lantern Reach title screen](docs/landing.png)
+Open **New campaign** to choose a premise, edit it or start from scratch. **Draft with base model** generates a suggestion for review. **Build your party** sets backgrounds, appearance, voice and backstories. See the [campaign library and party guide](docs/campaigns.md).
+
+![Campaign editor](docs/campaign.png)
 
 For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT to the executable path if Godot is outside /Applications. Allow about 40 GB for weights plus the environment and working memory.
 
@@ -20,6 +22,10 @@ For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT t
 The setup script creates an isolated Python 3.13 environment and downloads the pinned checkpoints. Subsequent play is offline. Use a new slot name to begin again. On the 128 GB M4 Max, the launcher permits two resident models, with an estimated budget of 80% of Metal's recommended working set. Set SLOTS=1 to force eviction or BUDGET_GIB to constrain the model estimate. These settings do not cap total system RAM. A single model must still fit. The [GGUF adapter](docs/gguf.md) is an alternative for llama.cpp and Vulkan, pending real AMD hardware validation.
 
 ### First journey
+
+The default opening is **The Fourth Shadow**. Talk to Cora in scripted play, investigate an inscription or choose any exit. Use the scroll wheel to zoom, right-drag to pan and **Fit** to see the whole map. Each expanded location has 16 interactive discoveries. The three open templates and custom campaigns allow free travel from the first turn.
+
+### Lantern Reach walkthrough
 
 1. Choose **New campaign**, name your Guardian, Mage or Healer and select an opening and difficulty. Open **Party** to recruit a companion or reserve space for friends. Use **Voices** for optional local narration and persistent voice profiles.
 2. Click the pearl and choose **Inspect** or **Take pearl**. Your hero walks over and acts in one turn. Fit the pearl into the gate from **Party**, try a check at the gate or take the rope from the fishing wreck and rig the tide winch. Try typing “I wrap the pearl in my scarf and pocket it” or asking the keeper a question. **Ask the DM** prevents a mechanical action.

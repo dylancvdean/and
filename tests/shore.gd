@@ -42,10 +42,10 @@ func run():
 	assert(Grid.count(s.scene) > 100)
 	for tile in Grid.count(s.scene):
 		assert(v.hit_cell(v.pos(tile)) == tile)
-		for adjacent in Grid.waterfront.edges[tile]:
-			assert(tile in Grid.waterfront.edges[adjacent])
-			assert(Grid.path({"rocks":[],"shore":"wreck"},tile,adjacent) == [tile,adjacent])
-	assert(Grid.waterfront.edges[27].size() == 6)
+		for adjacent in Grid.geometry(s.scene).edges[tile]:
+			assert(tile in Grid.geometry(s.scene).edges[adjacent])
+			assert(Grid.path(s.scene.merged({"rocks":[]},true),tile,adjacent) == [tile,adjacent])
+	assert(Grid.geometry(s.scene).edges[27].size() == 6)
 	assert(not Grid.route(56,64,[]))
 	await capture("start")
 	click(v.pos(s.scene.relic))

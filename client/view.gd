@@ -21,7 +21,7 @@ const HELP = {
 	"inspect":"Examine the object at your feet.",
 	"light":"Light this object.",
 	"dim":"Dim this light.",
-	"equip":"Wear the tide charm from your pack.",
+	"equip":"Wear the charm from your pack.",
 	"unequip":"Return your charm to your pack.",
 	"potion":"Consume a tonic to restore health.",
 	"attack":"Attempt to damage your foe.",
@@ -67,6 +67,7 @@ var focus := ""
 var local_npc := {}
 var destination := ""
 var court := true
+var story := {}
 var textures := {}
 var reachable := []
 var in_range := []
@@ -78,6 +79,15 @@ var context := PanelContainer.new()
 var primary := ""
 var half_width := 42.0
 var radius := 36.0
+const MAP_CENTER := Vector2(430,380)
+const MAP_RECT := Rect2(0,108,860,524)
+var centers: Array[Vector2] = []
+var terrain := []
+var fit_scale := 1.0
+var map_scale := 1.0
+var pan := Vector2.ZERO
+var dragging := false
+var zoom_controls := HBoxContainer.new()
 const VERBS = {"take":"Take pearl","open":"Open gate","salvage":"Take rope","rig":"Rig winch","hear_bell":"Listen","light":"Light lamp","dim":"Dim lamp"}
 
 func place(control: Control, x, y, w, h, size := 16):
@@ -104,6 +114,8 @@ func push_button(parent, title: String, callback, tooltip := ""):
 	parent.add_child(control)
 
 func contextual(item: Dictionary, op: String) -> String:
+	if item.id.begins_with("site_") or story:
+		return op.capitalize()
 	if item.id == "gate" and op == "open":
 		return "Use pearl" if snapshot.inventory else "Force gate"
 	return VERBS.get(op,op.capitalize())
@@ -144,7 +156,7 @@ func pick(cell: int) -> bool:
 	context.show()
 	context.reset_size()
 	var point := pos(cell)
-	context.position = Vector2(point.x+34 if point.x < 615 else point.x-220,clampf(point.y-60,110,maxf(110,620-context.size.y)))
+	context.position = Vector2(clampf(point.x+34 if point.x < 615 else point.x-220,10,660),clampf(point.y-60,110,maxf(110,620-context.size.y)))
 	return true
 
 func toggle_panel(page: String):
@@ -168,7 +180,7 @@ func _ready():
 	context.custom_minimum_size.x = 184
 	context.add_theme_stylebox_override("panel",Dashboard.style(INK,10))
 	add_child(context)
-	place(menu,346,47,92,41)
+	place(menu,346,21,92,41)
 	menu.text = "Menu"
 	menu.disabled = waiting
 	Dashboard.skin(menu)
@@ -181,11 +193,17 @@ func _ready():
 			leave_requested.emit()
 	)
 	add_child(confirm_leave)
-	place(nav,454,47,364,41)
+	place(nav,454,21,364,41)
 	nav.add_theme_constant_override("separation",9)
 	for page in ["Party","Region","History","Voices"]:
 		push_button(nav,page,toggle_panel.bind(page))
 	nav.hide()
+	place(zoom_controls,625,67,193,34)
+	zoom_controls.add_theme_constant_override("separation",6)
+	push_button(zoom_controls,"−",zoom_at.bind(0.75,MAP_CENTER),"Zoom out")
+	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
+	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
+	zoom_controls.hide()
 	place(op_scroll,42,702,776,90)
 	op_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	op_scroll.add_child(ops)
@@ -235,6 +253,9 @@ func leave():
 
 func status(message):
 	cancel_preview()
+	dragging = false
+	for button_control in zoom_controls.get_children():
+		button_control.disabled = true
 	hint.text = message
 	waiting = true
 	menu.disabled = true
@@ -293,6 +314,9 @@ func refresh_actions():
 	op_scroll.position.y = 702 if ops.get_child_count() > 6 else 719
 	op_scroll.size.y = 90 if ops.get_child_count() > 6 else 46
 	nav.visible = actor in party
+	zoom_controls.show()
+	for button_control in zoom_controls.get_children():
+		button_control.disabled = false
 	objective.visible = combat.is_empty()
 	objective.text = snapshot.get("survey",{}).get("objective","Click to walk    ·    Party for heroes and gear")
 	objective.tooltip_text = objective.text
@@ -375,6 +399,8 @@ func refresh(data: Dictionary, path: Array, notice: String):
 			and party[moving].at == path.front() and data.party[moving].at == path.back() \
 			and world.get("id") == data.get("world",{}).get("id"):
 		mover = moving
+		if path.any(func(cell): return not MAP_RECT.grow(-30).has_point(pos(cell))):
+			fit_map()
 		status("Walking…" if mover == actor else party[mover].name + " is moving…")
 		pawn = pos(path.front())
 		tween = create_tween()
@@ -397,12 +423,14 @@ func arrive(data: Dictionary, notice: String):
 		settled.emit()
 
 func present(data: Dictionary, notice: String):
+	var changed: bool = world.get("id","") != data.get("world",{}).get("id","") or centers.size() != Grid.count(data.scene) or snapshot.get("scene",{}).get("shape") != data.scene.get("shape")
 	snapshot = data
-	half_width = 28.0 if data.scene.has("shore") else 43.0
-	radius = 29.0 if data.scene.has("shore") else 36.0
 	party = data.get("party",{})
 	world = data.get("world",{})
-	court = world.get("id","court") == "court"
+	story = data.get("story",{})
+	court = story.is_empty() and world.get("id","court") == "court"
+	if changed:
+		prepare_map()
 	combat = data.get("combat",{})
 	foes.clear()
 	focus = data.get("focus","@foe")
@@ -429,6 +457,7 @@ func present(data: Dictionary, notice: String):
 		history.show_page(snapshot,actor)
 	if party:
 		audio.update(data)
+	journal.scroll_following = data.turn > 0
 	journal.clear()
 	var speakers := {}
 	for m in party.values():
@@ -442,11 +471,57 @@ func present(data: Dictionary, notice: String):
 			journal.add_text(part + "\n")
 			journal.pop()
 		journal.newline()
+	if data.turn == 0:
+		journal.scroll_to_line(0)
 	queue_redraw()
 
+func prepare_map():
+	var count := Grid.count(snapshot.scene)
+	half_width = 32.0 if count > Grid.CORE else 43.0
+	radius = 31.0 if count > Grid.CORE else 36.0
+	centers.clear()
+	terrain = range(count)
+	var bounds := Rect2()
+	for i in terrain:
+		var point := Grid.point(i,snapshot.scene)
+		var center := Vector2((point.x+(point.y&1)*0.5)*half_width*2,point.y*radius*1.5)
+		centers.append(center)
+		bounds = bounds.expand(center)
+	terrain.sort_custom(func(a,b): return centers[a].y < centers[b].y)
+	for i in terrain:
+		centers[i] -= bounds.get_center()
+	fit_scale = minf(1.0,minf(832.0/(bounds.size.x+2*half_width),469.0/(bounds.size.y+2*radius)))
+	set_camera(fit_scale,Vector2.ZERO)
+
 func pos(cell: int) -> Vector2:
-	var p := Grid.point(cell)
-	return Vector2(430+(p.x-3.75+(p.y & 1)*0.5)*2*half_width,378+(p.y-3.5)*radius*1.5)
+	return project(centers[cell])
+
+func map_pos(cell: int) -> Vector2:
+	return centers[cell]
+
+func project(point: Vector2) -> Vector2:
+	return MAP_CENTER+pan+point*map_scale
+
+func set_camera(factor: float, offset: Vector2):
+	context.hide()
+	cancel_preview()
+	hits.clear()
+	map_scale = factor
+	var limit := MAP_RECT.size * (map_scale / fit_scale - 1.0) * 0.5
+	pan = offset.clamp(-limit,limit)
+	if not centers.is_empty():
+		pawn = pos(snapshot.at)
+
+func fit_map():
+	if not tween:
+		set_camera(fit_scale,Vector2.ZERO)
+
+func zoom_at(factor: float, anchor: Vector2):
+	if waiting or dashboard.visible or history.visible:
+		return
+	var next := clampf(map_scale*factor,fit_scale,1.65)
+	var mouse := anchor - MAP_CENTER
+	set_camera(next,mouse-(mouse-pan)*next/map_scale)
 
 func hex(p: Vector2, tint: Color, scale_factor := 1.0):
 	var poly := PackedVector2Array()
@@ -468,16 +543,17 @@ func cancel_preview():
 	queue_redraw()
 
 func hit_cell(mouse: Vector2) -> int:
+	var here := (mouse-MAP_CENTER-pan)/map_scale
 	# Leave the center of every reachable tile clickable under floating labels.
-	for cell in reachable:
-		var offset := (mouse-pos(cell)).abs()
-		if offset.x/half_width + offset.y/radius < 0.42:
+	for cell in terrain:
+		var offset := (here-centers[cell]).abs()
+		if offset.x/half_width + offset.y/radius < (0.42 if combat else 0.18):
 			return cell
 	for hit in hits:
 		if hit.rect.has_point(mouse) and (not combat or hit.cell in foes):
 			return hit.cell
-	for i in Grid.count(snapshot.scene):
-		var delta := (mouse-pos(i)).abs()
+	for i in terrain:
+		var delta := (here-centers[i]).abs()
 		if delta.x <= half_width and delta.y/radius + delta.x/(2*half_width) <= 1:
 			return i
 	return -1
@@ -503,7 +579,29 @@ func _unhandled_input(event):
 		history.hide()
 		input.release_focus()
 		return
-	if not snapshot or waiting or dashboard.visible or history.visible or not event is InputEventMouse:
+	if not snapshot or waiting or dashboard.visible or history.visible:
+		return
+	if event is InputEventMagnifyGesture and MAP_RECT.has_point(event.position):
+		zoom_at(event.factor,event.position)
+		return
+	if event is InputEventPanGesture and MAP_RECT.has_point(event.position):
+		set_camera(map_scale,pan-event.delta*24)
+		return
+	if not event is InputEventMouse:
+		return
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+		dragging = event.pressed and MAP_RECT.has_point(event.position)
+		return
+	if event is InputEventMouseMotion and dragging:
+		dragging = bool(event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE))
+		if dragging:
+			set_camera(map_scale,pan+event.relative)
+			return
+	if not MAP_RECT.has_point(event.position):
+		cancel_preview()
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom_at(1.20 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0/1.20,event.position)
 		return
 	var cell := hit_cell(event.position)
 	if hover != cell:
@@ -679,44 +777,53 @@ func harbor():
 func draw_scene():
 	var indoors: bool = world.get("interior",false)
 	var site: String = world.get("id","court")
-	if indoors:
-		for i in 8:
-			for tile in [i,i*8]:
-				var p := pos(tile)
-				for y in [53,33,13]:
-					diamond(p-Vector2(0,y),Color("55433d"),0.99)
-					diamond(p-Vector2(0,y-4),Color("382e2d"),0.99)
-		for p in [pos(3),pos(24)]:
-			beacon(p-Vector2(0,34))
-	else:
+	var biome: String = story.get("biome","")
+	var backdrop := Color({"grove":"193f36","frost":"214367","ember":"53292b"}.get(biome,"19404a"))
+	if not indoors or story:
 		for y in 128:
-			var sea := Color("0b161d").lerp(Color("19404a"),sin(PI*y/128.0))
+			var sea := Color("0b161d").lerp(backdrop,sin(PI*y/128.0))
 			box(Vector2(0,108+y*4),858,4,sea)
 		for i in 420:
 			var v := Vector2((i*197)%820+20,135+(i*71)%540)
-			draw_line(v,v+Vector2(6+i%14,0),Color("21424a"),1)
+			draw_line(v,v+Vector2(6+i%14,0),backdrop.lightened(0.07),1)
 			if i%5 == 0:
-				draw_line(v+Vector2(7,4),v+Vector2(18,4),Color("295050"),1)
-		site_edges(site)
+				draw_line(v+Vector2(7,4),v+Vector2(18,4),backdrop.lightened(0.13),1)
+		if not story:
+			site_edges(site)
+	draw_set_transform(MAP_CENTER+pan,0,Vector2.ONE*map_scale)
+	if indoors and centers.size()==Grid.CORE:
+		for i in 8:
+			for tile in [i,i*8]:
+				var p := map_pos(tile)
+				for y in [53,33,13]:
+					diamond(p-Vector2(0,y),Color("55433d"),0.99)
+					diamond(p-Vector2(0,y-4),Color("382e2d"),0.99)
+		for p in [map_pos(3),map_pos(24)]:
+			beacon(p-Vector2(0,34))
 	var palette := ["4b7771","527b72","426d69","507870"]
 	match site:
 		"archive": palette = ["905f4b","8d614d","835e4b","996e51"]
 		"quay": palette = ["806d54","8c7b5d","84755e","726754"]
 		"fen": palette = ["526f4d","658051","49664e","547556"]
-	var terrain := range(Grid.count(snapshot.scene))
-	terrain.sort_custom(func(a,b): return Grid.point(a).y < Grid.point(b).y)
+	match biome:
+		"grove": palette = ["59825a","638150","56816b","709050"]
+		"frost": palette = ["5b8fa7","6599b2","7bafbc","6789aa"]
+		"ember": palette = ["9d5444","a7654e","9f5841","854b47"]
 	for i in terrain:
-		var p := pos(i)
-		hex(p+Vector2(0,12),Color("193b40"))
-		hex(p+Vector2(0,5),Color("2c5050"))
+		var p := map_pos(i)
+		if not MAP_RECT.grow(95).has_point(project(p)):
+			continue
 		var color := Color(palette[(i*17+i/7)%4])
-		var bank: bool = i >= Grid.CORE
-		var pier := bank and Grid.point(i).x >= 8
+		hex(p+Vector2(0,12),color.darkened(0.54))
+		hex(p+Vector2(0,5),color.darkened(0.29))
+		var coordinate := Grid.point(i,snapshot.scene)
+		var bank: bool = i >= Grid.CORE and not story
+		var pier := bank and coordinate.x >= 8 and site in ["court","quay"]
 		if bank:
 			color = Color("956f50") if pier else Color(["597b51","62835a","658856","748d56"][i%4])
-		elif site == "court" and (Grid.point(i).x == 3 or Grid.point(i).y == 4):
+		elif court and (coordinate.x == 3 or coordinate.y == 4):
 			color = Color("918569")
-		if site == "court" and i in snapshot.scene.rocks and snapshot.scene.has("shore"):
+		if court and i in snapshot.scene.rocks and snapshot.scene.has("shore"):
 			hex(p,Color("234d52"),0.99)
 			hex(p,Color("266369"),0.84)
 			for k in 5:
@@ -728,7 +835,12 @@ func draw_scene():
 		for k in 5:
 			var speck := p+Vector2(((i+11)*37+k*17)%43-21,((i+3)*11+k*23)%19-9)
 			box(speck,3+i%4,2,color.darkened(0.08))
-		if site=="quay" or pier:
+		if biome in ["frost","ember"] and i%4 == 0:
+			var accent := Color("d6ebfa") if biome=="frost" else Color("ff9c55")
+			draw_polyline([p+Vector2(-20,3),p+Vector2(-8,-3),p+Vector2(-2,5),p+Vector2(12,0)],accent,1.6)
+		elif biome in ["frost","ember"]:
+			pass
+		elif site=="quay" and not story or pier:
 			for shift in [-1,1]:
 				var offset := Vector2(12*shift,6*shift)
 				draw_line(p+offset+Vector2(-22,11),p+offset+Vector2(22,-11),color.darkened(0.25),2)
@@ -754,12 +866,21 @@ func draw_scene():
 			hex(p,Color("ffc454") if i in in_range else WHITE,0.98)
 			hex(p,Color("225456"),0.78)
 	for i in snapshot.scene.rocks:
-		var p := pos(i)
-		if indoors:
+		var p := map_pos(i)
+		if not MAP_RECT.grow(95).has_point(project(p)):
+			continue
+		if biome in ["ember","frost"]:
+			hex(p,backdrop,0.95)
+			diamond(p,Color("814639") if biome=="ember" else Color("53849a"),0.47)
+			diamond(p-Vector2(0,7),Color("f88950") if biome=="ember" else Color("a2dae6"),0.42)
+		elif biome=="grove":
+			hex(p,Color("315440"),0.96)
+			reed_bed(p,i)
+		elif indoors:
 			shelf(p)
 		elif site=="quay":
 			cargo(p)
-		elif site == "court" and snapshot.scene.has("shore"):
+		elif court and snapshot.scene.has("shore"):
 			for pad in 3:
 				var center := p+Vector2((i*5+pad*13)%30-16,(pad*11+i)%20-11)
 				diamond(center,Color("86a85e"),0.15)
@@ -782,28 +903,33 @@ func draw_path():
 		return
 	var points := PackedVector2Array()
 	for cell in preview:
-		points.append(pos(cell))
+		points.append(map_pos(cell))
 	draw_polyline(points,Color("153335"),6,true)
 	draw_polyline(points,WHITE,2,true)
 	for point in points:
 		draw_circle(point,5,INK)
 		draw_circle(point,3,SEA)
-	var end := pos(preview.back())
+	var end := map_pos(preview.back())
 	if hover in in_range:
 		draw_circle(end,15,GOLD)
 	draw_circle(end,12,INK)
 	var steps := str(preview.size()-1)
 	label(end+Vector2(-4*steps.length(),5),steps,14,WHITE)
 
-func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, width: int = 38):
-	var bounds := Rect2(base - Vector2(width * 0.5,height),Vector2(width,height+5))
+func marker(cell: int, base: Vector2, text: String, tint: Color, height: int, width: int = 38, minor := false):
+	var screen := project(base)
+	if not MAP_RECT.grow(10).has_point(screen):
+		return
+	var bounds := Rect2(screen - Vector2(width * 0.5,height)*map_scale,Vector2(width,height+5)*map_scale)
 	occupied.append(bounds)
 	hits.append({"rect":bounds,"cell":cell})
+	if minor and cell != hover and cell != snapshot.at:
+		return
 	if combat.is_empty() or (cell in foes and foes[cell].name == text):
-		labels.append({"cell":cell,"anchor":base-Vector2(0,height),"text":text,"tint":tint})
+		labels.append({"cell":cell,"anchor":screen-Vector2(0,height)*map_scale,"text":text,"tint":tint})
 
 func free_label(anchor: Vector2, width: float) -> Rect2:
-	var point := Vector2(clampf(anchor.x-width/2,13,847-width),maxf(112,anchor.y-31))
+	var point := Vector2(clampf(anchor.x-width/2,13,847-width),clampf(anchor.y-31,112,600))
 	var original := Rect2(point,Vector2(width,24))
 	for level in 12:
 		for side in [0,-1,1]:
@@ -854,7 +980,7 @@ func texture_for(path: String) -> Texture2D:
 
 func prop_position(prop) -> Vector2:
 	var offset := Vector2(-21,5) if target_at(prop.at) else Vector2.ZERO
-	return pos(prop.at)+offset
+	return map_pos(prop.at)+offset
 
 func courier(p: Vector2, prop: Dictionary):
 	match prop.id:
@@ -879,9 +1005,104 @@ func courier(p: Vector2, prop: Dictionary):
 	if prop.lit:
 		draw_circle(p-Vector2(0,32),22,Color("ffe19566"))
 
+func site_art(prop: Dictionary, p: Vector2):
+	var used: bool = prop.lit
+	var biome: String = story.get("biome","grove")
+	var accent := Color({"grove":"f9c965","ember":"ffc28b","frost":"b4ffff"}.get(biome,"ffcf83"))
+	var ink := Color("162931")
+	diamond(p,ink,0.53)
+	match prop.kind:
+		"cache":
+			box(p+Vector2(-19,-24),38,29,ink)
+			box(p+Vector2(-16,-21),32,23,Color("b77543"))
+			if used:
+				box(p+Vector2(-19,-37),38,17,ink)
+				box(p+Vector2(-16,-34),32,12,Color("804427"))
+				box(p+Vector2(-16,-21),32,9,ink)
+			else:
+				box(p+Vector2(-20,-28),40,14,Color("713a32"))
+				box(p+Vector2(-19,-26),38,5,Color("f6b751"))
+			for x in [-13,9]:
+				box(p+Vector2(x,-15 if used else -28),4,17 if used else 30,accent)
+			box(p+Vector2(-4,-16),8,9,accent)
+			box(p+Vector2(-1,-13),2,5,ink)
+		"shrine":
+			for x in [-15,9]:
+				box(p+Vector2(x,-39),7,39,Color("703638"))
+				box(p+Vector2(x,-39),3,39,Color("e8714c"))
+			box(p+Vector2(-21,-36),42,6,accent)
+			draw_colored_polygon([p+Vector2(-27,-41),p+Vector2(0,-58),p+Vector2(27,-41),p+Vector2(0,-36)],Color("243445"))
+			draw_line(p+Vector2(-23,-41),p+Vector2(23,-41),accent,3)
+			draw_circle(p-Vector2(0,17),10,ink)
+			draw_circle(p-Vector2(0,17),7,SEA if used else GOLD)
+			if used:
+				draw_circle(p-Vector2(0,17),24,Color("a1f2ef40"))
+		"fire":
+			for i in 8:
+				var a := TAU*i/8
+				draw_circle(p+Vector2(cos(a)*18,sin(a)*8),5,Color("859092"))
+			for x in [-1,1]:
+				draw_line(p+Vector2(-11,6*x),p+Vector2(11,-6*x),Color("a96a3b"),6)
+			if used:
+				draw_circle(p-Vector2(0,12),37,Color("ff833c42"))
+				for i in 3:
+					var base := p+Vector2(0,-5-i*2)
+					var h := 41-i*12
+					draw_colored_polygon([base+Vector2(-h*0.36,0),base+Vector2(-h*0.21,-h*0.65),base+Vector2(3,-h),base+Vector2(h*0.38,0)],Color(["e44822","ff9b3f","fff5b6"][i]))
+			else:
+				for i in 4:
+					draw_circle(p+Vector2(-4+i*2,-8-i*8),3+i,Color("d4cbc081"))
+		"ruin":
+			for i in 3:
+				var x := -20+i*15
+				var h := [38,23,48][i] as int
+				box(p+Vector2(x,-h),12,h,Color("67757a"))
+				box(p+Vector2(x,-h),6,h,Color("bfb49b"))
+				box(p+Vector2(x-2,-h),16,6,Color("ddd3bc"))
+				box(p+Vector2(x-2,-6),16,6,Color("889393"))
+				if used:
+					box(p+Vector2(x+3,8-h),5,8,SEA)
+		"tree":
+			box(p+Vector2(-5,-40),10,41,Color("76452e"))
+			var leaf := Color({"grove":"3da570","ember":"e87435","frost":"9bded5"}[biome])
+			for i in 3:
+				var tip := p-Vector2(0,32+i*13)
+				var width := 25-i*5
+				draw_colored_polygon([tip+Vector2(-width,19),tip+Vector2(0,-5),tip+Vector2(width,19)],leaf.darkened(0.45-i*0.2))
+				draw_colored_polygon([tip+Vector2(0,19),tip+Vector2(0,-5),tip+Vector2(width,19)],leaf.lightened(0.1*i))
+				if not used:
+					draw_circle(tip+Vector2(10-i*7,12),4,accent)
+		"crystal":
+			for i in 3:
+				var base := p+Vector2((i-1)*13,4)
+				var tip := base+Vector2((i-1)*8,-(47 if i==1 else 30)*(0.42 if used else 1.0))
+				var mid := base.lerp(tip,0.7)
+				draw_colored_polygon([base-Vector2(6,0),mid-Vector2(10,0),tip,base],Color("9672cf"))
+				draw_colored_polygon([base,tip,mid+Vector2(10,0),base+Vector2(7,0)],Color("d7b5fd"))
+				draw_line(tip,mid+Vector2(9,0),WHITE,2)
+		"tent":
+			var peak := p+Vector2(-6,-44)
+			draw_colored_polygon([p+Vector2(-25,0),peak,p+Vector2(8,0)],Color("f4c575"))
+			draw_colored_polygon([p+Vector2(8,0),peak,peak+Vector2(17,2),p+Vector2(26,-5)],Color("ae6037"))
+			draw_colored_polygon([p+Vector2(-17,0),peak+Vector2(0,12),p+Vector2(1,0)],GOLD if used else ink)
+			draw_line(peak-Vector2(0,8),p+Vector2(-7,0),Color("724431"),3)
+		_:
+			cargo(p)
+	if not used:
+		draw_circle(p+Vector2(19,-29),6,ink)
+		draw_circle(p+Vector2(19,-29),4,accent)
+	marker(prop.at,p,prop.label,accent,48,40,true)
+
 func draw_props():
 	for prop in snapshot.get("props",[]):
 		var p := prop_position(prop)
+		if not MAP_RECT.grow(100).has_point(project(p)):
+			continue
+		if prop.id.begins_with("site_"):
+			site_art(prop,p)
+			continue
+		if story and (prop.id in ["wreck","winch"] or prop.id.begins_with("courier_")):
+			continue
 		diamond(p,INK,0.34)
 		if prop.id == "wreck":
 			draw_colored_polygon([p+Vector2(-26,-13),p+Vector2(27,-20),p+Vector2(13,4),p+Vector2(-18,6)],Color("794634"))
@@ -927,12 +1148,12 @@ func draw_crossings():
 				continue
 			var cell = snapshot.scene[key]
 			if target_at(cell):
-				var p := pos(cell)
+				var p := map_pos(cell)
 				landmark(p,key)
 				marker(cell,p,LABELS[key],GOLD,63 if key=="gate" else 49)
 	else:
 		for id in world.exits:
-			var p := pos(world.exits[id])
+			var p := map_pos(world.exits[id])
 			diamond(p,SEA,0.85)
 			diamond(p,INK,0.72)
 			beacon(p-Vector2(0,8))
@@ -943,7 +1164,7 @@ func draw_people():
 		# Keep bystanders out of the tactical layer.
 		if combat:
 			continue
-		var p := pos(npc.at)
+		var p := map_pos(npc.at)
 		var coat := Color.from_string(npc.appearance,GOLD)
 		if party.values().any(func(member): return member.at == npc.at):
 			p += Vector2(-7,-6)
@@ -968,7 +1189,7 @@ func draw_people():
 
 func draw_party():
 	if party.is_empty():
-		person(pawn+Vector2(19,8),SEA)
+		person(map_pos(snapshot.at)+Vector2(19,8),SEA)
 		return
 	var stacks := {}
 	for id in party:
@@ -981,21 +1202,27 @@ func draw_party():
 		for index in group.size():
 			var id = group[index]
 			var m = party[id]
-			var point := pos(cell)
+			var point := map_pos(cell)
 			if id == mover:
-				point = pawn
+				point = (pawn-MAP_CENTER-pan)/map_scale
 			elif group.size() == 1:
 				var shared = target_at(cell) or cell == local_npc.get("at",-1) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
 				point += Vector2(19,8) if shared else Vector2.ZERO
 			else:
 				point += Vector2((index-(group.size()-1)*0.5)*25,6+(index%2)*7)
 			if id == actor:
-				diamond(point,SEA,0.41)
+				diamond(point,SEA,0.66 if map_scale < 0.7 else 0.41)
+				if map_scale < 0.7:
+					var tip := point-Vector2(0,54)
+					var side := Vector2(8,10)/map_scale
+					draw_colored_polygon([tip,tip-side,tip+Vector2(side.x,-side.y)],INK)
+					draw_colored_polygon([tip-Vector2(0,2)/map_scale,tip-side*0.87,tip+Vector2(side.x,-side.y)*0.87],SEA)
+					occupied.append(Rect2(project(tip)-Vector2(8,10),Vector2(16,10)))
 			var coat := Color.from_string(m.appearance,SEA)
 			person(point,coat if m.hp > 0 else Color("6a6a6a"),m)
-			occupied.append(Rect2(point-Vector2(14,50),Vector2(30,54)))
+			occupied.append(Rect2(project(point-Vector2(14,50)),Vector2(30,54)*map_scale))
 	for foe in foes.values():
-		var p := pos(foe.at)
+		var p := map_pos(foe.at)
 		var active: bool = foe.get("id",focus) == focus
 		var tint := GOLD if active else Color("ffb294")
 		diamond(p,WHITE if foe.at == hover else tint,0.8 if active else 0.65)
@@ -1035,18 +1262,35 @@ func draw_hud():
 		label(Vector2(390,689),detail,15,SEA if distance <= reach else WHITE,426)
 	else:
 		var goal := "Pearl in pack" if snapshot.inventory else "Survey %d/4" % world.get("scraps",0)
-		if snapshot.scene.get("shore") == "carried":
+		if story:
+			goal = "%d places   ·   %s" % [snapshot.get("props",[]).size(),story.biome.capitalize()]
+		elif snapshot.scene.get("shore") == "carried":
 			goal += "   ·   Rope"
 		label(Vector2(400,665),"Turn %03d    /    %s" % [snapshot.turn,goal],16,GOLD)
 
 func _draw():
+	if snapshot:
+		labels.clear()
+		occupied.clear()
+		hits.clear()
+		draw_scene()
+		draw_crossings()
+		draw_props()
+		draw_path()
+		draw_people()
+		draw_party()
+		draw_set_transform(Vector2.ZERO)
+		draw_labels()
+		draw_hud()
+	box(Vector2.ZERO,860,108,Color("0b161d"))
 	box(Vector2(860,0),420,800,Color("14272d"))
 	box(Vector2(860,0),1,800,Color("385153"))
 	label(Vector2(895,52),"CAMPAIGN    /    JOURNAL",14,GOLD)
 	label(Vector2(895,86),"At the table",26,WHITE)
 	if not snapshot:
 		return
-	label(Vector2(43,48),"L A N T E R N    R E A C H      /      %02d" % world.get("visits",1),14,GOLD)
+	label(Vector2(43,43),story.title.to_upper() if story else "L A N T E R N    R E A C H      /      %02d" % world.get("visits",1),14,GOLD,288)
+	label(Vector2(348,91),"Scroll to zoom    ·    Right-drag to pan",14,SEA)
 	var title: String = snapshot.scene.name
 	var font: Font = ThemeDB.fallback_font
 	var size := 30
@@ -1057,14 +1301,3 @@ func _draw():
 			title = title.left(-1)
 		title += "…"
 	label(Vector2(42,91),title,size,WHITE,292)
-	labels.clear()
-	occupied.clear()
-	hits.clear()
-	draw_scene()
-	draw_crossings()
-	draw_props()
-	draw_path()
-	draw_people()
-	draw_party()
-	draw_labels()
-	draw_hud()

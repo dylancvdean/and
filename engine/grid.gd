@@ -14,6 +14,7 @@ func _init(width := SIZE, height := SIZE, spans := []):
 			points.append(Vector2i(x,span[0]))
 	var ids := {}
 	for id in points.size():
+		assert(not ids.has(points[id]), "Overlapping geometry at " + str(points[id]))
 		ids[points[id]] = id
 	for p in points:
 		var row := p.y & 1
@@ -36,32 +37,51 @@ static func route(start: int, end: int, blocked: Array) -> Array:
 
 # Breadth-first search gives equal cost to each of the six directions.
 func shortest(start: int, end: int, blocked: Array, rooms := []) -> Array:
+	if not cell(end,points.size()):
+		return []
+	var previous := {}
+	flood(start,blocked,rooms,-1,end,previous)
+	if end not in previous:
+		return []
+	var result := [end]
+	while end != start:
+		end = previous[end]
+		result.push_front(end)
+	return result
+
+# A single bounded traversal supplies all legal distances for movement
+# previews. When a destination is provided, also retain predecessors.
+func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, previous := {}) -> Dictionary:
 	var limit := points.size()
-	if rooms and rooms.size() != limit:
-		return []
-	if not cell(start,limit) or not cell(end,limit) or end in blocked or start in blocked:
-		return []
+	if not cell(start,limit) or (rooms and rooms.size() != limit):
+		return {}
 	var walls := {}
 	for tile in blocked:
+		if not cell(tile,limit):
+			return {}
 		walls[int(tile)] = true
-	var previous := {start:start}
+	if start in walls or end in walls:
+		return {}
+	var steps := {start:0}
+	if end >= 0:
+		previous[start] = start
 	var queue := [start]
 	var cursor := 0
 	while cursor < queue.size():
 		var here: int = queue[cursor]
 		cursor += 1
 		if here == end:
-			var result := [end]
-			while here != start:
-				here = previous[here]
-				result.push_front(here)
-			return result
+			break
+		if budget >= 0 and steps[here] >= budget:
+			continue
 		for neighbor in edges[here]:
-			if neighbor >= limit or neighbor in previous or neighbor in walls:
+			if neighbor in steps or neighbor in walls:
 				continue
 			# XML v1 links are cardinal. Extra hex edges may not bypass a doorway.
 			if rooms and rooms[here] != rooms[neighbor] and points[here].x != points[neighbor].x and points[here].y != points[neighbor].y:
 				continue
-			previous[neighbor] = here
+			if end >= 0:
+				previous[neighbor] = here
+			steps[neighbor] = steps[here] + 1
 			queue.append(neighbor)
-	return []
+	return steps
