@@ -395,6 +395,11 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 	return "After %d turns away, you return to %s. %s%s" % [
 		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 
+static func scene_at(s: Dictionary, site: String) -> Dictionary:
+	if site == s.world.id:
+		return s.scene
+	return s.world.places.get(site,{}).get("away",{}).get("scene",{})
+
 static func travel(s: Dictionary, destination: String, models) -> String:
 	var w: Dictionary = s.world
 	var origin: String = w.id
