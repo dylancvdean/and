@@ -152,6 +152,10 @@ static func neighbors(scene: Dictionary, tile: int) -> Array:
 static func path(scene: Dictionary, start: int, end: int, extra := []) -> Array:
 	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]),_terrain_cost(scene))
 
+static func safe_path(scene: Dictionary, start: int, end: int) -> Array:
+	return geometry(scene).shortest(start,end,scene.rocks,scene.get("rooms",[]),
+		func(a,b): return step_cost(scene,a,b) if fall_dice(scene,a,b) == 0 else -1)
+
 static func distances(scene: Dictionary, start: int, extra := [], budget := -1) -> Dictionary:
 	return geometry(scene).flood(start,scene.rocks + extra,scene.get("rooms",[]),budget,-1,{},_terrain_cost(scene))
 

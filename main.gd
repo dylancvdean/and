@@ -12,6 +12,7 @@ const Landing = preload("res://client/landing.gd")
 
 var state := {}
 var seats := Seats.new()
+var controls := {}
 var game: Campaign
 var store
 var view
@@ -61,6 +62,7 @@ func show_menu(reason := ""):
 	game = null
 	store = null
 	seats = Seats.new()
+	controls.clear()
 	busy = true
 	menu = Landing.new()
 	menu.live = live_available
@@ -186,6 +188,7 @@ func start_game(options: PackedStringArray):
 
 func disconnected(peer: int):
 	seats.leave(peer)
+	controls.erase(peer)
 	if not busy:
 		publish([])
 
@@ -217,6 +220,8 @@ func admit():
 		if actor not in next.party:
 			var pc = Party.create("Traveler " + actor.substr(1),"Guardian",false)
 			pc.at = next.at
+			pc.site = next.world.id
+			pc.following = ""
 			next.party[actor] = pc
 		if not Campaign.valid(next) or not store.write(next):
 			seats.leave(peer)
@@ -286,6 +291,7 @@ func fork_campaign(arguments: String) -> String:
 		return "Could not save the branch. Original slot still active."
 	store = destination
 	state = candidate
+	controls.clear()
 	return "Continuing in %s. The original save is unchanged." % slot
 
 @rpc("any_peer","call_remote","reliable")
@@ -301,7 +307,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	busy = true
 	if view:
 		view.status("Resolving…")
-	var actor: String = seats.peers[sender]
+	var actor := controlled_actor(sender)
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
 	if sender == 1 and action.begins_with("/fork "):
 		return publish([],fork_campaign(action.trim_prefix("/fork ")))
@@ -342,61 +348,81 @@ func request(action: String, target: String, tile: int, revision: int):
 					f.store_string(JSON.stringify(cfg, "\t"))
 			return publish([], "Model sampling & coherence settings saved.")
 		return publish([], "Invalid model settings.")
-	if sender == 1 and "--host" not in args and "--server" not in args and action.begins_with("/switch "):
+	if action.begins_with("/switch "):
 		var next_actor := action.trim_prefix("/switch ").strip_edges()
-		if state.combat.is_empty() and next_actor in state.party and state.party[next_actor].hp > 0:
-			seats.peers[1] = next_actor
-			return publish([],"Now leading as %s (%s)." % [state.party[next_actor].name,state.party[next_actor].role])
-		return publish([],"Cannot switch party members right now.")
+		if Campaign.can_direct(state,seats.peers[sender],next_actor) and state.party[next_actor].hp > 0:
+			var next := state.duplicate(true)
+			if not state.combat:
+				Campaign.lead(next,actor,next_actor)
+			if Campaign.valid(next) and store.write(next):
+				state = next
+				controls[sender] = next_actor
+				return publish([],"Now leading as %s (%s)." % [state.party[next_actor].name,state.party[next_actor].role])
+		busy = false
+		return send_view(sender,[],"Cannot switch party members right now.")
 	var result := {}
 	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
 		result = await game.revise(state,action)
 	elif action == "/ai" and tile == -1:
 		var key := Party.current(state) if state.combat else Campaign.companion(state)
-		if key and key not in seats.peers.values():
+		if key and not actively_controlled(key):
 			var copy := state.duplicate(true)
-			if await game.ai_turn(copy,key):
-				result = {"state":copy,"path":[]}
+			var moves := []
+			if await game.ai_turn(copy,key,moves):
+				result = {"state":copy,"path":[],"motions":moves}
 	else:
 		result = await game.turn(state,actor,action,target,tile)
 	if not result:
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	var candidate: Dictionary = result.state
+	var moves: Array = result.get("motions",[])
 	# A bounded batch prevents an all-companion initiative loop from blocking the host.
 	for step in 8:
 		var key := Party.current(candidate)
-		if not key or not candidate.party[key].ai or key in seats.peers.values():
+		if not key or not candidate.party[key].ai or actively_controlled(key):
 			break
-		if not await game.ai_turn(candidate,key):
+		if not await game.ai_turn(candidate,key,moves):
 			break
 	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(state):
 		return publish([],"Could not write a Creative Mode checkpoint. Turn cancelled.")
 	if not Campaign.valid(candidate) or not store.write(candidate):
 		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
-	publish(result.path,"",actor,result.get("motion",""))
+	publish(result.path,"",actor,result.get("motion",""),moves,result.get("origin",state.party[actor].site))
 
-func publish(path: Array, notice := "", moved := "", motion := ""):
+func controlled_actor(peer: int) -> String:
+	var seat: String = seats.peers[peer]
+	var selected: String = controls.get(peer,seat)
+	return selected if Campaign.can_direct(state,seat,selected) else seat
+
+func actively_controlled(id: String) -> bool:
+	return id in seats.peers.values() or seats.peers.keys().any(func(peer): return controlled_actor(peer) == id)
+
+func publish(path: Array, notice := "", moved := "", motion := "", motions := [], origin := ""):
 	busy = false
 	admit()
 	for peer in seats.peers:
-		send_view(peer,path,notice,moved,motion)
+		send_view(peer,path,notice,moved,motion,motions,origin)
 
-func send_view(peer: int,path: Array,notice: String,moved := "",motion := ""):
-	var snapshot := Campaign.snapshot(state,seats.peers[peer])
+func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",motions := [],origin := ""):
+	var actor := controlled_actor(peer)
+	var snapshot := Campaign.snapshot(state,actor)
+	snapshot.motions = motions
 	if path.size() > 1:
 		snapshot.mover = moved
 		snapshot.motion = motion
+		snapshot.motion_site = origin
 	snapshot.can_fork = peer == 1 and can_fork()
 	snapshot.can_loom = peer == 1
 	var provider = game.director.models if game and game.director else null
 	snapshot.live_models = provider != null
 	if peer == 1:
 		snapshot.model_config = provider.config.duplicate() if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {})
-	snapshot.can_switch = peer == 1 and "--host" not in args and "--server" not in args and state.combat.is_empty() and state.party.size() > 1
+	snapshot.switchable = state.party.keys().filter(func(id): return Campaign.can_direct(state,seats.peers[peer],id) and state.party[id].hp > 0)
+	snapshot.can_switch = snapshot.switchable.any(func(id): return id != actor)
 	snapshot.hosting = peer == 1 and "--host" in args
 	if snapshot.current:
-		snapshot.can_ai = snapshot.current not in seats.peers.values()
+		snapshot.can_ai = not actively_controlled(snapshot.current)
 	if peer == 1:
 		display(snapshot,path,notice)
 	else:

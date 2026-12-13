@@ -97,7 +97,15 @@ static func _multiple(s: Dictionary) -> bool:
 	return s.get("world") is Dictionary and s.world.get("id") in ["archive", "fen"]
 
 static func _foe_hp(s: Dictionary, id: String) -> int:
-	return _foe(s,id).hp + (2 if id == ECHO else 6) * (s.party.size() - 1)
+	return _foe(s,id).hp + (2 if id == ECHO else 6) * (local(s).size() - 1)
+
+static func local(s: Dictionary) -> Dictionary:
+	var site: String = s.get("world",{}).get("id","")
+	var present := {}
+	for id in s.party:
+		if s.party[id].get("site",site) == site:
+			present[id] = s.party[id]
+	return present
 
 static func _adjust(s: Dictionary) -> int:
 	return DIFFICULTY.get(s.get("difficulty", "standard"), 0)
@@ -364,7 +372,7 @@ static func flanking(s: Dictionary, actor: String, from_tile := -1, foe_id := ""
 	var origin: int = int(s.party[actor].at) if from_tile < 0 else from_tile
 	if not Grid.melee_reach(s.scene, origin, foe_tile):
 		return false
-	for id in s.party:
+	for id in local(s):
 		if id != actor and s.party[id].hp > 0 and Grid.melee_reach(s.scene, int(s.party[id].at), foe_tile):
 			return true
 	return false
@@ -394,7 +402,7 @@ static func _downed_adjacent(s: Dictionary, actor: String) -> String:
 	if not s.get("combat") is Dictionary or s.combat.is_empty() or actor not in s.party:
 		return ""
 	var origin := int(s.party[actor].at)
-	var ids: Array = s.party.keys()
+	var ids: Array = local(s).keys()
 	ids.sort()
 	for id in ids:
 		if id == actor or s.party[id].hp > 0:
@@ -413,7 +421,7 @@ static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 	var is_melee: bool = attack_range(s, actor) == 1
 	# 1. Consider moving adjacent to a downed ally if not already adjacent
 	var downed_id := ""
-	var ids: Array = s.party.keys()
+	var ids: Array = local(s).keys()
 	ids.sort()
 	for id in ids:
 		if id != actor and s.party[id].hp <= 0:
@@ -505,7 +513,7 @@ static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 static func _path(s: Dictionary, actor: String, tile: int) -> Array:
 	if not Grid.cell(tile,Grid.count(s.scene)) or not s.combat or actor not in s.party or actor != current(s):
 		return []
-	if s.combat.remaining <= 0 or s.party.values().any(func(p): return p.at == tile):
+	if s.combat.remaining <= 0 or local(s).values().any(func(p): return p.at == tile):
 		return []
 	var blocked := [int(s.combat.at)]
 	if s.combat.other:
@@ -520,7 +528,7 @@ static func reachable(s: Dictionary, actor: String) -> Array:
 	if s.combat.other:
 		blocked.append(int(s.combat.other.at))
 	var distances := Grid.distances(s.scene,s.party[actor].at,blocked,s.combat.remaining)
-	for ally in s.party.values():
+	for ally in local(s).values():
 		distances.erase(int(ally.at))
 	var tiles := distances.keys()
 	tiles.sort()
@@ -537,7 +545,7 @@ static func jump_options(s: Dictionary, actor: String) -> Dictionary:
 	if member.hp <= 0 or (s.combat and current(s) != actor):
 		return {}
 	var blocked := foes(s).map(func(unit): return int(unit.at))
-	for p in s.party.values():
+	for p in local(s).values():
 		blocked.append(int(p.at))
 	var options := {}
 	var budget: int = s.combat.remaining if s.combat else -1
@@ -553,7 +561,7 @@ static func climb_options(s: Dictionary, actor: String) -> Array:
 		return []
 	var blocked: Array = foes(s).map(func(unit): return int(unit.at))
 	if s.combat:
-		for p in s.party.values():
+		for p in local(s).values():
 			blocked.append(int(p.at))
 	var options := []
 	for tile in Grid.neighbors(s.scene,member.at):
@@ -605,7 +613,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 		var dest: int = path[i]
 		var source: int = path[i-1]
 		if not jump_plan:
-			member.runup = mini(2,int(member.get("runup",0))+1) if Grid.elevation(s.scene,source) == Grid.elevation(s.scene,dest) else 0
+			member.runup = _runup(s.scene,member,source,dest)
 		completed.append(dest)
 		member.at = dest
 		s.at = dest
@@ -682,7 +690,7 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append("challenge")
 		if member.hp < member.max_hp and member.hit_dice > 0:
 			ops.append("short_rest")
-		if s.party.values().any(_needs_rest):
+		if local(s).values().any(_needs_rest):
 			ops.append("rest")
 		if _charm(s) in member.equipment:
 			ops.append("unequip")
@@ -704,7 +712,7 @@ static func actions(s: Dictionary, actor: String) -> Array:
 		if _downed_adjacent(s, actor):
 			ops.append("stabilize")
 		ops.append("guard")
-		var wounded: bool = s.party.values().any(func(p): return p.hp < p.max_hp)
+		var wounded: bool = local(s).values().any(func(p): return p.hp < p.max_hp)
 		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger","Rogue","Paladin"] or in_range)
 		if member.focus > 0 and usable:
 			ops.append(STATS[member.role].skill)
@@ -714,9 +722,9 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			for spell in prepared(member):
 				if spell in ["shimmer","frostbite","firebolt","entangle","radiance"] and not in_range:
 					continue
-				if spell == "ward" and not s.party.values().any(func(p): return "Warded" not in p.conditions):
+				if spell == "ward" and not local(s).values().any(func(p): return "Warded" not in p.conditions):
 					continue
-				if spell == "bless" and not s.party.values().any(func(p): return "Blessed" not in p.conditions):
+				if spell == "bless" and not local(s).values().any(func(p): return "Blessed" not in p.conditions):
 					continue
 				if spell == "renew" and not wounded:
 					continue
@@ -749,7 +757,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			_advance(s, rng, log)
 			return " ".join(log)
 		"rest":
-			for p in s.party.values():
+			for p in local(s).values():
 				Character.long_rest(p)
 				p.focus = p.max_focus
 			var camp := _camp_banter(s)
@@ -890,14 +898,14 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			_apply_hit(member, s.combat, hit, log)
 		"renew":
 			Character.spend_slot(member)
-			var patient_id := _weakest_id(s.party)
+			var patient_id := _weakest_id(local(s))
 			var patient: Dictionary = s.party[patient_id]
 			var recovered := _heal(patient, Rules.roll(rng,2,8)+2)
 			_clear_dying(s, patient_id)
 			log.append("%s renews %s for %d HP." % [member.name,patient.name,recovered])
 		"bless":
 			Character.spend_slot(member)
-			for ally in s.party.values():
+			for ally in local(s).values():
 				if ally.hp > 0 and "Blessed" not in ally.conditions:
 					ally.conditions.append("Blessed")
 			log.append("%s invokes a blessing. Allies add 1d4 to attacks and saving throws." % member.name)
@@ -932,7 +940,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			Character.spend_slot(member)
 			var dmg := Rules.roll(rng, 2, 6)
 			s.combat.hp = maxi(0, s.combat.hp - dmg)
-			var patient_id := _weakest_id(s.party)
+			var patient_id := _weakest_id(local(s))
 			var patient: Dictionary = s.party[patient_id]
 			var healed := _heal(patient, Rules.roll(rng, 1, 6))
 			_clear_dying(s, patient_id)
@@ -966,7 +974,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			log.append("%s strikes %s with a volley for %d damage%s." % [member.name,s.combat.name,damage,note])
 		"ward":
 			Character.spend_slot(member)
-			for ally in s.party.values():
+			for ally in local(s).values():
 				if "Warded" not in ally.conditions:
 					ally.conditions.append("Warded")
 			log.append("%s weaves a ward. Each ally halves the next hit." % member.name)
@@ -996,7 +1004,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			log.append(burst_log)
 		"mend":
 			member.focus -= 1
-			var patient_id := _weakest_id(s.party)
+			var patient_id := _weakest_id(local(s))
 			var patient: Dictionary = s.party[patient_id]
 			var recovered := _heal(patient, Rules.roll(rng, 1, 8) + 3)
 			_clear_dying(s, patient_id)
@@ -1052,7 +1060,7 @@ static func _retreat_tile(s: Dictionary, actor: String) -> int:
 	var tiles := nearby.keys()
 	tiles.sort()
 	for tile in tiles:
-		if tile == int(s.party[actor].at) or s.party.values().any(func(p): return p.at == tile):
+		if tile == int(s.party[actor].at) or local(s).values().any(func(p): return p.at == tile):
 			continue
 		var gap: int = foe_dists.get(tile, 0)
 		if gap > best_gap:
@@ -1079,7 +1087,7 @@ static func _weakest_id(party: Dictionary) -> String:
 	return weakest_id
 
 static func _camp_banter(s: Dictionary) -> String:
-	var ids: Array = s.party.keys()
+	var ids: Array = local(s).keys()
 	ids.sort()
 	if ids.size() < 2:
 		return ""
@@ -1115,7 +1123,7 @@ static func _order(initiative: Dictionary) -> Array:
 	return order
 
 static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
-	var ids: Array = s.party.keys()
+	var ids: Array = local(s).keys()
 	ids.sort()
 	var foe := _foe(s)
 	var initiative := {FOE: Rules.roll(rng, 1, 20) + foe.dex}
@@ -1146,7 +1154,7 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 
 static func _spawn(s: Dictionary, reserved := -1) -> int:
 	var used := [s.scene.keeper, s.scene.gate, s.scene.relic, reserved]
-	for p in s.party.values():
+	for p in local(s).values():
 		used.append(p.at)
 	if s.scene.has("shape"):
 		# Start close enough to engage even when the party has explored a
@@ -1172,7 +1180,7 @@ static func _spawn(s: Dictionary, reserved := -1) -> int:
 		if tile not in used and not Grid.path(s.scene,56,tile).is_empty():
 			return tile
 	for tile in [s.scene.gate, s.scene.relic, s.scene.keeper]:
-		if tile != reserved and not s.party.values().any(func(p): return p.at == tile):
+		if tile != reserved and not local(s).values().any(func(p): return p.at == tile):
 			return tile
 	return -1
 
@@ -1199,7 +1207,7 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 				fight.initiative.erase(id)
 				fight.foe_effects.erase(id)
 				fight.index -= 1
-			if s.party.values().all(func(p): return p.hp == 0):
+			if local(s).values().all(func(p): return p.hp == 0):
 				_end(s)
 				log.append("The party falls back to safety. Rest before trying again.")
 				return
@@ -1273,7 +1281,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var route := []
 	var best_cost := 2147483647
 	var elevated: bool = s.scene.has("elevation")
-	var blocked: Array = s.party.values().map(func(p): return int(p.at))
+	var blocked: Array = local(s).values().map(func(p): return int(p.at))
 	if s.combat.other:
 		blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
 	var previous := {}
@@ -1410,40 +1418,90 @@ static func grant_xp(p: Dictionary, amount: int) -> bool:
 		return true
 	return false
 
-static func follow(s: Dictionary, actor: String, path: Array = []):
+static func followers(s: Dictionary, actor: String) -> Array:
+	var ids := []
+	for id in local(s):
+		var pc: Dictionary = s.party[id]
+		if id != actor and pc.hp > 0 and pc.get("following",actor if pc.ai else "") == actor:
+			ids.append(id)
+	ids.sort()
+	return ids
+
+static func march_leg(scene: Dictionary, pc: Dictionary, dest: int, rng: RandomNumberGenerator, motion: Dictionary, prefer_jump := false) -> bool:
+	var source: int = pc.at
+	if source == dest:
+		return true
+	var route := Grid.safe_path(scene,source,dest)
+	if route.is_empty() or prefer_jump:
+		var plan := Grid.jump_plan(scene,source,dest,pc.abilities.str,-1,[],pc.get("runup",0) >= 2)
+		if plan and Grid.fall_dice(scene,source,dest,true) == 0:
+			pc.runup = 0
+			if not plan.dc or Character.check(pc,"athletics",plan.dc,rng).success:
+				motion.jumps.append(motion.path.size()-1)
+				motion.path.append(dest)
+				pc.at = dest
+				return true
+		if route.is_empty():
+			return false
+	for i in range(1,route.size()):
+		motion.path.append(route[i])
+		pc.runup = _runup(scene,pc,route[i-1],route[i])
+	pc.at = dest
+	return true
+
+static func _runup(scene: Dictionary, pc: Dictionary, source: int, dest: int) -> int:
+	return mini(2,int(pc.get("runup",0))+1) if Grid.elevation(scene,source) == Grid.elevation(scene,dest) else 0
+
+static func follow(s: Dictionary, actor: String, path: Array = [], rng: RandomNumberGenerator = null, jumped := false, only := "") -> Dictionary:
+	var report := {"motions":[],"left":[]}
 	if not s.get("combat", {}).is_empty() or actor not in s.party:
-		return
+		return report
+	if rng == null:
+		rng = RandomNumberGenerator.new()
 	var dest := int(s.party[actor].at)
 	var taken := [dest]
-	var candidates := []
-	# Prefer tiles immediately behind the leader along the walked path, then adjacent walkable hexes
-	if path.size() > 1:
-		for i in range(path.size() - 2, -1, -1):
-			var cell := int(path[i])
-			if cell not in candidates and cell not in s.scene.rocks:
-				candidates.append(cell)
-	for n in Grid.neighbors(s.scene, dest):
-		if n not in candidates and n not in s.scene.rocks and not Grid.path(s.scene, dest, n).is_empty():
-			candidates.append(n)
-	var ids: Array = s.party.keys()
-	ids.sort()
-	for id in ids:
-		var is_local_hero: bool = id == "host" and s.get("claims", {}).get("host", "") == "local"
-		if id == actor or s.party[id].hp <= 0 or (not s.party[id].ai and not is_local_hero):
-			continue
-		var spot := int(s.party[id].at)
-		for c in candidates:
-			var route := Grid.path(s.scene,spot,c)
-			if c not in taken and route and not range(1,route.size()).any(func(i): return Grid.fall_dice(s.scene,route[i-1],route[i]) > 0):
-				spot = c
-				break
-		s.party[id].at = spot
-		s.party[id].runup = 0
-		taken.append(spot)
+	var ids := followers(s,actor)
+	if only:
+		ids = ids.filter(func(id): return id == only)
+	for id in local(s):
+		if id != actor and id not in ids:
+			taken.append(s.party[id].at)
+	var site: String = s.get("world",{}).get("id","")
+	for rank in ids.size():
+		var id: String = ids[rank]
+		var pc: Dictionary = s.party[id]
+		var motion := {"id":id,"site":site,"path":[int(pc.at)],"jumps":[]}
+		var reached := true
+		if jumped and path.size() > 1:
+			reached = march_leg(s.scene,pc,path.front(),rng,motion) and march_leg(s.scene,pc,dest,rng,motion,true)
+		else:
+			for step in range(0,path.size()-1-rank):
+				if not march_leg(s.scene,pc,path[step],rng,motion):
+					reached = false
+					break
+		if reached:
+			var options := []
+			var trail := path.size()-2-rank
+			if not jumped and trail >= 0:
+				options.append(path[trail])
+			for tile in Grid.neighbors(s.scene,dest):
+				if Grid.occupiable(s.scene,tile) and tile not in options and Grid.melee_reach(s.scene,tile,dest):
+					options.append(tile)
+			reached = jumped and pc.at == dest
+			for tile in options:
+				if tile not in taken and march_leg(s.scene,pc,tile,rng,motion):
+					reached = true
+					break
+		if not reached:
+			report.left.append(pc.name)
+		taken.append(pc.at)
+		if motion.path.size() > 1:
+			report.motions.append(motion)
+	return report
 
 static func _award(s: Dictionary):
 	s.cleared = true
-	for p in s.party.values():
+	for p in local(s).values():
 		p.xp += 300
 		p.hit_dice += Rules.level(p.xp) - p.level
 		p.level = Rules.level(p.xp)
@@ -1458,7 +1516,7 @@ static func _award(s: Dictionary):
 	_end(s)
 
 static func _end(s: Dictionary):
-	for member in s.party.values():
+	for member in local(s).values():
 		for status in COMBAT_CONDITIONS:
 			member.conditions.erase(status)
 		member.hp = maxi(1, member.hp)
@@ -1543,7 +1601,7 @@ static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var health := _foe_hp(s,id)
 	if unit.get("max_hp") != health or not _number(unit.get("hp"),1,health):
 		return false
-	for member in s.party.values():
+	for member in local(s).values():
 		if member.at == unit.at or not Grid.occupiable(s.scene,unit.at):
 			return false
 	return true
@@ -1554,8 +1612,13 @@ static func valid(s: Dictionary) -> bool:
 	if not s.get("combat") is Dictionary or not s.get("cleared") is bool:
 		return false
 	var fight: Dictionary = s.combat
+	var present := local(s)
 	for id in s.party:
-		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(s.party[id], not fight.is_empty(),Grid.count(s.get("scene",{})),_charm(s)):
+		var pc = s.party[id]
+		if not pc is Dictionary:
+			return false
+		var scene: Dictionary = s.get("scene",{}) if id in present else s.world.places.get(pc.get("site"),{}).get("away",{}).get("scene",{})
+		if id in [FOE,ECHO] or not _text(id, 64) or not _valid_member(pc, id in present and not fight.is_empty(),Grid.count(scene),_charm(s)):
 			return false
 	if fight.is_empty():
 		return true
@@ -1569,7 +1632,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	if not _valid_foe(s,fight):
 		return false
-	var ids: Array = s.party.keys() + [fight.id]
+	var ids: Array = present.keys() + [fight.id]
 	if fight.other:
 		if fight.other.size() != 5 or not _valid_foe(s,fight.other):
 			return false
@@ -1590,7 +1653,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	for key in fight.death_saves:
 		var tally = fight.death_saves[key]
-		if key not in s.party or not tally is Dictionary or tally.size() != 2:
+		if key not in present or not tally is Dictionary or tally.size() != 2:
 			return false
 		if not _number(tally.get("s"), 0, 3) or not _number(tally.get("f"), 0, 3):
 			return false
@@ -1602,9 +1665,9 @@ static func valid(s: Dictionary) -> bool:
 			if eff not in FOE_EFFECTS or list.count(eff) != 1:
 				return false
 	var actor := current(s)
-	if actor not in s.party or s.party[actor].hp == 0:
+	if actor not in present or s.party[actor].hp == 0:
 		return false
 	for id in fight.guards:
-		if not s.party.has(id) or id == actor or s.party[id].hp == 0 or fight.guards.count(id) != 1:
+		if id not in present or id == actor or s.party[id].hp == 0 or fight.guards.count(id) != 1:
 			return false
 	return true

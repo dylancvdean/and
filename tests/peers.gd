@@ -4,6 +4,7 @@ extends SceneTree
 const PRIVATE_MARKER := "peers-test-private-note"
 var app = preload("res://main.tscn").instantiate()
 var sent := false
+var denied := false
 
 func _initialize():
 	root.add_child(app)
@@ -48,6 +49,13 @@ func test():
 			print("JOINED ",expected)
 			joined = true
 		if s.party.size() != 2 or not FileAccess.file_exists(app.option("--barrier","")):
+			continue
+		if not denied:
+			check(s.controllable == [expected],"Seat can control another player's member")
+			denied = true
+			app.view.send("/switch " + ("p2" if expected == "host" else "host"))
+			continue
+		if app.view.waiting and not sent:
 			continue
 		var positions := [[56,56],[48,56],[48,57],[48,58],[49,58]]
 		check(s.turn >= initial and s.turn <= initial+2,"Unexpected turn")
