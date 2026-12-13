@@ -1166,12 +1166,41 @@ func harbor():
 		var p := Vector2(65+i*10,178-abs(sin(i*1.8))*34)
 		draw_colored_polygon([p+Vector2(-21,30),p+Vector2(1,-26),p+Vector2(25,30)],Color("295959") if i%2 else Color("387263"))
 
+func tavern_table(p: Vector2, seed_val: int):
+	diamond(p,Color("160f0b"),0.66)
+	if seed_val % 3 == 0:
+		# Iron-banded oak ale barrel
+		box(p+Vector2(-13,-26),26,26,Color("5e3b24"))
+		box(p+Vector2(-10,-26),8,26,Color("7a4f31"))
+		for y in [-21,-9]:
+			box(p+Vector2(-14,y),28,3,Color("3c3633"))
+		diamond(p-Vector2(0,26),Color("805536"),0.32)
+	else:
+		# Scarred oak tavern table with flickering candle & pewter tankard
+		box(p+Vector2(-17,-14),6,16,Color("382316"))
+		box(p+Vector2(11,-14),6,16,Color("382316"))
+		diamond(p-Vector2(0,16),Color("6b452b"),0.58)
+		diamond(p-Vector2(0,19),Color("855838"),0.54)
+		# Pewter tankard
+		box(p+Vector2(-9,-28),7,10,Color("7a8084"))
+		# Flickering beeswax candle
+		box(p+Vector2(6,-28),4,10,Color("ede0c2"))
+		draw_circle(p+Vector2(8,-31),13,Color("ffa84222"))
+		draw_circle(p+Vector2(8,-31),3,GOLD)
+
 func draw_scene():
 	var indoors: bool = world.get("interior",false)
+	var is_tavern: bool = world.get("tavern",false)
 	var site: String = world.get("id","court")
 	var biome: String = story.get("biome","")
-	var backdrop := Color({"grove":"18211b","frost":"142434","ember":"2e1613"}.get(biome,"162122"))
-	if not indoors or story:
+	var backdrop := Color("1a110c") if is_tavern else Color({"grove":"18211b","frost":"142434","ember":"2e1613"}.get(biome,"162122"))
+	if is_tavern:
+		# Warm candlelit tavern-floor surround & subtle hearth glow
+		for y in 128:
+			var room := Color("0d0907").lerp(backdrop,sin(PI*y/128.0))
+			box(Vector2(0,54+y*5),922,5,room)
+		draw_circle(Vector2(461,340),290,Color("d97a2b0d"))
+	elif not indoors or story:
 		for y in 128:
 			var sea := Color("0a0b0d").lerp(backdrop,sin(PI*y/128.0))
 			box(Vector2(0,54+y*5),922,5,sea)
@@ -1201,6 +1230,8 @@ func draw_scene():
 		"grove": palette = ["4e5e41","576545","475741","5d6b48"]
 		"frost": palette = ["4a6476","536e80","5e7989","435b6d"]
 		"ember": palette = ["613c33","6b4439","58352e","734b3d"]
+	if is_tavern:
+		palette = ["5c402c","664731","523827","6c4c34"]
 	for i in terrain:
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
@@ -1227,7 +1258,11 @@ func draw_scene():
 		for k in 5:
 			var speck := p+Vector2(((i+11)*37+k*17)%43-21,((i+3)*11+k*23)%19-9)
 			box(speck,3+i%4,2,color.darkened(0.08))
-		if biome in ["frost","ember"] and i%4 == 0:
+		if is_tavern:
+			for shift in [-1,1]:
+				var offset := Vector2(12*shift,6*shift)
+				draw_line(p+offset+Vector2(-22,11),p+offset+Vector2(22,-11),color.darkened(0.28),1.6)
+		elif biome in ["frost","ember"] and i%4 == 0:
 			var accent := Color("d6ebfa") if biome=="frost" else Color("ff9c55")
 			draw_polyline([p+Vector2(-20,3),p+Vector2(-8,-3),p+Vector2(-2,5),p+Vector2(12,0)],accent,1.6)
 		elif biome in ["frost","ember"]:
@@ -1261,7 +1296,9 @@ func draw_scene():
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
 			continue
-		if biome in ["ember","frost"]:
+		if is_tavern:
+			tavern_table(p,i)
+		elif biome in ["ember","frost"]:
 			hex(p,backdrop,0.95)
 			diamond(p,Color("814639") if biome=="ember" else Color("53849a"),0.47)
 			diamond(p-Vector2(0,7),Color("f88950") if biome=="ember" else Color("a2dae6"),0.42)
@@ -1818,9 +1855,12 @@ func draw_hud():
 
 func draw_atmosphere():
 	var biome: String = story.get("biome","")
+	var is_tavern: bool = world.get("tavern",false)
 	var indoors: bool = world.get("interior",false) and not story
 	var mote_color := Color("ffd98a")
-	if biome == "frost":
+	if is_tavern:
+		mote_color = Color("ffb85c")
+	elif biome == "frost":
 		mote_color = Color("dff4ff")
 	elif biome == "ember":
 		mote_color = Color("ff934f")

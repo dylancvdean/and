@@ -242,13 +242,13 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	var ruin_res := Sites.resolve(ls, {"at": 111}, "decipher", "p2", rng)
 	assert("Arcana" in ruin_res)
 	assert(Party.valid(ls))
-	# 5. Traditional D&D tavern opening introduces the actual party members
+	# 5. Traditional D&D tavern opening introduces the actual party members inside the starting tavern
 	var tpl: Dictionary = Stories.TEMPLATES[0]
 	var story := {"title": tpl.title, "premise": tpl.premise, "biome": tpl.biome,
-		"sites": {"court": {"name": "Weeping Ford", "description": "Rain falls on the ford."}}}
+		"sites": {"court": {"name": "The Drowned Stag", "npc": "Ser Gareth Thorne", "role": "Oathbreaker knight", "description": "Rain drums against the panes."}}}
 	var opening := Stories.tavern_opening(story, ls.party)
 	assert("The Drowned Stag" in opening and "Hero1" in opening and "Hero2" in opening)
-	# 6. New procedural feature archetypes (trap, locked, fallen, spring, secret, banner) & biome coherence
+	# 6. Tavern interior labels on court + outdoor biome-coherent labels on quay
 	ls.story = story
 	ls.world.places.court.features.append_array([
 		{"kind": "trap", "at": 112, "used": false},
@@ -258,8 +258,14 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 		{"kind": "secret", "at": 116, "used": false},
 		{"kind": "banner", "at": 117, "used": false}
 	])
-	var labels := Sites.props(ls).map(func(p): return p.label)
-	assert("Mire snare" in labels and "Moss-locked chest" in labels and "Drowned standard" in labels)
+	var tavern_labels := Sites.props(ls).map(func(p): return p.label)
+	assert("Cellar strongbox" in tavern_labels and "Taproom bar" in tavern_labels and "War-map table" in tavern_labels)
+	ls.world.id = "quay"
+	ls.world.places.quay = {"features": ls.world.places.court.features}
+	var outdoor_labels := Sites.props(ls).map(func(p): return p.label)
+	assert("Mire snare" in outdoor_labels and "Moss-locked chest" in outdoor_labels and "Drowned standard" in outdoor_labels)
+	ls.world.id = "court"
+	ls.world.places.erase("quay")
 	assert(Sites.resolve(ls, {"at": 112}, "disarm", "p1", rng) != "")
 	assert(Sites.resolve(ls, {"at": 113}, "unlock", "p1", rng) != "")
 	assert(Sites.resolve(ls, {"at": 114}, "examine", "p2", rng) != "")

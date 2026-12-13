@@ -44,7 +44,7 @@ func _ready():
 	Dashboard.skin(btn_depart)
 	btn_depart.add_theme_font_override("font", serif)
 	btn_depart.add_theme_font_size_override("font_size", 17)
-	btn_depart.text = "Step Out Into the Wilds"
+	btn_depart.text = "Look Around the Tavern"
 	btn_depart.pressed.connect(func():
 		hide()
 		dismissed.emit(false)

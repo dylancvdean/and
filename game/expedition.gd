@@ -196,7 +196,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.site_progress = Sites.discovered_count(s)
 	if s.has("story"):
 		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome,
-			"tavern":Stories.TAVERNS.get(s.story.biome,Stories.TAVERNS.grove).name}
+			"tavern":s.story.sites.court.name}
 	data.interactions = Objects.available(s)
 	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	data.shared = []

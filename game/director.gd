@@ -108,8 +108,17 @@ func narrate(s, action, result) -> String:
 	if s.scene.has("shore"):
 		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
 	if s.has("world"):
+		var wview := World.public_view(s)
 		var phase := World.atmosphere(int(s.get("turn",0)))
-		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty + ". Time: " + phase.label + "."
+		var setting_kind := "Inside tavern" if wview.get("tavern",false) else ("Indoors" if wview.get("interior",false) else "Outdoors")
+		var exit_names: Array = wview.get("destinations",{}).values()
+		facts += " Setting: %s (%s). Exits lead to: %s. %s Difficulty: %s. Time: %s." % [
+			setting_kind, s.scene.name, ", ".join(exit_names), s.world.region.premise, s.difficulty, phase.label]
+		var prop_names := []
+		for prop in Sites.props(s).slice(0, 6):
+			prop_names.append(prop.label)
+		if prop_names:
+			facts += "\nVisible here: " + ", ".join(prop_names) + "."
 		var clues := Sites.discovered_lore(s)
 		if clues:
 			facts += "\nClues uncovered: " + " ".join(clues.slice(-2))

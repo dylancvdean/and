@@ -221,7 +221,8 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 	var shift := 0
 	if models:
 		var facts := {"name":person.name,"role":person.role,"goal":person.goal,"visitor":pc,
-			"rapport":score,"place":world.name,"visible_sign":world.event,"visits":world.visits,
+			"rapport":score,"place":world.name,"setting":"inside tavern" if world.get("tavern",false) else ("indoors" if world.get("interior",false) else "outdoors"),
+			"exits":world.get("destinations",{}).values(),"visible_sign":world.event,"visits":world.visits,
 			"threat_cleared":s.get("cleared",false),"time_of_day":world.get("phase",{}).get("label",""),
 			"crew":quest.alliance,"objective":quest.objective,"advice":advice}
 		if s.has("story"):

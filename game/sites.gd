@@ -68,6 +68,35 @@ const SECRET_LORE = {
 		"An etched brass token bears the survey-master's cipher for the old bell-schedule."
 	]
 }
+const TAVERN_NAMES = {
+	"cache":"Quartermaster's crate","shrine":"Hearth-shrine","fire":"Roaring hearth",
+	"ruin":"Notice board","tree":"Hanging herb rack","crystal":"Curio shelf",
+	"tent":"Hearthside alcove","trap":"Loose floorboard","locked":"Cellar strongbox",
+	"fallen":"Wounded road-scout","spring":"Taproom bar","secret":"Corner booth whispers",
+	"banner":"War-map table"
+}
+const TAVERN_DONE = {
+	"cache":"Searched crate","shrine":"Lit hearth-shrine","fire":"Stoked hearth",
+	"ruin":"Read notices","tree":"Picked herbs","crystal":"Cleared shelf",
+	"tent":"Rested alcove","trap":"Checked boards","locked":"Opened strongbox",
+	"fallen":"Tended scout","spring":"Empty tankards","secret":"Overheard rumor",
+	"banner":"Studied map"
+}
+const TAVERN_INSPECT = {
+	"cache":"A stenciled travel crate left beside the cellar stairs.",
+	"shrine":"A soot-darkened traveler's niche set into the chimney breast.",
+	"fire":"Oak logs crackle inside the broad stone fireplace.",
+	"ruin":"Pinned writs, charcoal sketches, and faded bounties cover the timber board.",
+	"tree":"Bundles of dried bitterthorn and rosemary dangle from the rafters.",
+	"crystal":"Oddities bartered by passing delvers glitter on a dusty wall shelf.",
+	"tent":"A high-backed wooden bench tucked out of the draft.",
+	"trap":"A warped oak plank hides a shallow smuggling hollow beneath.",
+	"locked":"A banded iron footlocker chained beneath the stairs.",
+	"fallen":"A mud-splattered scout nurses a bandaged arm in the corner.",
+	"spring":"Pewter tankards and a steaming cauldron of spiced stew line the bar.",
+	"secret":"Two hooded patrons speak in low tones behind a tall settle.",
+	"banner":"A scarred oak table weighted down with charcoal maps and iron tokens."
+}
 const NUMBER = 16
 
 # Expand only fresh scenes. Existing boards retain their exact footprints.
@@ -86,14 +115,19 @@ static func expand(scene: Dictionary, shape: int):
 			scene.rocks.append(tile)
 			reachable = after
 
-static func populate(scene:Dictionary,place:Dictionary):
+static func populate(scene:Dictionary,place:Dictionary,is_tavern := false):
 	if not scene.has("shape") or place.has("features"):
 		return
 	var available := Grid.distances(scene,56)
 	var tiles := available.keys().filter(func(t): return t >= 108 and t not in [scene.gate,scene.keeper,scene.relic])
 	tiles.shuffle()
-	# Every expanded map contains all 13 feature archetypes plus 3 extra exploration/shard hooks.
-	var kinds := KINDS.keys() + ["crystal","cache","trap"]
+	var kinds: Array
+	if is_tavern:
+		# Indoor tavern/inn features only—no outdoor snares.
+		kinds = ["fire","ruin","spring","banner","locked","secret","fallen","cache","tent","shrine","tree","crystal","cache","secret","fallen","ruin"]
+	else:
+		# Every expanded outdoor map contains all 13 feature archetypes plus 3 extra exploration/shard hooks.
+		kinds = KINDS.keys() + ["crystal","cache","trap"]
 	kinds.shuffle()
 	var chosen := []
 	var spare := []
@@ -135,7 +169,12 @@ static func balance(s:Dictionary) -> int:
 				total += {"shrine":-1,"crystal":1,"cache":1}.get(item.kind,0)
 	return total
 
+static func _is_tavern(s: Dictionary) -> bool:
+	return s.has("story") and s.get("world") is Dictionary and s.world.get("id","") == "court"
+
 static func _label(s: Dictionary, kind: String, used: bool) -> String:
+	if _is_tavern(s):
+		return TAVERN_DONE[kind] if used else TAVERN_NAMES[kind]
 	if used:
 		return DONE[kind]
 	var biome: String = s.story.get("biome","") if s.get("story") is Dictionary else ""
@@ -212,6 +251,8 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 		if f.at != item.at:
 			continue
 		if op == "inspect":
+			if _is_tavern(s):
+				return "You have already checked this corner. " + TAVERN_DONE[f.kind] + "." if f.used else TAVERN_INSPECT[f.kind]
 			return "You have already visited this spot. " + DONE[f.kind] + "." if f.used else KINDS[f.kind][2]
 		if f.used or op != KINDS[f.kind][1] or (f.kind == "shrine" and balance(s)<1):
 			return ""

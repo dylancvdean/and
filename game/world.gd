@@ -82,7 +82,7 @@ DM:""" % s.scene.name)
 		"region":region, "places":{"court":_place()}, "court_name":s.scene.name}
 	if s.has("story"):
 		s.world.sandbox = true
-	Sites.populate(s.scene,s.world.places.court)
+	Sites.populate(s.scene,s.world.places.court,s.has("story"))
 
 static func _name(world: Dictionary, id: String) -> String:
 	return world.court_name if id == "court" else world.region[id]
@@ -233,8 +233,9 @@ static func public_view(s: Dictionary) -> Dictionary:
 	var destinations := {}
 	for id in exits:
 		destinations[id] = _name(w,id)
-	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive",
-		"exits":exits, "destinations":destinations, "premise":w.region.premise,
+	var is_tavern: bool = s.has("story") and w.id == "court"
+	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive" or is_tavern,
+		"tavern":is_tavern, "exits":exits, "destinations":destinations, "premise":w.region.premise,
 		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
 		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w),
 		"phase":atmosphere(int(s.get("turn",0)))}

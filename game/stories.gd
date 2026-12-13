@@ -28,24 +28,26 @@ const UNTITLED = {"grove":"The Thornwood March","ember":"The Ashfall Road","fros
 const TAVERNS = {
 	"grove": {
 		"name": "The Drowned Stag",
-		"scene": "Rain drums against the leaded panes of The Drowned Stag while peat smoke curls from the hearth. Your company shares a scarred oak table near the fire—strangers brought together by thin purses and darker rumors.",
-		"arrival": "The heavy oak door bangs open. Ser Gareth Thorne steps in out of the downpour, sets a mud-streaked iron signet on your table, and leans over the candle."
+		"scene": "Rain drums against the leaded panes while peat smoke curls from the hearth. Your company shares a scarred oak table near the fire—strangers brought together by thin purses and darker rumors.",
+		"arrival": "The heavy oak door bangs open. Ser Gareth Thorne steps in out of the downpour, sets a mud-streaked iron signet beside your tankards, and leans over the candle."
 	},
 	"ember": {
 		"name": "The Slag & Tankard",
-		"scene": "Cinder-dust drifts through the canvas flaps of The Slag & Tankard, where sellswords dice over iron-bitter ale and a forge-brazier roars at the center of the tent.",
-		"arrival": "Torvald Ironbrow shoulders past the mercs, drops a soot-blackened rune-wedge onto your table with a heavy ring, and eyes your gear."
+		"scene": "Cinder-dust drifts through the heavy canvas flaps where sellswords dice over iron-bitter ale and a forge-brazier roars at the center of the hall.",
+		"arrival": "Torvald Ironbrow shoulders past the mercs, drops a soot-blackened rune-wedge onto your oak table with a heavy ring, and eyes your gear."
 	},
 	"frost": {
 		"name": "The Frozen Horn",
-		"scene": "Wind howls off the high pass while pine logs pop in the hearth of The Frozen Horn. Frost coats the antlers above the bar as your newly met company warms its hands around mulled cider.",
+		"scene": "Wind howls off the high pass while pine logs pop in the stone hearth. Frost coats the antlers above the taproom bar as your newly met company warms its hands around mulled cider.",
 		"arrival": "A gust of snow sweeps through the doorway. Lady Freya Valen unclasps her rime-stiff cloak and lays a cracked wax-sealed writ before you."
 	}
 }
 
 static func tavern_opening(story: Dictionary, party: Dictionary) -> String:
 	var biome: String = story.get("biome", "grove")
-	var tavern: Dictionary = TAVERNS.get(biome, TAVERNS.grove)
+	var start: Dictionary = story.sites.court
+	var preset: Dictionary = TAVERNS.get(biome, TAVERNS.grove)
+	var is_authored_tavern: bool = start.name == preset.name
 	var roster := PackedStringArray()
 	var ids := party.keys()
 	ids.sort()
@@ -54,15 +56,22 @@ static func tavern_opening(story: Dictionary, party: Dictionary) -> String:
 		var bg: String = m.get("background", "")
 		roster.append("%s the %s%s" % [m.name, m.role, " (%s)" % bg if bg else ""])
 	var company := "Your company—%s—" % ", ".join(roster) if roster.size() > 1 else (roster[0] + " " if roster.size() == 1 else "Your company ")
-	var start: Dictionary = story.sites.court
-	return "Chapter I · %s\n%s\n\n%slistens as %s\n\n“%s”\n\n%s · %s" % [
-		tavern.name,
-		tavern.scene,
-		company,
-		tavern.arrival,
-		story.premise,
+	if is_authored_tavern:
+		return "Chapter I · %s\n%s\n\n%slistens as %s\n\n“%s”\n\nSpeak with %s, explore the taproom, or step through the tavern doors onto the road." % [
+			start.name,
+			preset.scene,
+			company,
+			preset.arrival,
+			story.premise,
+			start.get("npc", "your patron")
+		]
+	return "Chapter I · %s\n%s\n\n%sgathers as %s (%s) steps forward.\n\n“%s”" % [
 		start.name,
-		start.description
+		start.description,
+		company,
+		start.get("npc", "a patron"),
+		start.get("role", "guide"),
+		story.premise
 	]
 
 const SPARKS = {
@@ -75,19 +84,19 @@ const SPARKS = {
 # Each row is a place, a resident, their trade, their goal and a public detail.
 const CASTS = {
 	"grove":[
-		["Weeping Ford","Ser Gareth Thorne","Oathbreaker knight","I mean to lay King Aldric's vanguard back to rest before they reach the shire.","Gareth whets a notched greatsword on a mossy milestone. A tarnished iron signet hangs from his thumb."],
+		["The Drowned Stag","Ser Gareth Thorne","Oathbreaker knight","I mean to lay King Aldric's vanguard back to rest before they reach the shire.","Rain drums against the leaded panes while peat smoke curls from the hearth. Ser Gareth sets a mud-streaked iron signet beside your tankards."],
 		["The Iron Menhirs","Maren Blackwood","Gravedigger","I want the ward-stones recarved before the mire swallows the old road.","Three weathered standing stones lean in a circle. Fresh salt has been poured in a ring around the fourth."],
 		["Aldric's Reliquary","Brother Halvor","Relic-keeper","I need the king's funeral ledger recovered before looters burn the vault.","Floodwater laps at the cracked sarcophagi. A bronze censer still swings gently from its chain."],
 		["Gallowmire","Old Ysolde","Bog witch","I want to know who broke the iron seal on the drowned king's tomb.","Crows perch on bleached willow roots. Someone has nailed a silver crown-penny to the gibbet post."]
 	],
 	"ember":[
-		["Sellsword Camp","Torvald Ironbrow","Dwarven smith-lord","I will reclaim my clan's rune-anvil before the Ember Maw melts it down.","Torvald hammers a glowing iron wedge on a field anvil while mercenary scouts trade whispers over bitter ale."],
+		["The Slag & Tankard","Torvald Ironbrow","Dwarven smith-lord","I will reclaim my clan's rune-anvil before the Ember Maw melts it down.","Cinder-dust drifts through the canvas flaps around a roaring forge-brazier. Torvald drops a soot-blackened rune-wedge onto your oak table."],
 		["The Slag Gate","Vespera Redhand","Mercenary captain","I want first claim on the foundry vault—and no rivals at my back.","Tattered crimson banners snap over the basalt arch. A spiked iron portcullis hangs half-raised on frayed chains."],
 		["Hall of Bellows","Master Corvus","Guild factor","I need proof of what still burns inside the deep furnaces.","Soot-blackened ledgers line a charred trestle table. A faint orange heartbeat pulses beneath the iron grates."],
 		["The Cinder Chasm","Bram Coal-Eye","Delver","I want a living witness to what crawled up out of the lower shaft.","Wheel ruts end abruptly at a crust of cooling obsidian. Heat-shimmer rises from a jagged rift below."]
 	],
 	"frost":[
-		["The Frozen Causeway","Lady Freya Valen","Exiled castellan","I will reclaim Castle Drakenfell and learn what befell my father's garrison.","Freya holds a cracked wax seal to the lantern. Hoarfrost creeps across the iron-shod drawbridge chains."],
+		["The Frozen Horn","Lady Freya Valen","Exiled castellan","I will reclaim Castle Drakenfell and learn what befell my father's garrison.","Pine logs crackle in the stone hearth while wind howls off the pass. Lady Freya lays a cracked wax-sealed writ before your company."],
 		["Watchtower of Bones","Ulric Wolfscar","Huntsman","I mean to track whatever drags wolves up the cliffside at midnight.","A frozen wolf pelt hangs beside a guttering brazier. Deep claw marks score the stone lintel above the door."],
 		["The Hoarfrost Hall","Scribe Aldous","Chronicler","I need the final entry from the winter watch-book before the ink shatters.","Icicles hang like spears from the rafters. A heavy iron-clasped chronicle lies frozen open on the lectern."],
 		["Widow's Crag","Hilda Frost-Tongue","Seeress","I want to silence the midnight bell before it wakes the glacier.","A lone iron bell-frame creaks in the gale. Pale runes glow faintly beneath the wind-scoured snow."]
@@ -193,7 +202,7 @@ DM:""" % facts))
 	var sites := {}
 	# Keep each response below the shared endpoint's output budget.
 	for pair in [["court","quay"],["archive","fen"]]:
-		var task := "A is the opening spot. B is the nearby crossroads."
+		var task := "A is the indoor starting tavern, inn, or gathering hall where the party meets their patron. B is the nearby outdoor road or crossroads."
 		if "archive" in pair:
 			task = "A is an interior. B is an outdoor destination. Both branch from the crossroads. Existing locations and residents must be distinct: " + JSON.stringify(sites.values())
 		var request := """Turn the edited premise into two original public locations for free exploration. The premise takes priority over inspiration. %s
