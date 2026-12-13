@@ -241,6 +241,11 @@ static func _named(s: Dictionary, resident: String, text: String) -> bool:
 	return false
 
 static func _guess(s: Dictionary, action: String) -> String:
+	var words := _words(action)
+	for name in dead_names(s):
+		var parts := _words(str(name))
+		if parts and parts[0].length() >= 3 and parts[0] in words:
+			return ""
 	var here := present(s)
 	var named := here.filter(func(id): return _named(s, id, action))
 	if named.size() > 1:
