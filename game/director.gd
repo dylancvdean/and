@@ -155,6 +155,8 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 	if clarification_context:
 		context.clarification = clarification_context
 		contract += "\nIf a reply refers to a pending option or fills the action's missing target, return {\"choice\":\"the exact option label\"}. An explicit new action must be interpreted as written, not mapped onto an option. If the reply still doesn't resolve the question, return {\"unresolved\":true}; do not start dialogue."
+	if "invite" in choices:
+		contract += "\nClassify a direct, immediate invitation to join the party as invite. For a multi-sentence invitation return {\"op\":\"invite\",\"sentence\":\"the exact complete player sentence containing the invitation\"}. A negated, conditional, or deferred invitation is not an invite."
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + contract + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
 	var clarification := Rulings.clarification(proposal,legal)
@@ -166,9 +168,13 @@ Other legal operations if explicitly requested: """ + str(choices) + contract + 
 		if clarification_context:
 			return ""
 		return "talk" if speaking else "ask"
-	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
-		if proposal.op == "invite" and not Residents.can_propose_invitation(action):
+	if proposal is Dictionary and proposal.get("op") == "invite" and "invite" in choices:
+		var evidence = proposal.get("sentence","")
+		if (proposal.size() == 1 or (proposal.size() == 2 and proposal.has("sentence"))) and evidence is String:
+			if Residents.can_propose_invitation(action,evidence):
+				return "invite"
 			return "" if clarification_context else "talk"
+	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		if clarification_context and proposal.op in ["talk","ask"]:
 			return ""
 		return proposal.op

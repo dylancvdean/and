@@ -184,7 +184,7 @@ static func recruit_class(role: String) -> String:
 	return "Rogue"
 
 static func _invitation_words(action: String) -> PackedStringArray:
-	return Chronicle._words(action,true).filter(func(word): return word not in Chronicle.PUNCTUATION)
+	return PackedStringArray(Array(Chronicle._words(action,true)).filter(func(word): return word not in Chronicle.PUNCTUATION))
 
 static func _invitation_sentences(action: String) -> PackedStringArray:
 	return action.replace("!","\n").replace("?","\n").replace(".","\n").replace(";","\n").split("\n",false)
@@ -198,8 +198,18 @@ static func _deferred_invitation(words: PackedStringArray) -> bool:
 			return true
 	return " next time " in (" " + " ".join(words) + " ")
 
-static func can_propose_invitation(action: String) -> bool:
-	return not _invitation_blocked(_invitation_words(action))
+static func can_propose_invitation(action: String, evidence := "") -> bool:
+	var cited := _invitation_words(evidence)
+	var candidate := PackedStringArray()
+	for sentence in _invitation_sentences(action):
+		var words := _invitation_words(sentence)
+		if not cited.is_empty() and words == cited:
+			candidate = words
+			break
+		if words.size() > 1 or candidate.is_empty():
+			candidate = words
+	return not candidate.is_empty() and not _deferred_invitation(candidate) and not NEGATIONS.any(
+		func(word): return word in candidate)
 
 static func is_invitation(action: String) -> bool:
 	for sentence in _invitation_sentences(action):

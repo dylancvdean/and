@@ -7,11 +7,12 @@ const Store = preload("res://engine/store.gd")
 
 class InvitationModel:
 	var classified := []
+	var sentence := ""
 
 	func structured(prompt: String):
 		if "Classify the final player's intention" in prompt:
 			classified.append(prompt)
-			return {"op":"invite"}
+			return {"op":"invite","sentence":sentence} if sentence else {"op":"invite"}
 		return {}
 
 	func generate(_chat, _prompt):
@@ -57,14 +58,21 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 		assert(talked and talked.state.party.size() == size,phrase)
 	var model := InvitationModel.new()
 	var live := Campaign.new(model)
-	var rephrased := "Would you consider signing on as our guide?"
-	assert(not Residents.is_invitation(rephrased))
-	var interpreted := await live.turn(s,"host",rephrased,id,-1)
-	assert(model.classified.size() == 1 and model.classified[0].ends_with("Player: " + rephrased))
-	assert(interpreted and interpreted.state.party.size() == size + 1 and Campaign.valid(interpreted.state))
-	for phrase in ["Why would you join us?","Would you please not join us?"]:
+	for rephrased in ["Would you consider signing on as our guide?","How about you sign on as our guide?",
+		"No. How about you sign on as our guide?","How about you sign on as our guide? No."]:
+		assert(not Residents.is_invitation(rephrased))
+		var interpreted := await live.turn(s,"host",rephrased,id,-1)
+		assert(model.classified.back().ends_with("Player: " + rephrased))
+		assert(interpreted and interpreted.state.party.size() == size + 1 and Campaign.valid(interpreted.state),rephrased)
+	for phrase in ["Would you please not join us?","How about you sign on as our guide if the road clears?"]:
 		var rejected := await live.turn(s,"host",phrase,id,-1)
 		assert(model.classified.back().ends_with("Player: " + phrase) and rejected and rejected.state.party.size() == size,phrase)
+	model.sentence = "How about you sign on as our guide?"
+	var cited := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
+	assert(cited and cited.state.party.size() == size + 1)
+	model.sentence = "Don't sign on as our guide."
+	var cited_negation := await live.turn(s,"host",model.sentence + " I have a map.","",-1)
+	assert(cited_negation and cited_negation.state.party.size() == size)
 	var other: String = s.residents.keys().filter(func(r): return r != id)[0]
 	var misaddressed: Dictionary = await game.turn(s,"host","Will you join us, " + s.residents[other].name + "?",id,-1)
 	assert(misaddressed.state.party.size() == size and "not here" in misaddressed.state.journal.back())
