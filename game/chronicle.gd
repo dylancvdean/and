@@ -450,8 +450,13 @@ static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 	for id in here:
 		var person: Dictionary = s.residents[id]
 		var name := _reference_words(person.name)
-		if _reference_prefix(name,normalized):
-			matches[id] = name.size()
+		for start in range(normalized.size() - name.size() + 1):
+			if not _reference_prefix(name,normalized.slice(start)):
+				continue
+			if start > 1 and normalized[start-1].ends_with("ing"):
+				break
+			matches[id] = start + name.size()
+			break
 	if matches.is_empty() and normalized[0] not in shared:
 		for id in here:
 			var length := _reference_length(s.residents[id],normalized)
