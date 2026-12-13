@@ -237,16 +237,10 @@ static func _has_stem(words: PackedStringArray, stems: Array) -> bool:
 	return false
 
 static func intent(action: String) -> String:
-	var words := _words(action)
-	if action.strip_edges().ends_with("?") and words and words[0] != "i":
+	var words := _predicate(action)
+	if words.is_empty() or (action.strip_edges().ends_with("?") and not action.strip_edges().to_lower().begins_with("i ")):
 		return ""
-	if _has_stem(words, LETHAL):
-		return "killed"
-	if _has_stem(words, HARM):
-		return "harmed"
-	if _has_stem(words, HELP):
-		return "aided"
-	return ""
+	return _verb_kind(words[0])
 
 static func _predicate(action: String) -> PackedStringArray:
 	var words := _words(action)

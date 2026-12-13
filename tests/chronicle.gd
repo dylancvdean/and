@@ -54,6 +54,14 @@ func run():
 	assert(Chronicle.alive(bystander,"keeper") and bystander.factions.folk.standing == 0 and Quests.blood_owed(bystander,"court").is_empty())
 	assert(Chronicle._guess(s,"I stab " + keeper + " beside the bandit") == "keeper")
 	assert(Chronicle._guess(s,"I stab the bandit and help " + keeper) == "")
+	var nonlethal := s.duplicate(true)
+	var false_kill := Liar.new()
+	false_kill.target = keeper
+	assert(await Chronicle.propose(nonlethal,"host","I disarm %s without killing them" % keeper,
+		"The weapon falls to the floor.",false_kill) == "", "A negated lethal clause must not authorize a death")
+	assert(Chronicle.alive(nonlethal,"keeper") and nonlethal.factions.folk.standing == 0)
+	assert(Chronicle.intent("I stab %s without killing them" % keeper) == "harmed")
+	assert(Chronicle.intent("I do not kill %s" % keeper) == "")
 
 	# Save migration: a pre-ledger save gains seeded facts, factions and agenda.
 	var old := s.duplicate(true)
