@@ -532,12 +532,16 @@ static func _downed_adjacent(s: Dictionary, actor: String) -> String:
 	var origin := int(s.party[actor].at)
 	var ids: Array = s.party.keys()
 	ids.sort()
+	var stabilized := ""
 	for id in ids:
 		if id == actor or not _can_stabilize(s.party[actor],s.party[id]):
 			continue
 		if origin == int(s.party[id].at) or Grid.melee_reach(s.scene,origin,int(s.party[id].at)):
-			return id
-	return ""
+			if "Stabilized" not in s.party[id].conditions:
+				return id
+			if stabilized.is_empty():
+				stabilized = id
+	return stabilized
 
 static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 	if s.get("combat", {}).is_empty() or current(s) != actor or actor not in s.party:

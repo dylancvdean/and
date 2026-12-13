@@ -247,6 +247,15 @@ func _healer_rescues_stabilized_ally() -> bool:
 	s.combat.index = 0
 	assert("stabilize" not in Party.actions(s,"p3"))
 	s.combat.index = 1
+	var triage := s.duplicate(true)
+	triage.party.p3.at = 48
+	triage.party.p3.hp = 0
+	triage.combat.death_saves.p3 = {"s":0,"f":2}
+	assert(Grid.melee_reach(triage.scene,56,57) and Grid.melee_reach(triage.scene,56,48))
+	var rescue := Party.resolve(triage,"p1","stabilize",rng)
+	assert("steadies Hero3's breathing" in rescue, rescue)
+	assert(triage.party.p3.hp == 1 and "p3" not in triage.combat.death_saves)
+	assert(triage.party.p2.hp == 0 and "Stabilized" in triage.party.p2.conditions)
 	assert(Party.plan_ai_turn(s,"p1").op == "stabilize")
 	assert("restores 1 HP" in Party.resolve(s,"p1","stabilize",rng))
 	assert(s.party.p2.hp == 1 and "Stabilized" not in s.party.p2.conditions)
