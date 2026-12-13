@@ -7,6 +7,7 @@ const Character = preload("res://rules/fifth_character.gd")
 const Architect = preload("res://engine/architect.gd")
 
 const KINDS = {
+	# Core 13 landmarks
 	"cache":["Ironbound strongbox","search","A battered supply chest banded in rusted iron sits half-buried in the earth."],
 	"shrine":["Waystone altar","offer","A weathered offering hollow is carved into the mossy altar stone."],
 	"fire":["Ashen brazier","kindle","Charred timber and dry resin rest inside an iron watch-brazier."],
@@ -19,14 +20,80 @@ const KINDS = {
 	"fallen":["Fallen scout","examine","A tattered cloak and cracked buckler mark where a traveler fell."],
 	"spring":["Whispering well","drink","Clear cold water wells up inside a ring of carved fieldstone."],
 	"secret":["Loose flagstone","uncover","A faint draft and odd chisel marks betray a hollow beneath the stone."],
-	"banner":["Tattered standard","claim","A weathered war-banner leans from a cairn of river stones."]
+	"banner":["Tattered standard","claim","A weathered war-banner leans from a cairn of river stones."],
+	# Tavern & Town (8)
+	"bar_counter":["Taproom bar","drink","Pewter tankards and a steaming cauldron of spiced broth line the scarred oak counter."],
+	"hearth":["Roaring hearth","warm","Oak logs crackle inside the broad stone fireplace, throwing tallow-scented heat."],
+	"notice_board":["Bounty board","read","Pinned writs, charcoal sketches, and wax-sealed bounties cover the timber board."],
+	"keg_rack":["Ale keg rack","tap","Iron-hooped oak casks sit stacked along a timber cradle."],
+	"chandelier":["Iron chandelier","light","A wrought-iron candle ring hangs low on rusted chains."],
+	"bedroll":["Traveler's bedroll","rest","Rolled wool blankets and a dry oilcloth sit tucked out of the draft."],
+	"cellar_door":["Cellar trapdoor","pry","A heavy iron-ringed floor hatch leads down into damp darkness."],
+	"hanging_sign":["Painted inn-sign","study","A creaking timber sign bears faded guild crests and tallies."],
+	# Dungeon & Crypt (8)
+	"sarcophagus":["Stone sarcophagus","unseal","A cracked funerary lid bears worn heraldry and dried wax seals."],
+	"iron_maiden":["Iron maiden","search","A spiked iron torture cage stands slightly ajar in the gloom."],
+	"bone_pile":["Ossuary bone-pile","rummage","Bleached skulls and cracked ribs lie heaped beside tarnished trinkets."],
+	"portcullis":["Rusted portcullis","lift","Heavy iron bars hang half-lowered across a narrow stone arch."],
+	"lever":["Iron floor lever","pull","A counterweighted iron switch protrudes from a slotted stone plinth."],
+	"brazier_urn":["Incense brazier","kindle","A tripod bronze bowl holds bitter resin and unlit coals."],
+	"gibbet":["Hanging gibbet","search","An iron cage sways on rusted links, holding tattered travel gear."],
+	"blood_altar":["Crimson altar","commune","Darkened runes ring a shallow stone basin stained with old offerings."],
+	# Arcane & Library (7)
+	"bookshelf":["Towering bookshelf","read","Leather-bound ledgers and brittle folios pack the warped oak shelves."],
+	"lectern":["Chained lectern","decipher","An iron-clasped grimoire lies open on a carved reading stand."],
+	"alchemy_table":["Alchemist's bench","brew","Glass retorts, dried bitterthorn, and stoppered phials crowd the stained bench."],
+	"orrery":["Brass orrery","study","Interlocking bronze rings turn slowly around a dull amber sphere."],
+	"mirror":["Silvered mirror","peer","A tarnished standing glass reflects the room with an eerie, lagging shimmer."],
+	"runic_circle":["Runic ward-circle","invoke","Chalked and inlaid sigils hum faintly across the flagstones."],
+	"scroll_rack":["Scroll cabinet","search","Wax-sealed parchment tubes fill narrow cedar pigeonholes."],
+	# Forge & Armory (6)
+	"anvil_block":["Horned anvil","temper","A scarred steel anvil sits bolted to an iron-banded oak stump."],
+	"weapon_rack":["Armory rack","salvage","Salt-pitted halberds, longswords, and dented shields lean in a timber frame."],
+	"armor_stand":["Plate harness","inspect_gear","A half-assembled steel cuirass and helm rest on an oak cross-stand."],
+	"quench_trough":["Quench trough","cool","Steaming mineral water fills a soot-blackened iron trough."],
+	"furnace":["Smelting furnace","stoke","Red coals pulse behind the iron grate of a brick forge-chimney."],
+	"ore_cart":["Iron ore-cart","search","A derailed minecart brims with dark ore and glinting quartz."],
+	# Harbor, Market & Wilds (15)
+	"mooring_post":["Mooring bollard","salvage","A tarred timber post wrapped in wet hawser and rusted chain."],
+	"rowboat":["Beached skiff","search","A weathered clinker-built boat rests half-pulled onto the stones."],
+	"lantern_post":["Harbor lantern","kindle","A tall wrought-iron lamp-post sways in the sea-draft."],
+	"merchant_cart":["Merchant wagon","search","A canvas-topped trade cart sits abandoned with lashed crates."],
+	"gallows":["Weathered gallows","examine","A creaking timber frame stands silhouetted against the fog."],
+	"standing_stone":["Carved menhir","decipher","A tall mossy monolith etched with spiral tide-runes."],
+	"mushroom_ring":["Luminous fungi","forage","Pale blue-capped toadstools glow softly in a damp ring."],
+	"hollow_stump":["Hollow oak stump","search","A mossy dead stump hides a dry cavity beneath its roots."],
+	"spider_nest":["Silken nest","clear","Thick grey webbing blankets a cluster of pale egg-sacs."],
+	"totem":["Bone totem","commune","Bound driftwood, skulls, and iron charms rattle in the wind."],
+	"grave_marker":["Weathered headstone","read","A leaning slate marker bears half-eroded names and dates."],
+	"camp_cauldron":["Iron cauldron","drink","A blackened kettle simmers with herbed trail-broth over low coals."],
+	"bell_frame":["Signal bell","ring","A cracked bronze bell hangs from a heavy timber crossbeam."],
+	"statue":["Weathered effigy","study","A mossy stone knight grips a chipped broadsword."],
+	"fountain":["Stone fountain","drink","Clear water trickles from a carved basin into a mossy pool."],
+	"sundial":["Brass sundial","study","A verdigris-stained dial marks forgotten hours on a cracked plinth."]
 }
 const DONE = {
 	"cache":"Looted strongbox","shrine":"Consecrated altar","fire":"Lit brazier",
 	"ruin":"Deciphered arch","tree":"Stripped bough","crystal":"Quarried seam",
 	"tent":"Rested camp","trap":"Sprung snare","locked":"Opened vault",
 	"fallen":"Searched remains","spring":"Still well","secret":"Uncovered cache",
-	"banner":"Claimed standard"
+	"banner":"Claimed standard",
+	"bar_counter":"Empty tankards","hearth":"Stoked hearth","notice_board":"Read bounties",
+	"keg_rack":"Tapped kegs","chandelier":"Lit chandelier","bedroll":"Rested bedroll",
+	"cellar_door":"Pried trapdoor","hanging_sign":"Studied sign",
+	"sarcophagus":"Unsealed tomb","iron_maiden":"Searched cage","bone_pile":"Rummaged bones",
+	"portcullis":"Raised portcullis","lever":"Pulled lever","brazier_urn":"Lit urn",
+	"gibbet":"Searched gibbet","blood_altar":"Hushed altar",
+	"bookshelf":"Searched shelves","lectern":"Deciphered tome","alchemy_table":"Brewed draught",
+	"orrery":"Aligned orrery","mirror":"Clouded mirror","runic_circle":"Spent ward",
+	"scroll_rack":"Searched scrolls",
+	"anvil_block":"Tempered steel","weapon_rack":"Salvaged rack","armor_stand":"Checked harness",
+	"quench_trough":"Cooled trough","furnace":"Stoked furnace","ore_cart":"Sorted ore",
+	"mooring_post":"Stripped bollard","rowboat":"Searched skiff","lantern_post":"Lit lantern",
+	"merchant_cart":"Searched wagon","gallows":"Examined gallows","standing_stone":"Read menhir",
+	"mushroom_ring":"Foraged fungi","hollow_stump":"Emptied stump","spider_nest":"Cleared web",
+	"totem":"Hushed totem","grave_marker":"Read epitaph","camp_cauldron":"Emptied kettle",
+	"bell_frame":"Rung bell","statue":"Studied effigy","fountain":"Still basin","sundial":"Read sundial"
 }
 const BIOME_NAMES = {
 	"grove": {
@@ -187,7 +254,7 @@ static func _blueprint(s: Dictionary) -> Dictionary:
 static func _label(s: Dictionary, kind: String, used: bool) -> String:
 	var bp := _blueprint(s)
 	if used:
-		return TAVERN_DONE[kind] if bp.get("archetype","") == "tavern" else DONE[kind]
+		return TAVERN_DONE.get(kind, DONE[kind]) if bp.get("archetype","") == "tavern" else DONE[kind]
 	var arch_label := Architect.prop_name(bp, kind)
 	if arch_label:
 		return arch_label
@@ -266,7 +333,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 			continue
 		if op == "inspect":
 			if _is_tavern(s):
-				return "You have already checked this corner. " + TAVERN_DONE[f.kind] + "." if f.used else TAVERN_INSPECT[f.kind]
+				return "You have already checked this corner. " + TAVERN_DONE.get(f.kind, DONE[f.kind]) + "." if f.used else TAVERN_INSPECT.get(f.kind, KINDS[f.kind][2])
 			return "You have already visited this spot. " + DONE[f.kind] + "." if f.used else KINDS[f.kind][2]
 		if f.used or op != KINDS[f.kind][1] or (f.kind == "shrine" and balance(s)<1):
 			return ""
@@ -432,4 +499,73 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					return "You gather tart berries from the high boughs. " + effect + "HP." + cure_note
 				var die_note := " Rested travelers recover a Hit Die." if dice_restored else ""
 				return "You shelter beneath the oilcloth out of the wind. " + effect + "HP." + die_note
+			"keg_rack","ore_cart","merchant_cart","hollow_stump","rowboat","mooring_post","weapon_rack","armor_stand","scroll_rack":
+				var extra := ""
+				var loot := _give_supply(pc, int(f.at), f.kind in ["weapon_rack","armor_stand","ore_cart"])
+				if pc:
+					Party.grant_xp(pc, 20)
+				if loot:
+					extra = " %s recovers a %s (+20 XP)." % [pc.name, loot.to_lower()]
+				return "You rummage through the %s and salvage useful gear.%s" % [KINDS[f.kind][0].to_lower(), extra]
+			"notice_board","hanging_sign","bookshelf","lectern","orrery","mirror","standing_stone","sundial","statue","grave_marker":
+				var secret := _secret_line(s, int(f.at))
+				var bonus := ""
+				if pc:
+					var skill := _best_skill(pc, "arcana", "history")
+					var check := Character.check(pc, skill, 11, roll_rng)
+					if check.success:
+						if "Blessed" not in pc.conditions:
+							pc.conditions.append("Blessed")
+						Party.grant_xp(pc, 25)
+						bonus = " %s pieces together the significance (%s · Blessed, +25 XP)." % [pc.name, check.report]
+					else:
+						bonus = " (%s)" % check.report
+				return "%s%s" % [secret, bonus]
+			"bar_counter","hearth","bedroll","camp_cauldron","fountain","quench_trough","chandelier","brazier_urn","lantern_post","furnace":
+				var restored := 0
+				var focus_gain := 0
+				for member in s.party.values():
+					var hg := mini(4, member.max_hp - member.hp)
+					member.hp += hg
+					restored += hg
+					var fg := mini(1, member.max_focus - member.focus)
+					member.focus += fg
+					focus_gain += fg
+					if f.kind in ["fountain","camp_cauldron","bar_counter"] and "Poisoned" in member.conditions:
+						member.conditions.erase("Poisoned")
+				return "The %s steadies the company (+%d HP, +%d focus)." % [KINDS[f.kind][0].to_lower(), restored, focus_gain]
+			"blood_altar","runic_circle","totem","bell_frame","anvil_block":
+				var buffed := 0
+				for member in s.party.values():
+					var tag := "Sharpened" if f.kind == "anvil_block" else "Blessed"
+					if tag not in member.conditions:
+						member.conditions.append(tag)
+						buffed += 1
+					member.focus = mini(member.max_focus, member.focus + 1)
+				var effect_name := "steel-keen (Sharpened)" if f.kind == "anvil_block" else "warded (Blessed)"
+				return "The %s answers with a low resonance — %d companion(s) stand %s and regain focus." % [KINDS[f.kind][0].to_lower(), buffed, effect_name]
+			"cellar_door","sarcophagus","portcullis","lever":
+				if not pc:
+					return "The %s yields with a heavy iron scrape." % KINDS[f.kind][0].to_lower()
+				var skill := _best_skill(pc, "athletics", "sleight of hand")
+				var check := Character.check(pc, skill, 12, roll_rng)
+				if check.success:
+					var loot := _give_supply(pc, int(f.at), true)
+					Party.grant_xp(pc, 35)
+					var reward := " Inside lies a %s (+35 XP)." % loot.to_lower() if loot else " (+35 XP)."
+					return "%s works the %s free (%s).%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward]
+				return "The rusted %s resists %s's leverage (%s)." % [KINDS[f.kind][0].to_lower(), pc.name, check.report]
+			"iron_maiden","gibbet","bone_pile","alchemy_table","mushroom_ring","spider_nest","gallows":
+				if not pc:
+					return "You carefully clear the %s." % KINDS[f.kind][0].to_lower()
+				var skill := _best_skill(pc, "medicine", "nature") if f.kind in ["alchemy_table","mushroom_ring"] else _best_skill(pc, "sleight of hand", "investigation")
+				var check := Character.check(pc, skill, 12, roll_rng)
+				if check.success:
+					var loot := _give_supply(pc, int(f.at) + 1, f.kind in ["alchemy_table","mushroom_ring","iron_maiden"])
+					Party.grant_xp(pc, 30)
+					var reward := " Recovered a %s (+30 XP)." % loot.to_lower() if loot else " (+30 XP)."
+					return "%s safely works the %s (%s).%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward]
+				var dmg := Rules.roll(roll_rng, 1, 4)
+				pc.hp = maxi(1, int(pc.hp) - dmg)
+				return "A sharp hazard inside the %s catches %s (%s) for %d damage!" % [KINDS[f.kind][0].to_lower(), pc.name, check.report, dmg]
 	return ""

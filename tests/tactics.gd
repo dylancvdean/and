@@ -444,4 +444,26 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	}}
 	assert(Director.narration_defect(ghost_s, "Maren pours an ale beside the wet pilings.", "I inspect the pier") == "ghost")
 	assert(Director.narration_defect(ghost_s, "Voss coils a wet hawser beside the creaking pilings.", "I inspect the pier") == "")
+
+	# 17. Expanded world catalog: 55+ interactive objects & 14 architectural archetypes
+	assert(Sites.KINDS.size() >= 55)
+	for k in Sites.KINDS.keys():
+		assert(k in Sites.DONE)
+		assert(Sites.KINDS[k].size() == 3)
+	const Arch = preload("res://engine/architect.gd")
+	assert(Arch.ARCHETYPES.size() >= 14)
+	assert(Arch.FLOORS.size() >= 12)
+	assert(Arch.FURNITURES.size() >= 14)
+	for arch in Arch.ARCHETYPES:
+		var bp: Dictionary = Arch.DEFAULTS[arch]
+		assert(Arch.valid(bp))
+		var fk := Arch.feature_kinds(bp)
+		assert(fk.size() == Sites.NUMBER)
+		for kind in fk:
+			assert(kind in Sites.KINDS)
+	assert(Arch.infer("Abbey of St. Jude", "Marble chapel with tall pews").archetype == "temple")
+	assert(Arch.infer("Sunken Cistern", "Flooded brick sewer and iron sluice").archetype == "sewer")
+	assert(Arch.infer("Apothecary Lab", "Bubbling alchemy workshop").archetype == "alchemist")
+	assert(Arch.infer("Old Gaol", "Iron dungeon cells and shackles").archetype == "prison")
+	assert(Arch.infer("Mistwood Cemetery", "Leaning headstones in wet dirt").archetype == "graveyard")
 	return true

@@ -5,10 +5,10 @@ extends RefCounted
 # a validated, persistent architectural blueprint that drives floor materials,
 # perimeter walls, doorways, furniture kits, lighting, ambience, and prop sets.
 
-const ARCHETYPES = ["tavern", "crypt", "library", "forge", "castle", "market", "harbor", "wilds"]
-const FLOORS = ["oak", "flagstone", "cobble", "basalt", "moss", "snow", "timber"]
-const LIGHTINGS = ["hearth", "torch", "moonlit", "ember", "daylight"]
-const FURNITURES = ["tavern_tables", "sarcophagi", "bookshelves", "anvils", "columns", "stalls", "crates", "boulders"]
+const ARCHETYPES = ["tavern", "crypt", "library", "forge", "castle", "market", "harbor", "wilds", "temple", "alchemist", "sewer", "prison", "graveyard", "camp"]
+const FLOORS = ["oak", "flagstone", "cobble", "basalt", "moss", "snow", "timber", "marble", "slate", "brick", "dirt", "sand"]
+const LIGHTINGS = ["hearth", "torch", "moonlit", "ember", "daylight", "arcane"]
+const FURNITURES = ["tavern_tables", "sarcophagi", "bookshelves", "anvils", "columns", "stalls", "crates", "boulders", "pews", "alchemy_benches", "sewer_grates", "cages", "headstones", "palisades"]
 const AMBIENTS = ["sparks", "dust", "mist", "embers", "snow", "fireflies"]
 const LAYOUTS = ["hall", "chambers", "courtyard", "passage", "forks", "terraces", "isles"]
 const SCALES = ["compact", "medium", "sprawling"]
@@ -16,24 +16,36 @@ const LAYOUT_SHAPES = {"forks":1, "terraces":2, "isles":3, "hall":4, "chambers":
 const SCALE_OBSTACLES = {"compact":13, "medium":19, "sprawling":26}
 
 const DEFAULTS = {
-	"tavern":  {"archetype":"tavern",  "indoors":true,  "floor":"oak",       "lighting":"hearth",  "furniture":"tavern_tables", "ambient":"sparks",    "layout":"hall",      "scale":"compact"},
-	"crypt":   {"archetype":"crypt",   "indoors":true,  "floor":"flagstone", "lighting":"torch",   "furniture":"sarcophagi",    "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
-	"library": {"archetype":"library", "indoors":true,  "floor":"oak",       "lighting":"torch",   "furniture":"bookshelves",   "ambient":"dust",      "layout":"hall",      "scale":"compact"},
-	"forge":   {"archetype":"forge",   "indoors":true,  "floor":"basalt",    "lighting":"ember",   "furniture":"anvils",        "ambient":"embers",    "layout":"chambers",  "scale":"medium"},
-	"castle":  {"archetype":"castle",  "indoors":true,  "floor":"flagstone", "lighting":"moonlit", "furniture":"columns",       "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
-	"market":  {"archetype":"market",  "indoors":false, "floor":"cobble",    "lighting":"torch",   "furniture":"stalls",        "ambient":"sparks",    "layout":"courtyard", "scale":"medium"},
-	"harbor":  {"archetype":"harbor",  "indoors":false, "floor":"timber",    "lighting":"torch",   "furniture":"crates",        "ambient":"mist",      "layout":"courtyard", "scale":"medium"},
-	"wilds":   {"archetype":"wilds",   "indoors":false, "floor":"moss",      "lighting":"moonlit", "furniture":"boulders",      "ambient":"fireflies", "layout":"forks",     "scale":"sprawling"}
+	"tavern":    {"archetype":"tavern",    "indoors":true,  "floor":"oak",       "lighting":"hearth",  "furniture":"tavern_tables",   "ambient":"sparks",    "layout":"hall",      "scale":"compact"},
+	"crypt":     {"archetype":"crypt",     "indoors":true,  "floor":"flagstone", "lighting":"torch",   "furniture":"sarcophagi",      "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
+	"library":   {"archetype":"library",   "indoors":true,  "floor":"oak",       "lighting":"torch",   "furniture":"bookshelves",     "ambient":"dust",      "layout":"hall",      "scale":"compact"},
+	"forge":     {"archetype":"forge",     "indoors":true,  "floor":"basalt",    "lighting":"ember",   "furniture":"anvils",          "ambient":"embers",    "layout":"chambers",  "scale":"medium"},
+	"castle":    {"archetype":"castle",    "indoors":true,  "floor":"flagstone", "lighting":"moonlit", "furniture":"columns",         "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
+	"market":    {"archetype":"market",    "indoors":false, "floor":"cobble",    "lighting":"torch",   "furniture":"stalls",          "ambient":"sparks",    "layout":"courtyard", "scale":"medium"},
+	"harbor":    {"archetype":"harbor",    "indoors":false, "floor":"timber",    "lighting":"torch",   "furniture":"crates",          "ambient":"mist",      "layout":"courtyard", "scale":"medium"},
+	"wilds":     {"archetype":"wilds",     "indoors":false, "floor":"moss",      "lighting":"moonlit", "furniture":"boulders",        "ambient":"fireflies", "layout":"forks",     "scale":"sprawling"},
+	"temple":    {"archetype":"temple",    "indoors":true,  "floor":"marble",    "lighting":"hearth",  "furniture":"pews",            "ambient":"dust",      "layout":"hall",      "scale":"medium"},
+	"alchemist": {"archetype":"alchemist", "indoors":true,  "floor":"slate",     "lighting":"arcane",  "furniture":"alchemy_benches", "ambient":"sparks",    "layout":"hall",      "scale":"compact"},
+	"sewer":     {"archetype":"sewer",     "indoors":true,  "floor":"brick",     "lighting":"torch",   "furniture":"sewer_grates",    "ambient":"mist",      "layout":"passage",   "scale":"medium"},
+	"prison":    {"archetype":"prison",    "indoors":true,  "floor":"flagstone", "lighting":"torch",   "furniture":"cages",           "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
+	"graveyard": {"archetype":"graveyard", "indoors":false, "floor":"dirt",      "lighting":"moonlit", "furniture":"headstones",      "ambient":"mist",      "layout":"courtyard", "scale":"sprawling"},
+	"camp":      {"archetype":"camp",      "indoors":false, "floor":"dirt",      "lighting":"hearth",  "furniture":"palisades",       "ambient":"embers",    "layout":"courtyard", "scale":"medium"}
 }
 
 const KEYWORDS = {
-	"tavern":  ["tavern", "inn", "taproom", "tankard", "tankards", "alehouse", "pub", "saloon", "tavernkeep"],
-	"crypt":   ["crypt", "reliquary", "sarcophagi", "sarcophagus", "tomb", "barrow", "vault", "catacomb", "ossuary", "grave", "mausoleum"],
-	"library": ["archive", "library", "shelves", "ledger", "chronicle", "lectern", "tome", "scriptorium", "observatory", "bookshelves"],
-	"forge":   ["forge", "foundry", "bellows", "anvil", "furnace", "slag", "smith", "smelter", "khaz"],
-	"castle":  ["castle", "keep", "hall", "watchtower", "citadel", "fortress", "battlement", "throne", "hoarfrost"],
-	"market":  ["market", "bazaar", "camp", "square", "stalls", "caravan", "merchant", "plaza"],
-	"harbor":  ["quay", "harbor", "dock", "pier", "ferry", "landing", "wharf", "port", "mooring"]
+	"tavern":    ["tavern", "inn", "taproom", "tankard", "tankards", "alehouse", "pub", "saloon", "tavernkeep"],
+	"crypt":     ["crypt", "reliquary", "sarcophagi", "sarcophagus", "tomb", "barrow", "vault", "catacomb", "ossuary", "mausoleum"],
+	"library":   ["archive", "library", "shelves", "ledger", "chronicle", "lectern", "tome", "scriptorium", "observatory", "bookshelves"],
+	"forge":     ["forge", "foundry", "bellows", "anvil", "furnace", "slag", "smith", "smelter", "khaz"],
+	"castle":    ["castle", "keep", "hall", "watchtower", "citadel", "fortress", "battlement", "throne", "hoarfrost"],
+	"market":    ["market", "bazaar", "square", "stalls", "caravan", "merchant", "plaza"],
+	"harbor":    ["quay", "harbor", "dock", "pier", "ferry", "landing", "wharf", "port", "mooring"],
+	"temple":    ["temple", "abbey", "chapel", "cathedral", "sanctuary", "monastery", "cloister", "altar", "shrine"],
+	"alchemist": ["alchemist", "apothecary", "laboratory", "lab", "workshop", "sanctum", "tower", "wizard", "mage"],
+	"sewer":     ["sewer", "cistern", "canal", "drain", "sluice", "aqueduct", "underdrain", "culvert"],
+	"prison":    ["prison", "gaol", "jail", "dungeon", "cell", "cells", "stockade", "oubliette"],
+	"graveyard": ["graveyard", "cemetery", "churchyard", "burial", "graves", "headstone", "barrowfield"],
+	"camp":      ["camp", "encampment", "outpost", "bivouac", "bandit", "palisade", "raider"]
 }
 
 const PROP_PACKS = {
@@ -119,7 +131,7 @@ static func _words(text: String) -> PackedStringArray:
 static func infer(place_name: String, description: String, biome := "", site_id := "") -> Dictionary:
 	var tokens := _words(place_name + " " + description)
 	var chosen := ""
-	for arch in ["tavern", "crypt", "library", "forge", "castle", "market", "harbor"]:
+	for arch in ["tavern", "crypt", "library", "forge", "castle", "temple", "alchemist", "sewer", "prison", "graveyard", "market", "harbor", "camp"]:
 		for word in KEYWORDS[arch]:
 			if word in tokens:
 				chosen = arch
@@ -189,10 +201,35 @@ Description: %s""" % [ARCHETYPES, FLOORS, LIGHTINGS, FURNITURES, AMBIENTS, LAYOU
 
 static func feature_kinds(bp: Dictionary) -> Array:
 	var arch: String = bp.get("archetype", "wilds")
-	if arch in ["tavern", "library", "market"]:
-		# Social/interior hubs omit lethal outdoor snares in favor of secrets, lore, and supplies
-		return ["fire","ruin","spring","banner","locked","secret","fallen","cache","tent","shrine","tree","crystal","cache","secret","fallen","ruin"]
-	return ["cache","shrine","fire","ruin","tree","crystal","tent","trap","locked","fallen","spring","secret","banner","crystal","cache","trap"]
+	match arch:
+		"tavern":
+			return ["hearth","bar_counter","keg_rack","notice_board","cellar_door","chandelier","bedroll","hanging_sign","locked","secret","fallen","cache","weapon_rack","banner","alchemy_table","mirror"]
+		"crypt":
+			return ["sarcophagus","bone_pile","blood_altar","brazier_urn","gibbet","lever","portcullis","statue","trap","locked","secret","fallen","shrine","ruin","crystal","cache"]
+		"library":
+			return ["bookshelf","lectern","scroll_rack","orrery","alchemy_table","mirror","runic_circle","chandelier","locked","secret","fallen","cache","ruin","banner","shrine","crystal"]
+		"forge":
+			return ["anvil_block","furnace","quench_trough","weapon_rack","armor_stand","ore_cart","brazier_urn","lever","trap","locked","secret","fallen","cache","crystal","banner","ruin"]
+		"castle":
+			return ["armor_stand","weapon_rack","chandelier","statue","portcullis","banner","hearth","lectern","lever","locked","secret","fallen","cache","fountain","mirror","bell_frame"]
+		"market":
+			return ["merchant_cart","lantern_post","notice_board","keg_rack","fountain","bell_frame","hanging_sign","camp_cauldron","locked","secret","fallen","cache","tent","shrine","banner","sundial"]
+		"harbor":
+			return ["mooring_post","rowboat","lantern_post","bell_frame","keg_rack","merchant_cart","cellar_door","camp_cauldron","trap","locked","secret","fallen","cache","spring","banner","ruin"]
+		"temple":
+			return ["shrine","fountain","statue","lectern","brazier_urn","chandelier","bell_frame","runic_circle","sarcophagus","scroll_rack","locked","secret","fallen","cache","banner","mirror"]
+		"alchemist":
+			return ["alchemy_table","orrery","bookshelf","runic_circle","mirror","crystal","scroll_rack","brazier_urn","trap","locked","secret","fallen","cache","lectern","hearth","cellar_door"]
+		"sewer":
+			return ["portcullis","lever","spring","bone_pile","mushroom_ring","spider_nest","cellar_door","brazier_urn","trap","locked","secret","fallen","cache","ruin","crystal","mooring_post"]
+		"prison":
+			return ["iron_maiden","gibbet","portcullis","lever","bone_pile","bedroll","weapon_rack","brazier_urn","trap","locked","secret","fallen","cache","notice_board","cellar_door","blood_altar"]
+		"graveyard":
+			return ["grave_marker","sarcophagus","statue","gibbet","fountain","hollow_stump","standing_stone","lantern_post","trap","locked","secret","fallen","bone_pile","shrine","ruin","mushroom_ring"]
+		"camp":
+			return ["tent","camp_cauldron","weapon_rack","keg_rack","bedroll","gallows","merchant_cart","banner","trap","locked","secret","fallen","cache","fire","totem","hollow_stump"]
+		_:
+			return ["standing_stone","mushroom_ring","hollow_stump","spider_nest","totem","camp_cauldron","grave_marker","sundial","cache","shrine","fire","ruin","tree","crystal","trap","spring"]
 
 static func prop_name(bp: Dictionary, kind: String) -> String:
 	var pack: Dictionary = PROP_PACKS.get(bp.get("archetype", ""), {})

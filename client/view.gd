@@ -12,6 +12,7 @@ const Speech = preload("res://client/speech.gd")
 const Prologue = preload("res://client/prologue.gd")
 const Ambience = preload("res://client/ambience.gd")
 const Assets = preload("res://client/assets.gd")
+const Props = preload("res://client/props.gd")
 const Loom = preload("res://client/loom.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
@@ -1543,133 +1544,8 @@ func site_art(prop: Dictionary, p: Vector2):
 	var accent := Color({"grove":"f9c965","ember":"ffc28b","frost":"b4ffff"}.get(biome,"ffcf83"))
 	var ink := Color("162931")
 	diamond(p,ink,0.53)
-	match prop.kind:
-		"cache":
-			box(p+Vector2(-19,-24),38,29,ink)
-			box(p+Vector2(-16,-21),32,23,Color("b77543"))
-			if used:
-				box(p+Vector2(-19,-37),38,17,ink)
-				box(p+Vector2(-16,-34),32,12,Color("804427"))
-				box(p+Vector2(-16,-21),32,9,ink)
-			else:
-				box(p+Vector2(-20,-28),40,14,Color("713a32"))
-				box(p+Vector2(-19,-26),38,5,Color("f6b751"))
-			for x in [-13,9]:
-				box(p+Vector2(x,-15 if used else -28),4,17 if used else 30,accent)
-			box(p+Vector2(-4,-16),8,9,accent)
-			box(p+Vector2(-1,-13),2,5,ink)
-		"shrine":
-			for x in [-15,9]:
-				box(p+Vector2(x,-39),7,39,Color("703638"))
-				box(p+Vector2(x,-39),3,39,Color("e8714c"))
-			box(p+Vector2(-21,-36),42,6,accent)
-			draw_colored_polygon([p+Vector2(-27,-41),p+Vector2(0,-58),p+Vector2(27,-41),p+Vector2(0,-36)],Color("243445"))
-			draw_line(p+Vector2(-23,-41),p+Vector2(23,-41),accent,3)
-			draw_circle(p-Vector2(0,17),10,ink)
-			draw_circle(p-Vector2(0,17),7,SEA if used else GOLD)
-			if used:
-				draw_circle(p-Vector2(0,17),24,Color("a1f2ef40"))
-		"fire":
-			for i in 8:
-				var a := TAU*i/8
-				draw_circle(p+Vector2(cos(a)*18,sin(a)*8),5,Color("859092"))
-			for x in [-1,1]:
-				draw_line(p+Vector2(-11,6*x),p+Vector2(11,-6*x),Color("a96a3b"),6)
-			if used:
-				draw_circle(p-Vector2(0,12),37,Color("ff833c42"))
-				for i in 3:
-					var base := p+Vector2(0,-5-i*2)
-					var h := 41-i*12
-					draw_colored_polygon([base+Vector2(-h*0.36,0),base+Vector2(-h*0.21,-h*0.65),base+Vector2(3,-h),base+Vector2(h*0.38,0)],Color(["e44822","ff9b3f","fff5b6"][i]))
-			else:
-				for i in 4:
-					draw_circle(p+Vector2(-4+i*2,-8-i*8),3+i,Color("d4cbc081"))
-		"ruin":
-			for i in 3:
-				var x := -20+i*15
-				var h := [38,23,48][i] as int
-				box(p+Vector2(x,-h),12,h,Color("67757a"))
-				box(p+Vector2(x,-h),6,h,Color("bfb49b"))
-				box(p+Vector2(x-2,-h),16,6,Color("ddd3bc"))
-				box(p+Vector2(x-2,-6),16,6,Color("889393"))
-				if used:
-					box(p+Vector2(x+3,8-h),5,8,SEA)
-		"tree":
-			box(p+Vector2(-5,-40),10,41,Color("76452e"))
-			var leaf := Color({"grove":"3da570","ember":"e87435","frost":"9bded5"}[biome])
-			for i in 3:
-				var tip := p-Vector2(0,32+i*13)
-				var width := 25-i*5
-				draw_colored_polygon([tip+Vector2(-width,19),tip+Vector2(0,-5),tip+Vector2(width,19)],leaf.darkened(0.45-i*0.2))
-				draw_colored_polygon([tip+Vector2(0,19),tip+Vector2(0,-5),tip+Vector2(width,19)],leaf.lightened(0.1*i))
-				if not used:
-					draw_circle(tip+Vector2(10-i*7,12),4,accent)
-		"crystal":
-			for i in 3:
-				var base := p+Vector2((i-1)*13,4)
-				var tip := base+Vector2((i-1)*8,-(47 if i==1 else 30)*(0.42 if used else 1.0))
-				var mid := base.lerp(tip,0.7)
-				draw_colored_polygon([base-Vector2(6,0),mid-Vector2(10,0),tip,base],Color("9672cf"))
-				draw_colored_polygon([base,tip,mid+Vector2(10,0),base+Vector2(7,0)],Color("d7b5fd"))
-				draw_line(tip,mid+Vector2(9,0),WHITE,2)
-		"tent":
-			var peak := p+Vector2(-6,-44)
-			draw_colored_polygon([p+Vector2(-25,0),peak,p+Vector2(8,0)],Color("f4c575"))
-			draw_colored_polygon([p+Vector2(8,0),peak,peak+Vector2(17,2),p+Vector2(26,-5)],Color("ae6037"))
-			draw_colored_polygon([p+Vector2(-17,0),peak+Vector2(0,12),p+Vector2(1,0)],GOLD if used else ink)
-			draw_line(peak-Vector2(0,8),p+Vector2(-7,0),Color("724431"),3)
-		"trap":
-			# Iron bear-snare / jagged jaws on ground
-			draw_arc(p-Vector2(0,4),15,0,TAU,16,Color("4a4543") if used else Color("7a6d68"),2.5,true)
-			for i in 6:
-				var a := TAU * i / 6.0
-				var tip := p + Vector2(cos(a)*14, sin(a)*7 - 4)
-				draw_line(tip, tip + Vector2(0, -3 if used else -8), Color("b8543d") if not used else Color("5c524c"), 2.0)
-			if not used:
-				draw_circle(p-Vector2(0,4),4,Color("c94a38"))
-		"locked":
-			# Heavy iron-banded rune-vault with glowing padlock
-			box(p+Vector2(-19,-26),38,28,Color("2e2a2c"))
-			box(p+Vector2(-16,-23),32,22,Color("4d464a"))
-			for x in [-11,7]:
-				box(p+Vector2(x,-26),4,28,Color("8c6f47"))
-			draw_line(p+Vector2(-18,-12),p+Vector2(18,-12),Color("8c6f47"),2.5)
-			draw_circle(p-Vector2(0,12),5,Color("5c524c") if used else GOLD)
-			if not used:
-				draw_circle(p-Vector2(0,12),11,Color("d8a95a26"))
-		"fallen":
-			# Weathered cloak, cracked round shield, and sword hilt
-			draw_colored_polygon(PackedVector2Array([p+Vector2(-20,2),p+Vector2(-8,-12),p+Vector2(14,-10),p+Vector2(20,4)]),Color("4f2d28"))
-			draw_circle(p+Vector2(-6,-6),9,Color("6e7478"))
-			draw_circle(p+Vector2(-6,-6),4,Color("8c6f47"))
-			draw_line(p+Vector2(4,-2),p+Vector2(16,-18),Color("b5bdc2"),2.2)
-			draw_line(p+Vector2(10,-15),p+Vector2(17,-10),GOLD,2.0)
-		"spring":
-			# Stone well ring with shimmering mineral spring
-			draw_arc(p-Vector2(0,6),18,0,TAU,20,Color("6e6860"),5.0,true)
-			draw_circle(p-Vector2(0,6),14,Color("244247") if used else Color("367378"))
-			if not used:
-				draw_circle(p-Vector2(0,6),18,Color("7fd4d424"))
-				draw_arc(p-Vector2(0,6),8,0.4,2.6,12,Color("c2f0eb"),1.6,true)
-		"secret":
-			# Subtle cracked flagstone with faint glint
-			diamond(p-Vector2(0,2),Color("4f4b44"),0.48)
-			draw_line(p+Vector2(-12,-4),p+Vector2(10,4),Color("1a1612"),2.0)
-			if not used:
-				draw_circle(p-Vector2(0,6),9,Color("e8c47622"))
-				draw_circle(p-Vector2(0,6),2.5,GOLD)
-			else:
-				diamond(p-Vector2(0,2),Color("14100d"),0.28)
-		"banner":
-			# Tall war-standard planted in a stone cairn
-			draw_circle(p-Vector2(0,2),11,Color("5c564e"))
-			draw_line(p+Vector2(0,-2),p+Vector2(0,-54),Color("856842"),3.0)
-			draw_line(p+Vector2(-14,-46),p+Vector2(14,-46),GOLD,2.5)
-			var flag_tint := Color("592c27") if used else Color("8c271e")
-			draw_colored_polygon(PackedVector2Array([p+Vector2(-12,-45),p+Vector2(12,-45),p+Vector2(12,-20),p+Vector2(0,-27),p+Vector2(-12,-20)]),flag_tint)
-			draw_circle(p-Vector2(0,35),4,GOLD)
-		_:
-			cargo(p)
+	if not Props.draw_prop(self, str(prop.get("kind", "")), p, used, accent, biome, clock):
+		cargo(p)
 	if not used:
 		draw_circle(p+Vector2(19,-29),6,ink)
 		draw_circle(p+Vector2(19,-29),4,accent)
@@ -1719,7 +1595,7 @@ func draw_props():
 			if lit:
 				draw_circle(p-Vector2(0,16),22,Color("ffc97138"))
 			draw_texture_rect(texture,Rect2(p-Vector2(13,33),Vector2(26,35)),false,WHITE if lit else Color("7c888b"))
-		else:
+		elif not Props.draw_prop(self, str(prop.get("asset", "")), p, not bool(prop.get("lit", true)), GOLD, str(story.get("biome", "grove")), clock):
 			box(p-Vector2(12,22),24,21,Color("9a6142"))
 			box(p-Vector2(12,13),24,3,GOLD)
 			box(p-Vector2(2,22),4,21,GOLD)
