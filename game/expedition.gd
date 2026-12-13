@@ -169,6 +169,8 @@ static func valid(s, migrating := false) -> bool:
 		return false
 	if "timeline" in s and (not s.timeline is String or s.timeline.length() != 32 or not s.timeline.is_valid_hex_number(false)):
 		return false
+	if not Reach.Store.valid_checkpoint_lineage(s):
+		return false
 	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
 		return false
 	if s.get("difficulty") not in PRESETS or not s.get("claims") is Dictionary or not s.get("customized") is Array:
@@ -1242,10 +1244,14 @@ func apply_loom(original: Dictionary, id: String) -> Dictionary:
 		s = tree.nodes[pick.node].state.duplicate(true)
 		s.loom_history = tree.duplicate()
 		s.loom_history.head = pick.node
+		if s.has("timeline"):
+			Reach.Store.split_checkpoints(s,s.turn)
 	else:
 		if pick.parent not in tree.get("nodes",{}):
 			return {}
 		s = pick.state.duplicate(true)
+		if s.has("timeline"):
+			Reach.Store.split_checkpoints(s,tree.nodes[pick.parent].state.turn+1)
 		Loom.record(original,s,pick.request,pick.parent)
 	_loom_candidates.clear()
 	return {"state": s, "path": []}

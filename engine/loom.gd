@@ -9,8 +9,10 @@ static func snapshot(state: Dictionary) -> Dictionary:
 	plain.erase("loom_history")
 	return plain
 
-static func fingerprint(state: Dictionary) -> String:
+static func fingerprint(state: Dictionary, replay := false) -> String:
 	var plain := snapshot(state)
+	if replay:
+		plain.erase("checkpoint_lineage")
 	var tail: Array = plain.journal
 	var pages: Array = plain.get("pages",[]).duplicate()
 	while tail.size() >= Store.PAGE_SIZE + 16:
@@ -33,7 +35,7 @@ static func replay_source(state: Dictionary) -> Dictionary:
 	if not node or not node.request or node.state.turn != state.turn:
 		return {}
 	var parent: Dictionary = nodes.get(node.parent,{})
-	if not parent or not compatible(state,parent) or fingerprint(node.state) != fingerprint(state):
+	if not parent or not compatible(state,parent) or fingerprint(node.state,true) != fingerprint(state,true):
 		return {}
 	return {"parent":node.parent,"state":parent.state,"request":node.request}
 
@@ -64,7 +66,7 @@ static func record(before: Dictionary, after: Dictionary, request: Dictionary, p
 		tree.nodes[id] = tree.nodes[id].duplicate()
 	if parent.is_empty():
 		parent = old.get("head","")
-		if parent.is_empty() or fingerprint(tree.nodes[parent].state) != fingerprint(before):
+		if parent.is_empty() or fingerprint(tree.nodes[parent].state,true) != fingerprint(before,true):
 			parent = _append(tree,before,parent,{})
 	tree.head = _append(tree,after,parent,request)
 	_trim(tree)

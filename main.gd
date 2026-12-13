@@ -173,6 +173,7 @@ func start_game(options: PackedStringArray):
 	if branch:
 		saved.origin = {"slot":branch,"turn":saved.turn}
 		saved.erase("loom_history")
+		saved.erase("checkpoint_lineage")
 	if branch or (can_fork() and not saved.has("timeline")):
 		saved.timeline = Store.timeline_id()
 	if dedicated and saved.claims.get("host") == "local":
@@ -261,7 +262,7 @@ func history_query(before: int, query: String):
 	var page := Journal.search(state,before,query)
 	if peer == 1 and can_fork():
 		for row in page.rows:
-			row.checkpoint = row.turn < state.turn and FileAccess.file_exists(Store.checkpoint_path(state.timeline,row.turn))
+			row.checkpoint = row.turn < state.turn and FileAccess.file_exists(Store.checkpoint_path(Store.checkpoint_owner(state,row.turn),row.turn))
 	if peer == 1:
 		history_result(page)
 	else:
@@ -288,12 +289,13 @@ func fork_campaign(arguments: String) -> String:
 	var turn := int(parts[1]) if parts.size() == 2 else int(state.turn)
 	if turn > state.turn or turn < 0:
 		return "Checkpoint unavailable."
-	var candidate = state.duplicate(true) if turn == state.turn else Store.previous(state.timeline,turn)
+	var candidate = state.duplicate(true) if turn == state.turn else Store.previous(Store.checkpoint_owner(state,turn),turn)
 	if not candidate is Dictionary:
 		return "Checkpoint unavailable. Original slot still active."
 	candidate.origin = {"slot":store.path.get_file().get_basename(),"turn":turn}
 	candidate.timeline = Store.timeline_id()
 	candidate.erase("loom_history")
+	candidate.erase("checkpoint_lineage")
 	if not Campaign.upgrade(candidate) or not destination.write(candidate):
 		return "Could not save the branch. Original slot still active."
 	store = destination

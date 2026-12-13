@@ -16,8 +16,35 @@ static func checkpoint_path(id: String, turn: int) -> String:
 		return ""
 	return ProjectSettings.globalize_path("user://timelines/%s/%d.json" % [id,turn])
 
+static func checkpoint_owner(s: Dictionary, turn: int) -> String:
+	var owner: String = s.timeline
+	for segment in s.get("checkpoint_lineage",[]):
+		if segment.turn > turn:
+			break
+		owner = segment.id
+	return owner
+
+static func split_checkpoints(s: Dictionary, turn: int) -> void:
+	var lineage: Array = s.get("checkpoint_lineage",[]).filter(func(segment): return segment.turn < turn)
+	lineage.append({"turn":turn,"id":timeline_id()})
+	s.checkpoint_lineage = lineage
+
+static func valid_checkpoint_lineage(s: Dictionary) -> bool:
+	if not s.has("checkpoint_lineage"):
+		return true
+	if not s.has("timeline") or not s.checkpoint_lineage is Array:
+		return false
+	var last := -1
+	for segment in s.checkpoint_lineage:
+		if not segment is Dictionary or not segment.get("turn") is int or segment.turn <= last or segment.turn > s.turn:
+			return false
+		if not segment.get("id") is String or checkpoint_path(segment.id,segment.turn).is_empty():
+			return false
+		last = segment.turn
+	return true
+
 static func checkpoint(s: Dictionary) -> bool:
-	var target := checkpoint_path(s.timeline,s.turn)
+	var target := checkpoint_path(checkpoint_owner(s,s.turn),s.turn)
 	if target.is_empty() or DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK:
 		return false
 	return replace(target,JSON.stringify(s))
@@ -27,7 +54,8 @@ static func previous(id: String, turn: int):
 	if target.is_empty() or not FileAccess.file_exists(target):
 		return null
 	var saved = read_path(target)
-	if saved is Dictionary and saved.get("timeline") == id and saved.get("turn") == turn:
+	if saved is Dictionary and saved.get("turn") == turn and saved.get("timeline") is String \
+	and valid_checkpoint_lineage(saved) and checkpoint_owner(saved,turn) == id:
 		return saved
 	return null
 
