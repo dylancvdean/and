@@ -4,15 +4,15 @@ const Grid = preload("res://game/board.gd")
 const Party = preload("res://game/party.gd")
 const Character = preload("res://rules/fifth_character.gd")
 const KINDS = {
-	"cache":["Travel chest","search","A waxed canvas bundle rests under the lid."],
-	"shrine":["Offering stone","offer","A round hollow in the stone is just the size of a crystal."],
-	"fire":["Cold hearth","kindle","A blackened kettle stands over a ring of stones. Dry tinder lies underneath."],
-	"ruin":["Carved arch","decipher","Faint lettering follows the stones up to the keystone."],
-	"tree":["Fruit tree","gather","Tiny yellow fruits grow on the highest branches."],
-	"crystal":["Crystal vein","extract","One translucent shard is loose enough to pry free."],
-	"tent":["Trail camp","shelter","Someone has staked a windbreak beside a canvas tent."]
+	"cache":["Ironbound strongbox","search","A battered supply chest banded in rusted iron sits half-buried in the earth."],
+	"shrine":["Waystone altar","offer","A weathered offering hollow is carved into the mossy altar stone."],
+	"fire":["Ashen brazier","kindle","Charred timber and dry resin rest inside an iron watch-brazier."],
+	"ruin":["Runed archway","decipher","Chiseled elder runes climb the cracked keystone of an ancient arch."],
+	"tree":["Bitterthorn bough","gather","Tart golden berries cling to the gnarled upper branches."],
+	"crystal":["Aether seam","extract","A jagged vein of pale resonance-stone juts from the rock."],
+	"tent":["Sellsword's pavilion","shelter","Staked oilcloth and wool blankets offer dry cover from the wind."]
 }
-const DONE = {"cache":"Empty chest","shrine":"Awakened shrine","fire":"Campfire","ruin":"Translated arch","tree":"Picked tree","crystal":"Split vein","tent":"Rested camp"}
+const DONE = {"cache":"Looted strongbox","shrine":"Consecrated altar","fire":"Lit brazier","ruin":"Deciphered arch","tree":"Stripped bough","crystal":"Quarried seam","tent":"Rested camp"}
 const NUMBER = 16
 
 # Expand only fresh scenes. Existing boards retain their exact footprints.

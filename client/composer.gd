@@ -5,8 +5,8 @@ const Stories = preload("res://game/stories.gd")
 const Models = preload("res://inference/models.gd")
 const Dashboard = preload("res://client/dashboard.gd")
 const BIOMES = ["grove","ember","frost"]
-const GOLD = Color("ffca83")
-const MINT = Color("8de2cf")
+const GOLD = Color("d8a95a")
+const MINT = Color("b69c74")
 const CLASSICS = [
 	{"title":"Lantern Reach","premise":"A pearl beats like a heart on the flooded steps. A keeper watches the last ferry trapped behind the tide gate. Two guilds dispute the final safe channel, and somewhere a courier is missing.","biome":"grove"},
 	{"title":"Harbor of Moths","premise":"A ferry waits at the shut gate. Pale moths circle an unlit lamp by the keeper. The pearl on the opposite bank gives off a faint, steady glow.","biome":"grove"}
@@ -49,7 +49,7 @@ func put(control: Control,x,y,w,h,font:=17):
 	if control is BaseButton and not control is CheckBox:
 		Dashboard.skin(control)
 	if control is LineEdit or control is TextEdit:
-		control.add_theme_stylebox_override("normal",Dashboard.style(Color("19383d"),10))
+		control.add_theme_stylebox_override("normal",Dashboard.style(Color("16110d"),10,Color("664e32")))
 	return control
 
 func label(text,x,y,w,sz:=16) -> Label:
@@ -65,8 +65,8 @@ func button(control:Button,text,x,y,w,callback):
 	control.pressed.connect(callback)
 
 func tabs(show_party:bool):
-	party_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("32716c") if show_party else Color("19383d")))
-	story_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("19383d") if show_party else Color("32716c")))
+	party_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("6b221b") if show_party else Color("241b15"),8,GOLD if show_party else Color("6e5435")))
+	story_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("241b15") if show_party else Color("6b221b"),8,Color("6e5435") if show_party else GOLD))
 	for control in settings:
 		control.visible = not show_party
 	for field in original_fields:
@@ -410,8 +410,8 @@ func update_roster():
 		m.portrait.queue_redraw()
 		m.card.text = "  %s    ·    %s    /    %s\n  AC %d    ·    %s    ·    %s" % [who,m.hero.text.left(18),role,ac,build.gear,build.kit]
 		m.card.add_theme_color_override("font_color",tint.lightened(0.4) if joined else Color("9aa7ae"))
-		m.card.get_theme_stylebox("normal").border_color = GOLD if i == selected else Color("625d52")
-		m.card.get_theme_stylebox("normal").bg_color = Color("344049") if i == selected else Color("202933")
+		m.card.get_theme_stylebox("normal").border_color = GOLD if i == selected else Color("5e4830")
+		m.card.get_theme_stylebox("normal").bg_color = Color("30231b") if i == selected else Color("1c1510")
 		if i != selected:
 			continue
 		m.stats.text = "%d HP    ·    AC %d    ·    Initiative %+d" % [hp,ac,Character.modifier(abilities,"dex")]

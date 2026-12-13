@@ -4,19 +4,19 @@ extends RefCounted
 # sight. Editing a premise never changes the original template or its cast.
 const TEMPLATES = [
 	{
-		"title":"The Fourth Shadow",
+		"title":"Barrow of the Drowned King",
 		"biome":"grove",
-		"premise":"Three archmages built an observatory deep in the wilds. A century after their deaths, their shadows still climb the tower at dusk. Last night a fourth shadow joined them. A young astronomer offers you a bag of silver to find out whose it is before the next sunset."
+		"premise":"Autumn floods have unearthed a sunken crown-road in the Thornwood, and the dead of King Aldric's vanguard have begun walking the mire with rusted spears. At the ford, a disgraced oath-knight offers forty gold crowns—and the king's iron signet—to any company bold enough to seal the barrow before the new moon."
 	},
 	{
-		"title":"The Price of Ash",
+		"title":"Cinders of the Sunken Forge",
 		"biome":"ember",
-		"premise":"The first caravans in a generation have crossed the ash fields. At the foot of a sleeping giant, a cup of water costs a copper. A reliable map costs a horse. Tonight three rival expeditions will be buying discoveries, and one is already paying people to keep quiet."
+		"premise":"An earthquake cracked the basalt cap over Khaz-Vorn, a dwarven foundry sealed since the Dragon-Sack. Now sellsword banners, guild factors, and cultists of the Ember Maw crowd the caldera rim—each paying coin and steel for the first crew to haul a living rune-anvil out of the slag."
 	},
 	{
-		"title":"Summer Above the Snow",
+		"title":"Crown of the Frostbound Keep",
 		"biome":"frost",
-		"premise":"High in the frozen mountains, peach trees lean over a castle wall. A gardener in shirtsleeves offers you a ripe peach through the bars."
+		"premise":"For seven winters, the iron bells of Castle Drakenfell have tolled at midnight though no living garrison holds its walls. A frostbitten rider staggers into the high pass bearing a wax-sealed writ from the vanished lord—promising lands and title to the company that breaks the siege of ice."
 	}
 ]
 
@@ -24,33 +24,33 @@ const SLOTS = ["court","quay","archive","fen"]
 const BIOMES = ["grove","ember","frost"]
 const FIELDS = {"name":48,"npc":32,"role":40,"goal":200,"description":500}
 const RESERVED = ["rowan","lark","tess","orin","dm","gm","player","table","keeper","system","narrator"]
-const UNTITLED = {"grove":"Beyond the Trees","ember":"The Long Road","frost":"At the Snow Line"}
+const UNTITLED = {"grove":"The Thornwood March","ember":"The Ashfall Road","frost":"The Frostbound Pass"}
 const SPARKS = {
-	"grove":"The path forks under the trees. Fresh footprints lead both ways.",
-	"ember":"A thin column of smoke rises from the far side of a red ridge.",
-	"frost":"Every window on the pass lights up at once."
+	"grove":"A broken boundary stone leans over the muddy track. Fresh bootprints lead toward the barrow.",
+	"ember":"Black smoke coils from a collapsed mine shaft along the red ridge.",
+	"frost":"A watch-fire flares twice on the crag above the pass, then gutters out."
 }
 
 # Authored casts keep the three unedited adventures coherent without inference.
 # Each row is a place, a resident, their trade, their goal and a public detail.
 const CASTS = {
 	"grove":[
-		["Fern Steps","Cora Linn","Astronomer","I want to know if the fourth shadow belongs to my missing teacher.","Cora counts out the silver on a mossy step. Sunlight catches a thread of black glass in her palm."],
-		["Sundial Clearing","Orris","Groundskeeper","I want to keep the clearing open to the villagers, even at dusk.","Three narrow shadows cross the stone dial. A fourth mark has been scratched into its rim."],
-		["The Brass Dome","Veya March","Lens grinder","I want a look through the great lens before anyone moves it.","The telescope points down through a gap in the floor. Someone has polished a single brass handle."],
-		["Moth Hollow","Nim","Charcoal burner","I want to learn who keeps buying charcoal with coins a century out of date.","On a pale cliff, someone has drawn the tower in charcoal. A tiny figure leans from its highest window."]
+		["Weeping Ford","Ser Gareth Thorne","Oathbreaker knight","I mean to lay King Aldric's vanguard back to rest before they reach the shire.","Gareth whets a notched greatsword on a mossy milestone. A tarnished iron signet hangs from his thumb."],
+		["The Iron Menhirs","Maren Blackwood","Gravedigger","I want the ward-stones recarved before the mire swallows the old road.","Three weathered standing stones lean in a circle. Fresh salt has been poured in a ring around the fourth."],
+		["Aldric's Reliquary","Brother Halvor","Relic-keeper","I need the king's funeral ledger recovered before looters burn the vault.","Floodwater laps at the cracked sarcophagi. A bronze censer still swings gently from its chain."],
+		["Gallowmire","Old Ysolde","Bog witch","I want to know who broke the iron seal on the drowned king's tomb.","Crows perch on bleached willow roots. Someone has nailed a silver crown-penny to the gibbet post."]
 	],
 	"ember":[
-		["Last Mile Camp","Kest","Caravan cook","I want to buy a safe way home for my crew.","A trader counts out coppers for water. Beside her, a pack animal shakes grey ash from its ears."],
-		["Red Canvas Market","Mina Rusk","Broker","I want first refusal on any account of the western road.","Buyers sit beneath three different banners. A fourth table holds a purse and a blank sheet of paper."],
-		["The Weigh House","Pavo Sen","Assayer","I want to know why two samples from the same pit weigh so differently.","A scale tips under a pinch of black dust. Offers for news are chalked on a board behind it."],
-		["Saltglass Ridge","Indra Holt","Scout","I want a witness who can put a price on what lies below.","A wheel track runs straight across a sheet of brittle glass. Orange light moves underneath."]
+		["Sellsword Camp","Torvald Ironbrow","Dwarven smith-lord","I will reclaim my clan's rune-anvil before the Ember Maw melts it down.","Torvald hammers a glowing iron wedge on a field anvil while mercenary scouts trade whispers over bitter ale."],
+		["The Slag Gate","Vespera Redhand","Mercenary captain","I want first claim on the foundry vault—and no rivals at my back.","Tattered crimson banners snap over the basalt arch. A spiked iron portcullis hangs half-raised on frayed chains."],
+		["Hall of Bellows","Master Corvus","Guild factor","I need proof of what still burns inside the deep furnaces.","Soot-blackened ledgers line a charred trestle table. A faint orange heartbeat pulses beneath the iron grates."],
+		["The Cinder Chasm","Bram Coal-Eye","Delver","I want a living witness to what crawled up out of the lower shaft.","Wheel ruts end abruptly at a crust of cooling obsidian. Heat-shimmer rises from a jagged rift below."]
 	],
 	"frost":[
-		["Orchard Wall","Evi Moss","Gardener","I want to grow a peach tree outside these walls.","A drop of peach juice freezes before it hits the snow. Behind the bars a bee settles on Evi's sleeve."],
-		["The Warm Stair","Torren","Stonemason","I want to trace the warmth beneath these steps.","Steam curls between the stones. A line of wet boot prints climbs toward a pair of open doors."],
-		["Winter Kitchen","Amal","Preserver","I want to taste the first fruit of every season.","Hundreds of jars glow on the shelves. Their labels give the same month in different years."],
-		["The High Boughs","Suri Vale","Beekeeper","I want to follow the bees when they leave the mountain.","Beyond the last orchard row, a trail of gold pollen crosses the white pass."]
+		["The Frozen Causeway","Lady Freya Valen","Exiled castellan","I will reclaim Castle Drakenfell and learn what befell my father's garrison.","Freya holds a cracked wax seal to the lantern. Hoarfrost creeps across the iron-shod drawbridge chains."],
+		["Watchtower of Bones","Ulric Wolfscar","Huntsman","I mean to track whatever drags wolves up the cliffside at midnight.","A frozen wolf pelt hangs beside a guttering brazier. Deep claw marks score the stone lintel above the door."],
+		["The Hoarfrost Hall","Scribe Aldous","Chronicler","I need the final entry from the winter watch-book before the ink shatters.","Icicles hang like spears from the rafters. A heavy iron-clasped chronicle lies frozen open on the lectern."],
+		["Widow's Crag","Hilda Frost-Tongue","Seeress","I want to silence the midnight bell before it wakes the glacier.","A lone iron bell-frame creaks in the gale. Pale runes glow faintly beneath the wind-scoured snow."]
 	]
 }
 const NEIGHBORS = [

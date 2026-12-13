@@ -2,9 +2,9 @@ extends Button
 
 # Original vector glyphs in a 40-unit square. Controls keep native focus,
 # tooltips and activation while their contents follow the live game state.
-const IVORY = Color("f2e7cb")
-const BRASS = Color("d6ae69")
-const SHADE = Color("0f141d")
+const IVORY = Color("f0e4ca")
+const BRASS = Color("cfa158")
+const SHADE = Color("140f0c")
 const TONES = {
 	"challenge":"ee8a64","attack":"ff9466","advance":"e5b576","flee":"f19c85",
 	"guard":"99cff2","rally":"ecc779","mend":"82dfaa","potion":"f67e98",
@@ -191,12 +191,14 @@ func icon():
 func _draw():
 	var lit := active or (is_hovered() and not disabled)
 	ink = Color(TONES.get(glyph,"edc580"))
-	var border := BRASS if active else (IVORY if lit else Color("65553e"))
+	var border := BRASS if active else (IVORY if lit else Color("6f5536"))
 	var rect := Rect2(Vector2.ZERO,size)
-	draw_rect(rect,Color("10151c"))
-	draw_rect(rect.grow(-3),ink.darkened(0.72 if lit else 0.84))
-	draw_rect(rect.grow(-1),border,false,1)
-	draw_line(Vector2(5,3),Vector2(size.x-5,3),border.darkened(0.2),1)
+	draw_rect(rect,Color("16110d"))
+	draw_rect(rect.grow(-3),ink.darkened(0.74 if lit else 0.86))
+	draw_rect(rect.grow(-1),border,false,1.2)
+	draw_rect(rect.grow(-3),border.darkened(0.45),false,1)
+	for corner in [Vector2(4,4),Vector2(size.x-4,4),Vector2(4,size.y-4),Vector2(size.x-4,size.y-4)]:
+		draw_circle(corner,1.4,border)
 	var center := Vector2(size.x*0.5,29)
 	var font := ThemeDB.fallback_font
 	var mode := HORIZONTAL_ALIGNMENT_CENTER

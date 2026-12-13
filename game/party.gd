@@ -36,9 +36,9 @@ const VOICES = ["profile1","profile2","profile3","profile4","profile5","profile6
 const CHARM = "Tide charm"
 const STORY_CHARM = "Ward charm"
 const STORY_FOES = {
-	"grove":{"court":"Thorn fox","quay":"Briar sentry","archive":"Stone watcher","fen":"Night adder","echo":"Shade moth"},
-	"ember":{"court":"Ash hound","quay":"Cinder prowler","archive":"Bronze sentinel","fen":"Red scorpion","echo":"Coal sprite"},
-	"frost":{"court":"Rime wolf","quay":"Glacier lynx","archive":"Ice warden","fen":"Winter viper","echo":"Snow owl"}
+	"grove":{"court":"Barrow warg","quay":"Briar reaver","archive":"Oath-bound knight","fen":"Mire basilisk","echo":"Hollow shade"},
+	"ember":{"court":"Cinder hound","quay":"Slag stalker","archive":"Rune golem","fen":"Magma wyrmling","echo":"Ember imp"},
+	"frost":{"court":"Frost worg","quay":"Ice stalker","archive":"Rime knight","fen":"Glacier wyrm","echo":"Snow wraith"}
 }
 const TONIC = "Tonic"
 const DRAUGHT = "Focus draught"

@@ -4,9 +4,11 @@ signal requested(action: String)
 signal walk(tile: int)
 
 const Speech = preload("res://client/speech.gd")
-const WHITE = Color("f4efda")
-const GOLD = Color("ffcf83")
-const SEA = Color("8de2cf")
+const WHITE = Color("efe4cb")
+const GOLD = Color("d8a95a")
+const SEA = Color("9fb89a")
+const OXBLOOD = Color("6b221b")
+const WALNUT = Color("18130f")
 const Party = preload("res://game/party.gd")
 const ROLES = Party.ROLES
 
@@ -18,10 +20,17 @@ var page: String
 var scroller := ScrollContainer.new()
 var heading := Label.new()
 
-static func style(color: Color, margin: int = 8) -> StyleBoxFlat:
+static func serif_font() -> Font:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(["Palatino","Georgia","Baskerville","Times New Roman","Liberation Serif"])
+	return f
+
+static func style(color: Color, margin: int = 8, border := Color("6e5435")) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
 	b.bg_color = color
-	b.set_corner_radius_all(6)
+	b.set_corner_radius_all(2)
+	b.set_border_width_all(1)
+	b.border_color = border
 	b.content_margin_left = margin
 	b.content_margin_right = margin
 	b.content_margin_top = margin
@@ -30,43 +39,66 @@ static func style(color: Color, margin: int = 8) -> StyleBoxFlat:
 
 static func skin(control: Button):
 	for mode in ["normal","hover","pressed","disabled","focus"]:
-		var tint := Color("235052") if mode == "normal" else Color("32716c")
+		var tint := Color("281f18") if mode == "normal" else Color("3e2f24")
+		var rim := Color("7d603b") if mode == "normal" else GOLD
 		if mode == "disabled":
-			tint = Color("1c373d")
+			tint = Color("1a1410")
+			rim = Color("3b2f24")
 		if mode == "focus":
 			tint = Color.TRANSPARENT
-		control.add_theme_stylebox_override(mode,style(tint))
+			rim = Color.TRANSPARENT
+		control.add_theme_stylebox_override(mode,style(tint,8,rim))
 	control.add_theme_font_size_override("font_size",15)
+	control.add_theme_color_override("font_color",WHITE)
+	control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+static func crimson(control: Button):
+	for mode in ["normal","hover","pressed","disabled","focus"]:
+		var tint := OXBLOOD if mode == "normal" else Color("8a2e24")
+		var rim := GOLD if mode != "disabled" else Color("4a3a28")
+		if mode == "pressed":
+			tint = Color("521813")
+		if mode == "disabled":
+			tint = Color("2a1a17")
+		if mode == "focus":
+			tint = Color.TRANSPARENT
+			rim = Color.TRANSPARENT
+		control.add_theme_stylebox_override(mode,style(tint,8,rim))
+	control.add_theme_font_size_override("font_size",16)
 	control.add_theme_color_override("font_color",WHITE)
 	control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 static func compact(control: Button):
 	skin(control)
 	for mode in ["normal","hover","pressed","disabled","focus"]:
-		var frame := style(Color("252d38") if mode == "normal" else Color("414655"),5)
-		frame.set_corner_radius_all(2)
+		var frame := style(Color("221b15") if mode == "normal" else Color("382b21"),5)
+		frame.set_corner_radius_all(1)
 		frame.set_border_width_all(1)
-		frame.border_color = Color("766347") if mode == "normal" else GOLD
+		frame.border_color = Color("765a38") if mode == "normal" else GOLD
 		if mode == "focus":
 			frame.bg_color = Color.TRANSPARENT
+			frame.border_color = Color.TRANSPARENT
 		if mode == "disabled":
-			frame.bg_color = Color("171c25")
-			frame.border_color = Color("363740")
+			frame.bg_color = Color("17120e")
+			frame.border_color = Color("382d23")
 		control.add_theme_stylebox_override(mode,frame)
 	control.add_theme_font_size_override("font_size",14)
 
 func _ready():
 	position = Vector2(12,61)
 	size = Vector2(898,590)
-	add_theme_stylebox_override("panel",style(Color("171e28"),14))
+	var panel_box := style(WALNUT,16,Color("8d6d43"))
+	panel_box.set_border_width_all(2)
+	add_theme_stylebox_override("panel",panel_box)
 	var layout := VBoxContainer.new()
 	add_child(layout)
 	layout.add_theme_constant_override("separation",8)
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)
 	bar.add_child(heading)
-	heading.add_theme_font_size_override("font_size",24)
-	heading.add_theme_color_override("font_color",WHITE)
+	heading.add_theme_font_override("font",serif_font())
+	heading.add_theme_font_size_override("font_size",25)
+	heading.add_theme_color_override("font_color",GOLD)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	action(bar,"Close  ×",hide)
 	layout.add_child(HSeparator.new())

@@ -42,10 +42,10 @@ const HELP = {
 	"smoke":"Shatter a smoke vial to become Warded and Disengaged.",
 	"flee":"Retreat from the encounter."
 }
-const GOLD = Color("ffcf83")
-const INK = Color("11272d")
-const WHITE = Color("f4efda")
-const SEA = Color("8de2cf")
+const GOLD = Color("d8a95a")
+const INK = Color("19130f")
+const WHITE = Color("efe4cb")
+const SEA = Color("9fb89a")
 var snapshot := {}
 var selected := ""
 var hover := -1
@@ -228,7 +228,7 @@ func _ready():
 	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
 	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
 	zoom_controls.hide()
-	serif.font_names = PackedStringArray(["Georgia","Cambria","Liberation Serif"])
+	serif.font_names = PackedStringArray(["Palatino","Georgia","Baskerville","Times New Roman","Liberation Serif"])
 	place(rail,9,75,62,0)
 	place(initiative,95,62,800,32)
 	initiative.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -249,9 +249,12 @@ func _ready():
 	for tab in ["All","Story","Table"]:
 		push_button(filters,tab,filter_log.bind(tab))
 	place(journal,939,98,325,514)
+	journal.add_theme_font_override("normal_font",serif)
+	journal.add_theme_font_override("bold_font",serif)
 	journal.add_theme_font_size_override("normal_font_size",16)
+	journal.add_theme_font_size_override("bold_font_size",16)
 	journal.add_theme_color_override("default_color",WHITE)
-	journal.add_theme_constant_override("line_separation",3)
+	journal.add_theme_constant_override("line_separation",4)
 	journal.selection_enabled = true
 	place(hint,939,627,325,64,14)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -261,16 +264,15 @@ func _ready():
 	button(speak,"Ask the DM",1122,142,ask)
 	place(input,939,741,278,44)
 	button(submit,"➜",1221,43,func(): send(input.text))
+	Dashboard.crimson(submit)
 	submit.position.y = 741
 	submit.size.y = 44
 	submit.tooltip_text = "Submit  [Enter]"
-	input.placeholder_text = "Describe your action…"
+	input.placeholder_text = "Declare your deed…"
 	input.max_length = 500
 	input.text_submitted.connect(send)
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color("090e17")
+	var box := Dashboard.style(Color("0e0b09"),10,Color("6e5435"))
 	box.content_margin_left = 12
-	box.set_corner_radius_all(6)
 	input.add_theme_stylebox_override("normal",box)
 	add_child(dashboard)
 	add_child(history)
@@ -1040,16 +1042,16 @@ func draw_scene():
 	var indoors: bool = world.get("interior",false)
 	var site: String = world.get("id","court")
 	var biome: String = story.get("biome","")
-	var backdrop := Color({"grove":"193f36","frost":"214367","ember":"53292b"}.get(biome,"19404a"))
+	var backdrop := Color({"grove":"18211b","frost":"142434","ember":"2e1613"}.get(biome,"162122"))
 	if not indoors or story:
 		for y in 128:
-			var sea := Color("0b161d").lerp(backdrop,sin(PI*y/128.0))
+			var sea := Color("0a0b0d").lerp(backdrop,sin(PI*y/128.0))
 			box(Vector2(0,54+y*5),922,5,sea)
-		for i in 420:
+		for i in 360:
 			var v := Vector2((i*197)%880+20,65+(i*71)%586)
-			draw_line(v,v+Vector2(6+i%14,0),backdrop.lightened(0.07),1)
-			if i%5 == 0:
-				draw_line(v+Vector2(7,4),v+Vector2(18,4),backdrop.lightened(0.13),1)
+			draw_line(v,v+Vector2(6+i%14,0),backdrop.lightened(0.06),1)
+			if i%6 == 0:
+				draw_line(v+Vector2(7,4),v+Vector2(18,4),backdrop.lightened(0.11),1)
 		if not story:
 			site_edges(site)
 	draw_set_transform(MAP_CENTER+pan,0,Vector2.ONE*map_scale)
@@ -1062,15 +1064,15 @@ func draw_scene():
 					diamond(p-Vector2(0,y-4),Color("382e2d"),0.99)
 		for p in [map_pos(3),map_pos(24)]:
 			beacon(p-Vector2(0,34))
-	var palette := ["4b7771","527b72","426d69","507870"]
+	var palette := ["4d5d56","536259","45544e","57655b"]
 	match site:
-		"archive": palette = ["905f4b","8d614d","835e4b","996e51"]
-		"quay": palette = ["806d54","8c7b5d","84755e","726754"]
-		"fen": palette = ["526f4d","658051","49664e","547556"]
+		"archive": palette = ["6e4f3e","684c3d","604538","755643"]
+		"quay": palette = ["695844","73624b","6c5b48","5e503f"]
+		"fen": palette = ["49593e","556343","41513b","4c5c43"]
 	match biome:
-		"grove": palette = ["59825a","638150","56816b","709050"]
-		"frost": palette = ["5b8fa7","6599b2","7bafbc","6789aa"]
-		"ember": palette = ["9d5444","a7654e","9f5841","854b47"]
+		"grove": palette = ["4e5e41","576545","475741","5d6b48"]
+		"frost": palette = ["4a6476","536e80","5e7989","435b6d"]
+		"ember": palette = ["613c33","6b4439","58352e","734b3d"]
 	for i in terrain:
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
@@ -1245,7 +1247,8 @@ func draw_labels():
 		var tint: Color = WHITE if mark.cell == hover else mark.tint
 		var end: Vector2 = mark.anchor.clamp(rect.position,rect.end)
 		draw_line(mark.anchor,end,tint.darkened(0.25),1.5,true)
-		draw_rect(rect,INK)
+		draw_rect(rect,Color("17120eed"))
+		draw_rect(rect,tint.darkened(0.35),false,1.0)
 		label(rect.position+Vector2(8,17),text,14,tint,width-12)
 
 func texture_for(path: String) -> Texture2D:
@@ -1533,17 +1536,18 @@ func draw_party():
 		var label_text: String = foe.name + (" · " + intent.title if (active or foe.at == hover) and intent else "")
 		marker(foe.at,p,label_text,tint,51,42)
 
-const PANEL := Color("141a23")
-const LINE := Color("806a4a")
+const PANEL := Color("16110e")
+const LINE := Color("84653d")
 
 func meter(y: int, title: String, value: int, capacity: int, tint: Color):
 	box(Vector2(14,y),195,17,tint.darkened(0.78))
 	box(Vector2(14,y),195.0*value/maxi(1,capacity),17,tint)
+	draw_rect(Rect2(14,y,195,17),Color("634c30"),false,1.0)
 	draw_string(ThemeDB.fallback_font,Vector2(14,y+13),"%s   %d / %d" % [title,value,capacity],HORIZONTAL_ALIGNMENT_CENTER,195,12,WHITE)
 
 func draw_hud():
 	box(Vector2(0,662),922,138,PANEL)
-	box(Vector2(0,662),922,28,Color("222933"))
+	box(Vector2(0,662),922,28,Color("211a14"))
 	box(Vector2(0,662),922,1,LINE)
 	box(Vector2(0,690),922,1,LINE)
 	box(Vector2(218,663),1,127,LINE)
@@ -1552,8 +1556,8 @@ func draw_hud():
 		draw_string(serif,Vector2(14,712),me.name,HORIZONTAL_ALIGNMENT_LEFT,144,19,WHITE)
 		label(Vector2(165,711),"Lv. "+str(me.level),13,GOLD)
 		label(Vector2(14,731),"%s    ·    AC %d    ·    %d XP" % [me.role,PartyRules.armor(me),me.xp],13,GOLD,195)
-		meter(739,"HP",me.hp,me.max_hp,Color("ac424c"))
-		meter(761,"Focus",me.focus,me.max_focus,Color("236b72"))
+		meter(739,"HP",me.hp,me.max_hp,Color("8f2d2b"))
+		meter(761,"Focus",me.focus,me.max_focus,Color("3b5d5e"))
 		var resources := "Hit dice  %d" % me.get("hit_dice",0)
 		if me.get("max_slots",0):
 			resources += "    ·    Slots  %d/%d" % [me.slots,me.max_slots]
@@ -1646,12 +1650,20 @@ func _draw():
 		draw_labels()
 		draw_floaters()
 		draw_hud()
+	# Subtle dark vignette framing the battlemap like a candlelit tabletop
+	for i in 5:
+		var a := 0.22 - i * 0.04
+		var pad := i * 9
+		draw_rect(Rect2(0,54+pad,922,9),Color(0.04,0.03,0.02,a))
+		draw_rect(Rect2(0,653-pad,922,9),Color(0.04,0.03,0.02,a))
+		draw_rect(Rect2(pad,54,9,608),Color(0.04,0.03,0.02,a))
+		draw_rect(Rect2(913-pad,54,9,608),Color(0.04,0.03,0.02,a))
 	box(Vector2.ZERO,922,54,PANEL)
 	box(Vector2(0,53),922,1,LINE)
-	box(Vector2(922,0),358,800,PANEL)
+	box(Vector2(922,0),358,800,Color("18130f"))
 	box(Vector2(922,0),1,800,LINE)
-	box(Vector2(926,0),1,800,Color("423b33"))
-	draw_string(serif,Vector2(939,36),"Journal",HORIZONTAL_ALIGNMENT_LEFT,198,26,WHITE)
+	box(Vector2(926,0),1,800,Color("4a3824"))
+	draw_string(serif,Vector2(939,36),"Chronicle",HORIZONTAL_ALIGNMENT_LEFT,198,26,GOLD)
 	for y in [46,620]:
 		box(Vector2(939,y),325,1,LINE)
 		diamond(Vector2(1101,y),GOLD,0.12)
