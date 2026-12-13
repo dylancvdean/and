@@ -57,7 +57,7 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 		var talked: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(talked and talked.state.party.size() == size,phrase)
 	for phrase in ["Join us. Actually, don't join us.","Come with us. Actually, don't join.",
-		"Join us. Never mind.","Join us. Forget it."]:
+		"Join us. Never mind.","Join us. Forget it.","Recruit her. Actually, don't recruit her."]:
 		assert(not Residents.is_invitation(phrase),phrase)
 		var withdrawn: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(withdrawn and withdrawn.state.party.size() == size,phrase)
@@ -81,6 +81,12 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	model.sentence = "Don't sign on as our guide."
 	var cited_negation := await live.turn(s,"host",model.sentence + " I have a map.","",-1)
 	assert(cited_negation and cited_negation.state.party.size() == size)
+	for citation in ["Sign on as our guide.","I have a","?"]:
+		model.sentence = citation
+		var uncited := "Don't sign on as our guide. I have a map."
+		var rejected_citation := await live.turn(s,"host",uncited,id,-1)
+		assert(model.classified.back().ends_with("Player: " + uncited))
+		assert(rejected_citation and rejected_citation.state.party.size() == size,citation)
 	var other: String = s.residents.keys().filter(func(r): return r != id)[0]
 	var misaddressed: Dictionary = await game.turn(s,"host","Will you join us, " + s.residents[other].name + "?",id,-1)
 	assert(misaddressed.state.party.size() == size and "not here" in misaddressed.state.journal.back())

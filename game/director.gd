@@ -171,7 +171,7 @@ Other legal operations if explicitly requested: """ + str(choices) + contract + 
 	if proposal is Dictionary and proposal.get("op") == "invite" and "invite" in choices:
 		var evidence = proposal.get("sentence","")
 		if (proposal.size() == 1 or (proposal.size() == 2 and proposal.has("sentence"))) and evidence is String:
-			if Residents.can_propose_invitation(action,evidence):
+			if (not proposal.has("sentence") or not evidence.strip_edges().is_empty()) and Residents.can_propose_invitation(action,evidence):
 				return "invite"
 			return "" if clarification_context else "talk"
 	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:

@@ -170,6 +170,7 @@ const INVITATIONS = ["join us","join me","join the party","join our","join my","
 	"come with us","come with me","travel with us","travel with me","ride with us","fight with us","fight alongside us",
 	"recruit you","invite you to join"]
 const NEGATIONS = ["not","don't","dont","never","no","won't","wont"]
+const PRONOUN_INVITATIONS = ["recruit her","recruit him","recruit them"]
 const NOT_INVITING = ["who","what","where","when","why","how","which","whom","whose","if","unless","did","has","have","had"]
 const CLASS_HINTS = [["priest","Paladin"],["templar","Paladin"],["apothec","Healer"],["heal","Healer"],["herb","Healer"],
 	["archiv","Mage"],["scholar","Mage"],["chart","Mage"],["sage","Mage"],["pilot","Ranger"],["tender","Ranger"],
@@ -199,7 +200,8 @@ static func _withdraws_invitation(words: PackedStringArray) -> bool:
 	var phrase := " ".join(words).trim_prefix("actually ").trim_prefix("please ")
 	if phrase in ["never mind","nevermind","forget it"]:
 		return true
-	return _negated_invitation(words) and (_matches_invitation(phrase) or words[-1] == "join")
+	return _negated_invitation(words) and (_matches_invitation(phrase) or words[-1] == "join"
+		or PRONOUN_INVITATIONS.any(func(invite): return " " + invite + " " in " " + phrase + " "))
 
 static func _deferred_invitation(words: PackedStringArray) -> bool:
 	for i in words.size():
@@ -208,17 +210,22 @@ static func _deferred_invitation(words: PackedStringArray) -> bool:
 	return " next time " in (" " + " ".join(words) + " ")
 
 static func can_propose_invitation(action: String, evidence := "") -> bool:
-	var cited := _invitation_words(evidence)
+	var citation := ""
+	if not evidence.is_empty():
+		var cited := _invitation_sentences(evidence.strip_edges())
+		if cited.size() != 1 or cited[0].strip_edges().is_empty():
+			return false
+		citation = cited[0].strip_edges()
 	var candidate := PackedStringArray()
 	var found_citation := false
 	for sentence in _invitation_sentences(action):
 		var words := _invitation_words(sentence)
-		if _withdraws_invitation(words) and (found_citation or cited.is_empty()):
+		if _withdraws_invitation(words) and (found_citation or citation.is_empty()):
 			return false
-		if not cited.is_empty() and words == cited:
+		if not citation.is_empty() and sentence.strip_edges() == citation:
 			candidate = words
 			found_citation = true
-		elif not found_citation and (words.size() > 1 or candidate.is_empty()):
+		elif citation.is_empty() and (words.size() > 1 or candidate.is_empty()):
 			candidate = words
 	return not candidate.is_empty() and not _deferred_invitation(candidate) and not _negated_invitation(candidate)
 
@@ -239,7 +246,7 @@ static func _sentence_invites(words: PackedStringArray) -> bool:
 		return not _invitation_blocked(words.slice(3)) and INVITATIONS.any(func(invite): return (proposal + " ").begins_with(invite + " "))
 	if _invitation_blocked(words):
 		return false
-	if phrase.trim_prefix("please ").trim_suffix(" please") in ["recruit her","recruit him","recruit them"]:
+	if phrase.trim_prefix("please ").trim_suffix(" please") in PRONOUN_INVITATIONS:
 		return true
 	return _matches_invitation(phrase)
 
