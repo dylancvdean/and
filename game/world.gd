@@ -85,7 +85,12 @@ DM:""" % s.scene.name)
 		s.world.sandbox = true
 	var biome: String = s.story.get("biome","") if s.has("story") else ""
 	var desc: String = s.story.sites.court.description if s.has("story") else SITES.court
-	var bp := await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
+	var bp: Dictionary
+	if s.has("story_blueprint") and Architect.valid(s.story_blueprint):
+		bp = s.story_blueprint
+		s.erase("story_blueprint")
+	else:
+		bp = await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
 	s.world.places.court.blueprint = bp
 	Sites.populate(s.scene,s.world.places.court,bp)
 
@@ -131,9 +136,13 @@ DM:""" % [world.region.premise,title,desc,title])
 				if _layout_ok(world,id,data):
 					scene = Reach.layout(data)
 					desc = prose.left(600)
+	var biome: String = s.story.get("biome","") if s.has("story") else ""
+	var bp := await Architect.design(title, desc, biome, id, models if s.has("story") else null)
 	if s.scene.has("shape"):
-		Sites.expand(scene,1+(int(s.scene.shape)+world.places.size()-1)%3)
-	return {"scene":scene, "description":desc}
+		var shape: int = Architect.shape_id(bp) if s.has("story") else 1+(int(s.scene.shape)+world.places.size()-1)%3
+		var limit: int = Architect.obstacle_count(bp) if s.has("story") else 26
+		Sites.expand(scene, shape, limit)
+	return {"scene":scene, "description":desc, "blueprint":bp}
 
 static func _absence(s: Dictionary, id: String, models) -> String:
 	var w: Dictionary = s.world
@@ -190,8 +199,7 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 		next = {"scene":generated.scene, "open":true, "inventory":[], "cleared":false}
 		text = "%s. %s" % [next.scene.name,generated.description]
 		w.places[destination] = _place()
-		var biome: String = s.story.get("biome","") if s.has("story") else ""
-		var bp := await Architect.design(next.scene.name, generated.description, biome, destination, models if s.has("story") else null)
+		var bp: Dictionary = generated.get("blueprint", Architect.infer(next.scene.name, generated.description, s.story.get("biome","") if s.has("story") else "", destination))
 		w.places[destination].blueprint = bp
 		Sites.populate(next.scene,w.places[destination],bp)
 	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,

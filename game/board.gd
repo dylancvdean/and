@@ -43,15 +43,52 @@ const ISLES = [
 	[0,14,14],[-1,13,16],[-2,12,17],[-3,12,16],[-4,13,15],
 	[6,14,14],[7,14,15],[8,13,16],[9,13,17],[10,14,17],[11,15,16]
 ]
+# Compact architectural hall with north hearth recess, west bar alcove, and south cellar landing (~148 hexes).
+const HALL = [
+	[-2,1,4],[-1,-1,0],[-1,5,7],
+	[0,-2,-2],[0,10,10],[1,10,10],[2,10,10],[3,9,10],
+	[6,-2,-2],[7,-1,-1],[7,10,10],
+	[8,-1,-1],[8,4,5],[9,0,7]
+]
+# Multi-room dungeon/crypt/forge wing: north sanctum, east vault, west ossuary, south crypt (~192 hexes).
+const CHAMBERS = [
+	[-2,2,3],[-3,0,5],[-4,0,5],[-5,1,4],
+	[2,-5,-4],[3,-7,-4],[4,-7,-3],[5,-7,-3],[6,-6,-2],
+	[3,9,10],[2,10,13],[3,11,14],[4,11,14],[5,11,14],[6,11,13],
+	[8,4,5],[9,2,5],[10,1,6],[11,2,5]
+]
+# Broad octagonal courtyard / town square / harbor plaza (~206 hexes).
+const COURTYARD = [
+	[-2,-1,6],[-3,0,5],[-1,-2,0],[-1,5,8],
+	[0,-3,-2],[0,10,11],[1,-4,-4],[1,10,12],[2,-4,-4],[2,10,12],
+	[3,-4,-4],[3,9,12],[4,-4,-3],[4,11,12],[5,-4,-3],[5,11,12],
+	[6,-3,-2],[6,11,11],[7,-2,-1],[7,10,11],
+	[8,-1,-1],[8,4,5],[9,-1,8],[10,0,7]
+]
+# Elongated winding mountain pass / gorge / bridge corridor (~212 hexes).
+const PASSAGE = [
+	[-2,1,4],[-1,5,7],[8,4,5],
+	[2,-7,-4],[3,-9,-4],[4,-10,-3],[5,-10,-3],[6,-9,-2],[7,-7,-1],
+	[1,10,12],[2,10,14],[3,9,15],[4,11,16],[5,11,16],[6,11,15],[7,10,13]
+]
+const SHAPE_COUNT = 7
 static var waterfront = null
 static var shapes := []
 
 static func _static_init():
 	waterfront = new(SIZE,SIZE,BANKS)
-	shapes = [new(SIZE,SIZE,BANKS + FORKS), new(SIZE,SIZE,BANKS + TERRACES), new(SIZE,SIZE,BANKS + ISLES)]
+	shapes = [
+		new(SIZE,SIZE,BANKS + FORKS),
+		new(SIZE,SIZE,BANKS + TERRACES),
+		new(SIZE,SIZE,BANKS + ISLES),
+		new(SIZE,SIZE,BANKS + HALL),
+		new(SIZE,SIZE,BANKS + CHAMBERS),
+		new(SIZE,SIZE,BANKS + COURTYARD),
+		new(SIZE,SIZE,BANKS + PASSAGE)
+	]
 
 static func geometry(scene: Dictionary):
-	if scene.has("shape") and cell(scene.shape,4) and scene.shape >= 1:
+	if scene.has("shape") and cell(scene.shape,SHAPE_COUNT + 1) and scene.shape >= 1:
 		return shapes[int(scene.shape)-1]
 	if scene.has("shore"):
 		return waterfront

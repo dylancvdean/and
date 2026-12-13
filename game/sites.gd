@@ -101,13 +101,13 @@ const TAVERN_INSPECT = {
 const NUMBER = 16
 
 # Expand only fresh scenes. Existing boards retain their exact footprints.
-static func expand(scene: Dictionary, shape: int):
+static func expand(scene: Dictionary, shape: int, obstacle_limit := 26):
 	scene.shape = shape
 	var tiles := range(108,Grid.count(scene))
 	tiles.shuffle()
 	var reachable := Grid.distances(scene,56)
 	for tile in tiles:
-		if scene.rocks.size() >= 26:
+		if scene.rocks.size() >= obstacle_limit:
 			break
 		if tile not in reachable:
 			continue

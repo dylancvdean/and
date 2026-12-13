@@ -9,11 +9,11 @@ const Rules = preload("res://rules/fifth.gd")
 func _initialize():
 	assert(_legacy())
 	assert(_profiles())
-	for shape in [1,2,3]:
+	for shape in range(1, Grid.SHAPE_COUNT + 1):
 		var scene: Dictionary = Reach.SAMPLE.duplicate(true)
 		scene.shape = shape
 		assert(_geometry(scene))
-		assert(_story(scene,["grove","ember","frost"][shape-1]))
+		assert(_story(scene,["grove","ember","frost"][(shape-1)%3]))
 	print("PASS irregular boards, legacy hexes, paths, backgrounds, story encounters and persistent marks")
 	quit()
 
@@ -27,7 +27,7 @@ func _legacy():
 		assert(Grid.point(id) == Grid.point(id,old))
 		if id < Grid.CORE:
 			assert(Grid.point(id,Reach.SAMPLE) == Vector2i(id % 8,id / 8))
-	for invalid in [null,0,1.1,-1,4,"2",true,{}]:
+	for invalid in [null,0,1.1,-1,Grid.SHAPE_COUNT+1,"2",true,{}]:
 		assert(not Reach.layout(old.merged({"shape":invalid})))
 	var rooms := []
 	for id in 64:
@@ -63,7 +63,10 @@ func _geometry(scene):
 	var board = Grid.geometry(scene)
 	var count := Grid.count(scene)
 	var open := Grid.distances(scene,56)
-	assert(count == [309,318,330][scene.shape-1])
+	if scene.shape <= 3:
+		assert(count == [309,318,330][scene.shape-1])
+	else:
+		assert(count >= 135 and count <= 240)
 	assert(open.size()+scene.rocks.size() == count)
 	assert(Reach.layout(JSON.parse_string(JSON.stringify(scene))) == scene)
 	var shore = scene.merged({"shore":"carried"})
@@ -86,7 +89,7 @@ func _geometry(scene):
 		if id in open and open[id] > open[farthest]:
 			farthest = id
 	var path := Grid.path(scene,56,farthest)
-	assert(path.size() > 16 and path.size() == open[farthest]+1)
+	assert(path.size() > (9 if scene.shape >= 4 else 16) and path.size() == open[farthest]+1)
 	assert(not Grid.path(scene,56,farthest,[farthest]))
 	for tile in Grid.distances(scene,56,[],6):
 		assert(open[tile] <= 6)
@@ -125,7 +128,7 @@ func _story(scene,biome):
 	rng.seed = 3
 	assert(Party.resolve(s,"host","challenge",rng))
 	assert(s.combat.name == Party.STORY_FOES[biome].court)
-	assert(Party.valid(s) and s.combat.at >= Grid.CORE)
+	assert(Party.valid(s) and (scene.shape >= 4 or s.combat.at >= Grid.CORE))
 	var actor := Party.current(s)
 	var options := Party.reachable(s,actor)
 	assert(options)

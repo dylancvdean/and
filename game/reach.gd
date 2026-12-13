@@ -27,7 +27,7 @@ static func layout(raw) -> Dictionary:
 		return {}
 	var scene := {"name":raw.name, "rocks":[]}
 	if shaped:
-		if not Grid.cell(raw.shape,4) or raw.shape < 1:
+		if not Grid.cell(raw.shape,Grid.SHAPE_COUNT + 1) or raw.shape < 1:
 			return {}
 		scene.shape = int(raw.shape)
 	if raw.has("shore"):

@@ -14,6 +14,7 @@ const Director = preload("res://game/director.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Rulings = preload("res://game/rulings.gd")
 const Content = preload("res://engine/content.gd")
+const Architect = preload("res://engine/architect.gd")
 const PRESETS = {"story":-3, "standard":0, "perilous":3}
 
 var director
@@ -30,9 +31,11 @@ func begin_story(seed:Dictionary) -> Dictionary:
 	var start: Dictionary = story.sites.court
 	var scene := Reach.layout(Reach.SAMPLE)
 	scene.name = start.name
-	Sites.expand(scene,randi_range(1,3))
+	var bp := await Architect.design(start.name, start.description, story.biome, "court", director.models)
+	Sites.expand(scene, Architect.shape_id(bp), Architect.obstacle_count(bp))
 	var s := Reach.new_state(scene,Stories.tavern_opening(story,{}))
 	s.story = story
+	s.story_blueprint = bp
 	s.open = true
 	s.guide = "Dark-fantasy D&D 5e tabletop campaign. " + story.title + ". " + story.premise + " Write grounded, tactile, sensory prose—iron, mud, candlelight, weather, consequence. Never sound like an assistant. Respect player choices and follow consequences."
 	s.notes = s.guide

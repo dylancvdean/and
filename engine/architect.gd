@@ -10,16 +10,20 @@ const FLOORS = ["oak", "flagstone", "cobble", "basalt", "moss", "snow", "timber"
 const LIGHTINGS = ["hearth", "torch", "moonlit", "ember", "daylight"]
 const FURNITURES = ["tavern_tables", "sarcophagi", "bookshelves", "anvils", "columns", "stalls", "crates", "boulders"]
 const AMBIENTS = ["sparks", "dust", "mist", "embers", "snow", "fireflies"]
+const LAYOUTS = ["hall", "chambers", "courtyard", "passage", "forks", "terraces", "isles"]
+const SCALES = ["compact", "medium", "sprawling"]
+const LAYOUT_SHAPES = {"forks":1, "terraces":2, "isles":3, "hall":4, "chambers":5, "courtyard":6, "passage":7}
+const SCALE_OBSTACLES = {"compact":13, "medium":19, "sprawling":26}
 
 const DEFAULTS = {
-	"tavern":  {"archetype":"tavern",  "indoors":true,  "floor":"oak",       "lighting":"hearth",  "furniture":"tavern_tables", "ambient":"sparks"},
-	"crypt":   {"archetype":"crypt",   "indoors":true,  "floor":"flagstone", "lighting":"torch",   "furniture":"sarcophagi",    "ambient":"dust"},
-	"library": {"archetype":"library", "indoors":true,  "floor":"oak",       "lighting":"torch",   "furniture":"bookshelves",   "ambient":"dust"},
-	"forge":   {"archetype":"forge",   "indoors":true,  "floor":"basalt",    "lighting":"ember",   "furniture":"anvils",        "ambient":"embers"},
-	"castle":  {"archetype":"castle",  "indoors":true,  "floor":"flagstone", "lighting":"moonlit", "furniture":"columns",       "ambient":"dust"},
-	"market":  {"archetype":"market",  "indoors":false, "floor":"cobble",    "lighting":"torch",   "furniture":"stalls",        "ambient":"sparks"},
-	"harbor":  {"archetype":"harbor",  "indoors":false, "floor":"timber",    "lighting":"torch",   "furniture":"crates",        "ambient":"mist"},
-	"wilds":   {"archetype":"wilds",   "indoors":false, "floor":"moss",      "lighting":"moonlit", "furniture":"boulders",      "ambient":"fireflies"}
+	"tavern":  {"archetype":"tavern",  "indoors":true,  "floor":"oak",       "lighting":"hearth",  "furniture":"tavern_tables", "ambient":"sparks",    "layout":"hall",      "scale":"compact"},
+	"crypt":   {"archetype":"crypt",   "indoors":true,  "floor":"flagstone", "lighting":"torch",   "furniture":"sarcophagi",    "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
+	"library": {"archetype":"library", "indoors":true,  "floor":"oak",       "lighting":"torch",   "furniture":"bookshelves",   "ambient":"dust",      "layout":"hall",      "scale":"compact"},
+	"forge":   {"archetype":"forge",   "indoors":true,  "floor":"basalt",    "lighting":"ember",   "furniture":"anvils",        "ambient":"embers",    "layout":"chambers",  "scale":"medium"},
+	"castle":  {"archetype":"castle",  "indoors":true,  "floor":"flagstone", "lighting":"moonlit", "furniture":"columns",       "ambient":"dust",      "layout":"chambers",  "scale":"medium"},
+	"market":  {"archetype":"market",  "indoors":false, "floor":"cobble",    "lighting":"torch",   "furniture":"stalls",        "ambient":"sparks",    "layout":"courtyard", "scale":"medium"},
+	"harbor":  {"archetype":"harbor",  "indoors":false, "floor":"timber",    "lighting":"torch",   "furniture":"crates",        "ambient":"mist",      "layout":"courtyard", "scale":"medium"},
+	"wilds":   {"archetype":"wilds",   "indoors":false, "floor":"moss",      "lighting":"moonlit", "furniture":"boulders",      "ambient":"fireflies", "layout":"forks",     "scale":"sprawling"}
 }
 
 const KEYWORDS = {
@@ -78,14 +82,25 @@ const PROP_PACKS = {
 }
 
 static func valid(bp) -> bool:
-	if not bp is Dictionary or bp.size() != 6:
+	if not bp is Dictionary or bp.size() not in [6, 8]:
 		return false
-	return bp.get("archetype") in ARCHETYPES \
+	var ok: bool = bp.get("archetype") in ARCHETYPES \
 		and bp.get("indoors") is bool \
 		and bp.get("floor") in FLOORS \
 		and bp.get("lighting") in LIGHTINGS \
 		and bp.get("furniture") in FURNITURES \
 		and bp.get("ambient") in AMBIENTS
+	if not ok:
+		return false
+	if bp.size() == 8:
+		return bp.get("layout") in LAYOUTS and bp.get("scale") in SCALES
+	return true
+
+static func shape_id(bp: Dictionary) -> int:
+	return LAYOUT_SHAPES.get(bp.get("layout", "forks"), 1)
+
+static func obstacle_count(bp: Dictionary) -> int:
+	return SCALE_OBSTACLES.get(bp.get("scale", "sprawling"), 26)
 
 static func infer(place_name: String, description: String, biome := "", site_id := "") -> Dictionary:
 	var text := (place_name + " " + description).to_lower()
@@ -117,6 +132,18 @@ static func infer(place_name: String, description: String, biome := "", site_id 
 			_:
 				bp.floor = "moss"
 				bp.ambient = "fireflies"
+		for word in ["chasm", "pass", "gorge", "bridge", "ridge", "causeway", "crag", "road", "tunnel"]:
+			if word in text:
+				bp.layout = "passage"
+				bp.scale = "medium"
+				break
+		if bp.layout == "forks":
+			for word in ["mire", "marsh", "fen", "swamp", "bog", "isle", "island", "pool"]:
+				if word in text:
+					bp.layout = "isles"
+					break
+		if bp.layout == "forks" and ("cliff" in text or "terrace" in text or "step" in text or "menhir" in text):
+			bp.layout = "terraces"
 	elif biome == "frost" and not bp.indoors:
 		bp.ambient = "snow"
 	elif biome == "ember" and not bp.indoors:
@@ -127,16 +154,18 @@ static func design(place_name: String, description: String, biome: String, site_
 	var fallback := infer(place_name, description, biome, site_id)
 	if not models:
 		return fallback
-	var proposal = await models.structured("""Classify this RPG location into an architectural blueprint JSON with exactly six keys:
+	var proposal = await models.structured("""Classify this RPG location into an architectural blueprint JSON with exactly eight keys:
 archetype: one of %s
 indoors: boolean (true for rooms/halls/taverns/crypts/libraries/forges, false for open outdoors)
 floor: one of %s
 lighting: one of %s
 furniture: one of %s
 ambient: one of %s
+layout: one of %s (hall=compact room, chambers=multi-room dungeon/vault, courtyard=open square/plaza, passage=winding gorge/bridge/corridor, forks/terraces/isles=sprawling wilderness)
+scale: one of %s (compact=cozy/tight, medium=moderate, sprawling=vast)
 Place: %s
 Biome: %s
-Description: %s""" % [ARCHETYPES, FLOORS, LIGHTINGS, FURNITURES, AMBIENTS, place_name, biome, description])
+Description: %s""" % [ARCHETYPES, FLOORS, LIGHTINGS, FURNITURES, AMBIENTS, LAYOUTS, SCALES, place_name, biome, description])
 	if valid(proposal):
 		return proposal
 	return fallback
