@@ -302,7 +302,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	var sender := maxi(1,multiplayer.get_remote_sender_id())
 	if sender not in seats.peers:
 		return
-	var limit := 2100 if sender == 1 and (action.begins_with("/guide ") or action.begins_with("/loom_pick ") or action.begins_with("/model_config ")) else 500
+	var limit := 2100 if sender == 1 and (action.begins_with("/guide ") or action.begins_with("/model_config ")) else 500
 	if revision != state.turn or not Reach.text_ok(action,limit) or not (target == "" or target in Reach.TARGETS):
 		return send_view(sender,[],"Action expired. Try again.")
 	busy = true
@@ -316,13 +316,13 @@ func request(action: String, target: String, tile: int, revision: int):
 	if sender == 1 and action == "/loom":
 		var provider = game.director.models if game and game.director else null
 		var count: int = provider.config.get("loom_branches", 3) if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {}).loom_branches
-		var branches: Array = await game.director.loom(state, count)
+		var branches := await game.weave_loom(state, count)
 		busy = false
 		if view and view.loom:
 			view.loom.receive(branches)
 		return send_view(sender, [], "Loom wove %d branches." % branches.size())
 	if sender == 1 and action.begins_with("/loom_pick "):
-		var picked := Campaign.apply_loom(state, action.trim_prefix("/loom_pick "))
+		var picked := game.apply_loom(state, action.trim_prefix("/loom_pick "))
 		if not picked or not Campaign.valid(picked.state) or not store.write(picked.state):
 			return publish([], "Could not commit Loom branch.")
 		state = picked.state

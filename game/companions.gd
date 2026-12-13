@@ -47,7 +47,11 @@ static func observe(s: Dictionary, fact: Dictionary):
 	if event.is_empty() or fact.source == "migration":
 		return
 	for actor in fact.actors:
-		record_action(s,actor,event,fact.get("witnesses",[]),fact.text)
+		var observed: Array = fact.get("witnesses",[])
+		if fact.kind in ["aided","discovery"]:
+			var nearby := witnesses(s,actor)
+			observed = observed.filter(func(id): return id in nearby)
+		record_action(s,actor,event,observed,fact.text)
 
 static func record_action(s: Dictionary, actor: String, event: String, witnessed_by = null, memory := ""):
 	if event not in REACTIONS or actor not in s.party or s.party[actor].ai:
@@ -56,7 +60,7 @@ static func record_action(s: Dictionary, actor: String, event: String, witnessed
 		s.companion_approval = {}
 	var eligible: Array = witnesses(s,actor) if witnessed_by == null else witnessed_by
 	for id in eligible:
-		if id == actor or not s.party[id].ai:
+		if id == actor or not s.party[id].ai or s.party[id].hp <= 0:
 			continue
 		var companion: Dictionary = s.party[id]
 		if id not in s.companion_approval:

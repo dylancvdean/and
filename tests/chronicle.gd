@@ -120,7 +120,9 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(not await game.turn(replaced.state,"host",pick,"",-1))
 	var dead := loaded.duplicate(true)
 	assert(Chronicle.commit(dead,"host",{"kind":"killed","target":"keeper"},"engine"))
-	assert(not await game.turn(dead,"host",pick,"",-1))
+	var reasked := await game.turn(dead,"host",pick,"",-1)
+	assert(reasked and reasked.state.turn == dead.turn and reasked.state.clarifications.host.id != token)
+	assert(not reasked.state.clarifications.host.options.any(func(option): return option.target == "keeper"))
 	var model := Clarifier.new()
 	model.proposal = {"question":"What is your approach?","options":[
 		{"op":"kill","target":"keeper"},{"op":"aid","target":"pilot"},{"op":"wait","target":""},
@@ -483,7 +485,13 @@ func run():
 	# Threat agendas create leads; engine victories close them.
 	s.factions.threat.progress = Factions.AGENDA - 1
 	s.cleared = false
+	var occupied_before: int = s.chronicle.next
 	Chronicle._simulate(s, "court")
+	assert(s.chronicle.next == occupied_before and s.factions.threat.progress == Factions.AGENDA - 1)
+	var actor_site: String = s.party.host.site
+	s.party.host.site = "quay"
+	Chronicle._simulate(s, "court")
+	s.party.host.site = actor_site
 	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "active"))
 	var before := Chronicle.digest(s)
 	s.cleared = true

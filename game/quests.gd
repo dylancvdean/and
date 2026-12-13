@@ -144,7 +144,8 @@ static func on_talk(s: Dictionary, site_id: String, pc: Dictionary) -> String:
 		if _lead_status(q, "cellar") == "locked":
 			_set_lead(q, "cellar", "active")
 		return " [Key Received: %s]" % q.key_item
-	if site_id != "court" and has_evidence(s) and _lead_status(q, "confront") != "done":
+	var confrontation := _lead(q, "confront")
+	if confrontation.get("site") == site_id and confrontation.get("status") == "active" and has_evidence(s):
 		_set_lead(q, "confront", "done")
 		q.gold = int(q.gold) + 25
 		if pc:

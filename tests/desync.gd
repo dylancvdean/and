@@ -5,14 +5,19 @@ const Stories = preload("res://game/stories.gd")
 const Director = preload("res://game/director.gd")
 const Quests = preload("res://game/quests.gd")
 const Store = preload("res://engine/store.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const Companions = preload("res://game/companions.gd")
 
 class Model:
 	var draft := "You enter the cellar. Damp stone walls close around you."
 	var reviewed := []
 	var malformed := false
 	var approve := false
+	var discovered_name := "The Unmentioned Armory"
 
 	func structured(prompt: String):
+		if prompt.begins_with("Did the Response affirm"):
+			return {"found":true,"name":discovered_name,"description":"A brick vault.","npc":"Bryn","role":"merchant"}
 		if prompt.begins_with("Check a draft"):
 			var facts: Dictionary = JSON.parse_string(prompt.substr(prompt.find("\n") + 1))
 			reviewed.append(facts)
@@ -31,6 +36,15 @@ class Model:
 	func generate_with(chat, prompt, _overrides):
 		return "1" if chat else generate(chat,prompt)
 
+class Recap:
+	var context_full := false
+	var receipt := ""
+
+	func structured(prompt: String) -> Dictionary:
+		if prompt.begins_with("Summarize"):
+			return {"summary":receipt} if "Table: " + receipt in prompt else {}
+		return {"grounded":true}
+
 func _initialize():
 	run.call_deferred()
 
@@ -38,8 +52,48 @@ func run():
 	var game := Campaign.new(null)
 	var s := await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(s,false,"standard"))
+	var discovery := s.duplicate(true)
+	var discoverer := Model.new()
+	var loom := Campaign.new(discoverer)
+	discoverer.draft = "You open the gate and receive a pearl."
+	var loom_state := s.duplicate(true)
+	assert(Campaign.push_entry(loom_state,"Table: No mechanical change."))
+	assert((await loom.weave_loom(loom_state,2)).is_empty() and not discoverer.reviewed.is_empty())
+	assert(not loom.apply_loom(loom_state,discoverer.draft))
+	for model in [null,discoverer]:
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"There is no Old Apothecary nearby.","An apothecary?",model))
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"If there were an Old Apothecary, it would help.","An apothecary?",model))
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"I heard nothing.","An apothecary?",model))
+	assert(not await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
+	discoverer.discovered_name = "Old Apothecary"
+	assert(await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
+	var named_place := s.duplicate(true)
+	discoverer.discovered_name = "Mirelle's"
+	for response in ["There is no Mirelle's.", "If Mirelle's were open, we could go.", "Mirelle's?"]:
+		assert(not await Campaign.World.discover_mentioned_place(named_place,response,"Any shops?",discoverer),response)
+	assert(not await Campaign.World.discover_mentioned_place(named_place,"Try Evran's, two streets east.","Any shops?",discoverer))
+	var found := await Campaign.World.discover_mentioned_place(named_place,"Try Mirelle’s, two streets east.","Any shops?",discoverer)
+	assert(found and found.spec.name == "Mirelle's")
+	var serial := s.duplicate(true)
+	for i in range(Chronicle.SUCCESSORS.size() + 1):
+		var occupant: String = serial.residents.keeper.name
+		assert(Chronicle.record(serial,"killed",{"target":"keeper","actors":["host"],"text":occupant + " was killed."}))
+		Chronicle._succeed(serial,"keeper")
+		assert(Campaign.valid(serial))
+	assert(not Chronicle.alive(serial,"keeper") and serial.chronicle.fates.keeper.size() == Chronicle.SUCCESSORS.size() + 1)
 	assert(Campaign.add_member(s,"p2","Follower","Guardian",true))
+	var shared_name := serial.duplicate(true)
+	assert(Campaign.add_member(shared_name,"p2","Follower","Guardian",true))
+	shared_name.party.p2.name = shared_name.party.host.name
+	var grounded := Director.outcome_facts(shared_name)
+	assert(grounded.resident == "" and shared_name.residents.keeper.name in grounded.dead_residents)
+	assert(grounded.company.keys().size() == 2 and grounded.company.host.name == grounded.company.p2.name)
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
+	var witnesses := s.duplicate(true)
+	witnesses.party.p2.hp = 0
+	assert("p2" not in Companions.witnesses(witnesses,"host") and "p3" in Companions.witnesses(witnesses,"host"))
+	Chronicle.record(witnesses,"discovery",{"actors":["host"],"text":"Rowan found a hidden route."})
+	assert(not witnesses.companion_approval.has("p2") and witnesses.companion_approval.p3.host.memories.size() == 1)
 	s.party.p3.following = ""
 	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
 	var named := "enter %s Cellar" % s.scene.name
@@ -49,6 +103,25 @@ func run():
 	var via_name := await game.turn(s,"host",named,"",-1)
 	assert(via_name and Quests.has_evidence(via_name.state) and via_name.state.world.places.court.features.any(
 		func(f): return f.at == hatch.at and f.used))
+	var evidence_site: Dictionary = via_name.state
+	var caretaker := Campaign.Residents.local_id(evidence_site)
+	var approached := await game.turn(evidence_site,"host","walk","",evidence_site.scene.keeper)
+	var greeting := await game.turn(approached.state,"host","/talk " + caretaker,"",-1)
+	assert(greeting and greeting.state.quests == evidence_site.quests)
+	assert(not "Quest Completed" in greeting.state.journal.back())
+	var upstairs_for_reward := await game.turn(evidence_site,"host","Enter the trapdoor","",-1)
+	var crossroads := await game.turn(upstairs_for_reward.state,"host","Enter " + s.story.sites.quay.name,"",-1)
+	var recipient := Campaign.Residents.local_id(crossroads.state)
+	var at_recipient := await game.turn(crossroads.state,"host","walk","",crossroads.state.scene.keeper)
+	var reward := await game.turn(at_recipient.state,"host","/talk " + recipient,"",-1)
+	assert(reward.state.quests.gold == at_recipient.state.quests.gold + 25)
+	assert(reward.state.party.host.xp == at_recipient.state.party.host.xp + 60)
+	var recap := Recap.new()
+	recap.receipt = "[Quest Completed: Presented %s! Earned 25 gold crowns and 60 XP.]" % reward.state.quests.evidence_item
+	assert(recap.receipt not in reward.state.journal.back().get_slice("\n",1))
+	reward.state.summary_turn = reward.state.turn
+	assert(await Campaign.Memory.compact(reward.state,recap,Campaign.Memory.entries(reward.state)))
+	assert(reward.state.summary == recap.receipt and reward.state.summary_turn == reward.state.turn + 1)
 	for provider in [null,Model.new()]:
 		var tried := await Campaign.new(provider).turn(s,"host","I enter the cellar","",-1)
 		assert(tried)
@@ -79,8 +152,26 @@ func run():
 		assert(trapdoor_again and trapdoor_again.state.world.id == cellar and not trapdoor_again.state.get("clarifications",{}))
 	var fresh := await game.turn(s,"host","I go into the cave","",-1)
 	assert(fresh and fresh.state.world.id == "dyn_cave" and Campaign.valid(fresh.state))
+	var rest: Dictionary = fresh.state.duplicate(true)
+	for member in rest.party.values():
+		member.hp -= 2
+	var rested := await game.turn(rest,"host","/op rest","",-1)
+	assert(rested and rested.state.party.host.hp == rest.party.host.max_hp and rested.state.party.p3.hp == rest.party.p3.hp)
+	var rest_outcome: String = rested.state.journal.back().split("After a long rest",false)[-1]
+	assert(rest.scene.name in rest_outcome and rest.party.host.name in rest_outcome and rest.party.p2.name in rest_outcome)
+	assert(not rest.party.p3.name in rest_outcome)
 	var alternatives := await game.turn(s,"host","Enter the cellar or the cave","",-1)
 	assert(alternatives and alternatives.state.clarifications.host.options.size() == 2 and alternatives.state.world.places.size() == 1)
+	var pending_entry: Dictionary = alternatives.state.clarifications.host
+	var cave_pick: int = pending_entry.options.find(pending_entry.options.filter(func(option): return option.target == "new:cave")[0])
+	var other_enters := await game.turn(alternatives.state,"p3","Enter the cave","",-1)
+	var picked := await game.turn(other_enters.state,"host","/clarify_pick %s %d" % [pending_entry.id,cave_pick],"",-1)
+	assert(picked and picked.state.world.id == "dyn_cave" and picked.state.party.host.site == "dyn_cave")
+	var blocked: Dictionary = fresh.state.duplicate(true)
+	blocked.clarifications = alternatives.state.clarifications.duplicate(true)
+	var reasked := await game.turn(blocked,"host","/clarify_pick %s %d" % [pending_entry.id,cave_pick],"",-1)
+	assert(reasked and reasked.state.turn == blocked.turn and reasked.state.clarifications.host.options.is_empty())
+	assert(reasked.state.clarifications.host.id != pending_entry.id and Campaign.valid(reasked.state))
 	var trapdoor := await game.turn(s,"host","Enter the trapdoor","",-1)
 	assert(trapdoor and trapdoor.state.world.id == via_name.state.world.id and not trapdoor.state.get("clarifications",{}))
 	var no_hatch := s.duplicate(true)

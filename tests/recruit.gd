@@ -125,6 +125,11 @@ func run():
 	assert(Residents.invite_refusal(s,"host","keeper") == "The company is already full.")
 	var story: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(story,false,"standard"))
+	var custom := await game.turn(story,"host","/recruit Mage Fresh Volunteer","",-1)
+	assert(custom and custom.state.party.p2.name == "Fresh Volunteer")
+	assert(custom.state.chronicle.facts.any(func(f):
+		return f.kind == "recruited" and f.source == "engine" and f.actors == ["host","p2"] and f.target == "" and "Fresh Volunteer" in f.text))
+	assert(Campaign.valid(custom.state))
 	await invite_flow(game, story)
 	print("PASS offline invitations and model-classified questions preserve recruitment guards")
 	print("PASS resident invitations, rapport gate, succession, ledger fact and reload")

@@ -401,15 +401,16 @@ static func outcome_facts(s: Dictionary) -> Dictionary:
 	var company := {}
 	for id in s.party:
 		var member: Dictionary = s.party[id]
-		company[member.name] = {"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
+		company[id] = {"name":member.name,"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
 			"hp":member.hp,"focus":member.focus,"conditions":member.conditions}
 	var gates := {}
 	for prop in Sites.props(s):
 		gates[prop.label] = {"kind":prop.kind,"used":prop.lit}
 	var resident_id := Residents.local_id(s)
+	var resident := Chronicle.resident_name(s,resident_id) if resident_id in Chronicle.present(s) else ""
 	return {"site":s.world.id,"map":s.scene.name,"exits":World.public_view(s).destinations,
 		"company":company,"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
-		"resident":s.get("residents",{}).get(resident_id,{}).get("name",""),"dead_residents":Chronicle.dead_names(s),
+		"resident":resident,"dead_residents":Chronicle.dead_names(s),
 		"combat":s.combat,"turn":s.turn,"time":World.atmosphere(int(s.turn)).label,"quests":Quests.public_view(s),
 		"survey":Survey.public_view(s)}
 
@@ -553,11 +554,12 @@ func loom(s: Dictionary, count := 3) -> Array:
 	if not s.get("journal") is Array or s.journal.is_empty():
 		return []
 	var entry: String = s.journal.back()
-	var dm_idx := entry.rfind("\nDM: ")
-	var prefix := entry.left(dm_idx) if dm_idx >= 0 else entry
-	var table_idx := prefix.find("\nTable: ")
-	var action := prefix.left(table_idx).strip_edges() if table_idx >= 0 else prefix.strip_edges()
-	var ruling := prefix.substr(table_idx + 8).strip_edges() if table_idx >= 0 else "The moment hangs in the air."
+	var action := entry.get_slice("\n",0) if not entry.begins_with("Table: ") else ""
+	var rulings := PackedStringArray()
+	for line in entry.split("\n",false):
+		if line.begins_with("Table: "):
+			rulings.append(line.trim_prefix("Table: "))
+	var ruling := " ".join(rulings) if rulings else "No recorded mechanical change."
 	if not models:
 		var place: String = s.get("scene", {}).get("name", "the hall")
 		var tones := [
@@ -567,7 +569,7 @@ func loom(s: Dictionary, count := 3) -> Array:
 			"Dust drifts down through the gloom of %s while the aftermath of the turn echoes off the walls." % place,
 			"The air in %s cools noticeably, carrying a faint tang of iron and rain from beyond the threshold." % place
 		]
-		return tones.slice(0, n)
+		return tones.filter(func(prose): return narration_defect(s,prose,action).is_empty()).slice(0, n)
 	var prior := s.duplicate(true)
 	prior.journal.pop_back()
 	var branches := []

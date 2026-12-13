@@ -437,25 +437,46 @@ static func _mentions_place(text: String) -> bool:
 			return true
 	return false
 
+static func _affirmed_places(response: String) -> Array[String]:
+	var supported: Array[String] = []
+	var sentences := response.replace("?","?\n").replace(".","\n").replace("!","\n").replace(";","\n").split("\n",false)
+	for sentence in sentences:
+		if sentence.strip_edges().ends_with("?"):
+			continue
+		var words := Chronicle._words(sentence.replace("’","'"))
+		if Array(words).any(func(word): return word in ["no","not","never","without","neither","nor","maybe","perhaps","might","could","would","imagine"] or word.ends_with("n't")):
+			continue
+		var hypothetical := false
+		for i in words.size():
+			if Chronicle.is_subordinator(words,i):
+				hypothetical = true
+				break
+		if not hypothetical:
+			supported.append(" " + " ".join(words) + " ")
+	return supported
+
 static func discover_mentioned_place(s: Dictionary, spoken: String, player_text: String, models) -> Dictionary:
 	if not s.has("story") or not s.has("world"):
 		return {}
-	if not _mentions_place(spoken) and not _mentions_place(player_text):
+	var affirmed := _affirmed_places(spoken)
+	if affirmed.is_empty():
 		return {}
 	var existing := PackedStringArray()
 	for entry in s.story.sites.values():
 		existing.append(str(entry.name))
 	var spec := {}
 	if models:
-		var proposal = await models.structured("""Did this tabletop exchange mention a specific nearby shop, building, or visitable place NOT already in [%s]?
+		var proposal = await models.structured("""Did the Response affirm that a specific nearby shop, building, or visitable place NOT already in [%s] exists? Questions, negations, hypotheticals, and a mention by the player alone do not count.
 If NO specific new place was mentioned, return {"found":false}.
-If YES, return {"found":true,"name":"short evocative place name (max 40 chars)","description":"1 sensory sentence","npc":"short proprietor name (max 24 chars)","role":"apothecary/blacksmith/chandler/merchant/priest/etc","goal":"1 sentence motive","foe":"local threat"}.
+If YES, return {"found":true,"name":"the exact place name present in the Response (max 40 chars)","description":"1 sensory sentence","npc":"short proprietor name (max 24 chars)","role":"apothecary/blacksmith/chandler/merchant/priest/etc","goal":"1 sentence motive","foe":"local threat"}.
 Player: %s
 Response: %s""" % [", ".join(existing), player_text, spoken])
-		if proposal is Dictionary and proposal.get("found") == true:
-			spec = proposal
+		if proposal is Dictionary and proposal.get("found") == true and proposal.get("name") is String:
+			var name := " ".join(Chronicle._words(proposal.name.replace("’","'")))
+			if name and affirmed.any(func(sentence): return (" " + name + " ") in sentence):
+				spec = proposal
 	else:
-		var low := (spoken + " " + player_text).to_lower()
+		var low := " ".join(affirmed.filter(_mentions_place))
 		if "apothecary" in low or "herbalist" in low:
 			spec = {"name":"Old Apothecary","description":"Shelves of stoppered glass phials and dried bitterthorn line the slate-floored shop.","npc":"Ysolde","role":"apothecary","goal":"Trade rare tonics for swamp roots.","foe":"Thief"}
 		elif "smith" in low or "forge" in low or "armorer" in low:
@@ -524,15 +545,18 @@ static func _absence(s: Dictionary, id: String, models, travelers := []) -> Stri
 	var place: Dictionary = w.places[id]
 	var elapsed := maxi(1,int(s.turn) - int(place.away.turn))
 	var sign: String = ["shelter","lanterns","silence"][(elapsed + int(place.visits) + 1) % 3]
-	var event := "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
-	if models:
+	var forced := Chronicle.sign_for(s, id)
+	if forced:
+		sign = forced
+	elif models:
 		var motives := "The pilots of %s want to keep the ferry running. %s wants exclusive access." % [w.region.guild,w.region.rival]
 		if s.has("story"):
 			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
 		var recent_text := "\n".join(s.journal.slice(-3)).right(900)
 		for line in Chronicle.heard(s, id, 3) + Chronicle.private_notes(s, id, 2):
 			recent_text += "\n" + str(line)
-		var draft = await models.generate(false, """Private DM notes (gritty classic fantasy — concrete physical changes, weather, tracks, faction moves; 2-3 sentences):
+		var data = await models.structured("""Choose one permitted outward effect for the returning party. Return exactly {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not propose other world changes.
+Private DM notes:
 %s
 Region: %s
 Local motives: %s
@@ -540,23 +564,12 @@ Previous offscreen event: %s
 Recent public events:
 %s
 Location: %s. Gate open: %s. Threat cleared: %s. Explored: %s.
-Table: The company has been away for %d turns. What happened here out of sight?
-DM: """ % [s.notes,w.region.premise,motives,place.private_event,
+Table: The company has been away for %d turns.
+""" % [s.notes,w.region.premise,motives,place.private_event,
 			recent_text,_name(w,id),place.away.open,
 			place.away.cleared,place.explored,elapsed])
-		if Reach.text_ok(draft,1200):
-			var data = await models.structured("""Select one outward effect that fits the private event. Return {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not include any prose.
-""" + draft)
-			if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
-				event = draft
-				sign = data.sign
-	var forced := Chronicle.sign_for(s, id)
-	if forced:
-		sign = forced
-		if not models or event.begins_with("After "):
-			var notes := Chronicle.private_notes(s, id, 1)
-			event = notes[0] if notes else "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
-	place.private_event = event
+		if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
+			sign = data.sign
 	place.sign = sign
 	place.visits += 1
 	var healed := false
@@ -566,6 +579,8 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 			if member.get("hp",0) > 0 and member.hp < member.max_hp:
 				member.hp += 1
 				healed = true
+	place.private_event = "After %d turns, the locals leave a sign of %s.%s" % [
+		elapsed,sign," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 	return "After %d turns away, you return to %s. %s%s" % [
 		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 

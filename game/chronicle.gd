@@ -738,7 +738,7 @@ static func _simulate(s: Dictionary, site: String) -> void:
 			_succeed(s, id)
 	# Faction agendas tick at the sites they hold; threats tick where uncleared.
 	var holder := Factions.of_site(s, site)
-	if site != s.world.id and s.party.values().any(func(pc): return pc.get("site",s.world.id) == site):
+	if s.party.values().any(func(pc): return pc.get("site",s.world.id) == site):
 		return
 	if not _cleared(s, site):
 		holder = "threat" if holder.is_empty() or int(s.factions[holder].standing) >= 0 else holder
@@ -925,7 +925,7 @@ static func valid(s: Dictionary) -> bool:
 		last = int(fact.id)
 	var known := sites(s)
 	for id in c.fates:
-		if id not in s.get("residents", {}) or not _list(c.fates[id], 8) or c.fates[id].is_empty():
+		if id not in s.get("residents", {}) or not c.fates[id] is Array or c.fates[id].is_empty():
 			return false
 		if not c.fates[id].all(func(n): return n is String and Reach.text_ok(n, 48)):
 			return false

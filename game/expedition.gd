@@ -25,6 +25,8 @@ const PRESETS = {"story":-3, "standard":0, "perilous":3}
 var director
 var game := Reach.new(Rules)
 var rng := RandomNumberGenerator.new()
+var _loom_revision := ""
+var _loom_candidates := {}
 
 func _init(provider):
 	director = Director.new(provider)
@@ -273,7 +275,9 @@ static func snapshot(s, actor: String) -> Dictionary:
 			data.shared.append({"name":"Crystal shards × %d" % shards,"use":"","command":""})
 	var held: Array = s.inventory if s.world.id == "court" else s.world.places.court.away.inventory
 	if held:
-		data.shared.append({"name":"Tide pearl","use":"Fit pearl into gate","command":"/use gate open" if not s.open else ""})
+		var local_pearl: bool = s.world.id == "court"
+		data.shared.append({"name":"Tide pearl" if local_pearl else "Tide pearl (stored at %s)" % court.name,
+			"use":"Fit pearl into gate" if local_pearl else "","command":"/use gate open" if local_pearl and not s.open else ""})
 	if court.get("shore") == "carried":
 		data.shared.append({"name":"Tarred rope","use":"Rig tide winch","command":"/use winch rig" if not s.open else ""})
 	data.actions.append_array(Survey.actions(s,data.at))
@@ -539,6 +543,7 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			s.customized.append(key)
 			if recruit:
 				s.party[key].following = actor
+				Chronicle.record(s,"recruited",{"actors":[actor,key],"text":"%s the %s joins the expedition." % [s.party[key].name,parts[1]]})
 			return "%s the %s joins the expedition." % [s.party[key].name,parts[1]]
 		"/prepare":
 			if parts.size() == 2 and not s.combat and actor in s.party:
@@ -685,7 +690,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			clear_clarification(cleared,seat)
 			return {"state":cleared,"path":[]}
 		actor = pending.actor
-		if not can_direct(original,seat,actor) or pending.site != original.party[actor].site or parts.size() != 3:
+		if not can_direct(original,seat,actor) or parts.size() != 3:
 			return {}
 		if mode == "/clarify_pick":
 			if not parts[2].is_valid_int() or int(parts[2]) not in range(pending.options.size()):
@@ -698,12 +703,14 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			replying = true
 	var local := scope(original,actor)
 	var result: Dictionary
-	if replying:
+	if (replying or chosen) and pending.site != local.world.id:
+		result = clarification_reask(pending,[])
+	elif replying:
 		result = await resolve_reply(local,actor,action,target,pending)
 		if result.is_empty():
 			return {"state":original.duplicate(true),"path":[]}
 	elif chosen:
-		result = await resolve_clarification(local,actor,chosen)
+		result = await resolve_pending_option(local,actor,chosen,pending)
 	else:
 		result = await _turn(local,actor,action,target,tile)
 	if result.has("clarification"):
@@ -732,21 +739,20 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	if reference.has("remaining"):
 		if reference.remaining == options:
 			return {}
-		var legal := Rulings.clarification_actions(s,actor)
-		var remaining: Array = reference.remaining.filter(func(option): return option in legal or (option.op == "enter" and World.can_enter(s,actor,option.target)))
+		var remaining := refreshed_options(s,actor,reference.remaining)
 		if remaining.size() == 1:
 			return await resolve_clarification(s,actor,remaining[0])
 		var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
 		return {"clarification":{"question":question,"options":remaining},"request":pending.request}
 	if reference.has("chosen"):
-		return await resolve_clarification(s,actor,reference.chosen)
+		return await resolve_pending_option(s,actor,reference.chosen,pending)
 	var reply := text.to_lower().strip_edges().rstrip(".!?")
 	if reply in ["wait","ready","hold","do nothing","nothing","pass"]:
 		var legal := Rulings.clarification_actions(s,actor)
 		var op := "pass" if s.combat else "wait"
 		for option in legal:
 			if option.op == op:
-				return await resolve_clarification(s,actor,option)
+				return await resolve_pending_option(s,actor,option,pending)
 		return {}
 	var context := {"question":pending.question,"original_request":pending.request,
 		"options":options.map(func(option): return option.label)}
@@ -754,7 +760,7 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	if result.has("choice"):
 		for option in options:
 			if option.label == result.choice:
-				return await resolve_clarification(s,actor,option)
+				return await resolve_pending_option(s,actor,option,pending)
 		return {}
 	if result:
 		return result
@@ -762,9 +768,49 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 		if reply.begins_with(prefix):
 			var matches := Rulings.matching_options(s,reply.trim_prefix(prefix),options)
 			if matches.size() == 1:
-				return await resolve_clarification(s,actor,matches[0])
+				return await resolve_pending_option(s,actor,matches[0],pending)
 			break
 	return {}
+
+static func refreshed_option(s: Dictionary, actor: String, option: Dictionary, legal: Array) -> Dictionary:
+	if option.op != "enter":
+		return option if option in legal else {}
+	if World.can_enter(s,actor,option.target):
+		return option
+	var query := ""
+	if option.target.begins_with("new:"):
+		query = option.target.trim_prefix("new:")
+	elif option.target.begins_with("hatch_"):
+		var link = s.world.get("entrance_tiles",{}).get(s.world.id,{}).find_key(int(option.target.trim_prefix("hatch_")))
+		if link != null and World.can_enter(s,actor,str(link)):
+			return {"op":"enter","target":str(link),"label":"Enter " + World._name(s.world,str(link))}
+	if query:
+		var options := World.entry_options(s,query).filter(func(entry):
+			return World._name(s.world,entry.target).to_lower() == query and World.can_enter(s,actor,entry.target))
+		if options.size() == 1:
+			return options[0]
+	return {}
+
+static func refreshed_options(s: Dictionary, actor: String, options: Array) -> Array:
+	var legal := Rulings.clarification_actions(s,actor)
+	var remaining := []
+	for option in options:
+		var current := refreshed_option(s,actor,option,legal)
+		if current and current not in remaining:
+			remaining.append(current)
+	return remaining
+
+static func clarification_reask(pending: Dictionary, options: Array) -> Dictionary:
+	var question := "The situation has changed. What would you like to do now?"
+	return {"clarification":{"question":question,"options":options if options.size() >= 2 else []},"request":pending.request}
+
+func resolve_pending_option(s: Dictionary, actor: String, option: Dictionary, pending: Dictionary) -> Dictionary:
+	var current := refreshed_option(s,actor,option,Rulings.clarification_actions(s,actor))
+	if current:
+		var result := await resolve_clarification(s,actor,current)
+		if result:
+			return result
+	return clarification_reask(pending,refreshed_options(s,actor,pending.options))
 
 func resolve_clarification(s: Dictionary, actor: String, chosen: Dictionary) -> Dictionary:
 	if chosen.op == "enter":
@@ -992,6 +1038,9 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 		return {}
 	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,s.residents[id].name,reply]
 	if s.has("story"):
+		var receipt := Quests.on_talk(s,s.world.id,s.party[actor]).strip_edges()
+		if receipt:
+			line += "\nTable: " + receipt
 		var discovered := await World.discover_mentioned_place(s, reply, action, director.models)
 		if discovered:
 			Residents.register_resident(s, discovered.id, discovered.spec)
@@ -1105,10 +1154,20 @@ func revise(original: Dictionary, request: String) -> Dictionary:
 	s.journal[-1] = revised
 	return {"state":s,"path":[]}
 
-static func apply_loom(original: Dictionary, replacement: String) -> Dictionary:
-	replacement = replacement.strip_edges().replace("\n", " ").replace("\r", " ")
-	if not Reach.text_ok(replacement, 1200) or original.get("journal", []).is_empty():
+func weave_loom(s: Dictionary, count: int) -> Array:
+	_loom_candidates.clear()
+	_loom_revision = JSON.stringify(s).sha256_text()
+	var branches := []
+	for prose in await director.loom(s,count):
+		var id := Crypto.new().generate_random_bytes(16).hex_encode()
+		_loom_candidates[id] = prose
+		branches.append({"id":id,"prose":prose})
+	return branches
+
+func apply_loom(original: Dictionary, id: String) -> Dictionary:
+	if id not in _loom_candidates or _loom_revision != JSON.stringify(original).sha256_text():
 		return {}
+	var replacement: String = _loom_candidates[id]
 	var entry: String = original.journal.back()
 	var index := entry.rfind("\nDM: ")
 	if index == -1:
@@ -1125,4 +1184,5 @@ static func apply_loom(original: Dictionary, replacement: String) -> Dictionary:
 		return {}
 	var s := original.duplicate(true)
 	s.journal[-1] = revised
+	_loom_candidates.clear()
 	return {"state": s, "path": []}
