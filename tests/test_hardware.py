@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from inference.hardware import GIB, GPU, Host, MODELS, RUNTIMES, TIERS, catalog, vulkan_gpus
-from inference.launcher import Controller, launch_options, launch_runtime
+from inference.launcher import Controller, launch_options, launch_runtime, main
 from inference.provision import fetch, runtime
 
 
@@ -25,6 +26,20 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(forwarded, game)
         _, _, forwarded = launch_options(["--host", "--", "--port=7135", "--backend=vulkan"])
         self.assertEqual(forwarded, ["--host", "--port=7135", "--backend=vulkan"])
+
+    @patch("inference.launcher.detect", side_effect=OSError("hardware probing unavailable"))
+    @patch("inference.launcher.Controller", side_effect=OSError("model setup unavailable"))
+    @patch("inference.launcher.subprocess.call", return_value=0)
+    def test_join_never_starts_model_setup(self, call, controller, detect):
+        game = ["--join=127.0.0.1", "--profile=north"]
+        for separator in ([], ["--"]):
+            with patch.object(sys, "argv", ["launcher", "--godot", "fake-godot", "--tier", "gpu-48", *separator, *game]), \
+                    patch.dict(os.environ, {"AND_MODEL_CONTROL": "old-manager"}):
+                self.assertEqual(main(), 0)
+            self.assertEqual(call.call_args.args[0][-3:], ["--", *game])
+            self.assertNotIn("AND_MODEL_CONTROL", call.call_args.kwargs["env"])
+        controller.assert_not_called()
+        detect.assert_not_called()
 
 
 class HardwareTest(unittest.TestCase):

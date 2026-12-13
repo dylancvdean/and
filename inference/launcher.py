@@ -238,19 +238,31 @@ def launch_options(argv):
 
 def main():
     parser, args, game = launch_options(sys.argv[1:])
-    host = detect()
     if args.list_tiers:
-        print(json.dumps(catalog(host, args.backend), indent=2))
+        print(json.dumps(catalog(detect(), args.backend), indent=2))
         return 0
-    cache = (args.cache or default_cache(host)).expanduser().resolve()
-    controller = Controller(host, cache, args.backend, args.llama_server, free_port())
     godot = args.godot or shutil.which("godot") or shutil.which("godot4")
-    if not godot and host.os == "darwin":
+    if not godot and sys.platform == "darwin":
         godot = "/Applications/Godot.app/Contents/MacOS/Godot"
     if not godot:
         parser.error("Specify the Godot executable with --godot PATH or GODOT")
-    desktop = not game or game == ["--menu"]
+    argv = [godot, "--path", str(HERE.parent)]
+    if "--server" in game:
+        argv.append("--headless")
+    argv.append("--")
     env = os.environ.copy()
+    if any(arg.startswith("--join=") and arg != "--join=" for arg in game):
+        env.pop("AND_MODEL_CONTROL", None)
+        env.pop("AND_MODEL_TOKEN", None)
+        try:
+            return subprocess.call([*argv, *game], env=env)
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    host = detect()
+    cache = (args.cache or default_cache(host)).expanduser().resolve()
+    controller = Controller(host, cache, args.backend, args.llama_server, free_port())
+    desktop = not game or game == ["--menu"]
     url = f"http://127.0.0.1:{controller.port}/v1"
     env.update(BASE_URL=url, INSTRUCT_URL=url, BASE_MODEL=BASE, INSTRUCT_MODEL=RULES)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as control:
@@ -272,10 +284,7 @@ def main():
                 if controller.info()["stage"] != "ready":
                     return 1
                 env["AND_LOOM_BRANCHES"] = str(controller.info()["loom"])
-            argv = [godot, "--path", str(HERE.parent)]
-            if "--server" in game:
-                argv.append("--headless")
-            argv += ["--", *(["--menu"] if desktop else ["--live", *game])]
+            argv += ["--menu"] if desktop else ["--live", *game]
             return subprocess.call(argv, env=env)
         except (OSError, ValueError) as exc:
             print(exc, file=sys.stderr)
