@@ -31,6 +31,15 @@ func run():
 	var reach := Campaign.authored("res://content/harbor.xml")
 	assert(await game.initialize(reach, false, "standard"))
 	assert(Chronicle.valid(reach) and reach.factions.guild.name == reach.world.region.guild)
+	# Killing the Lantern Reach keeper cannot leave the court without a keeper.
+	var iona: String = reach.residents.keeper.name
+	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
+	Chronicle.take_notes(reach)
+	assert(Residents.public_view(reach, "host").is_empty())
+	Chronicle._simulate(reach, "court")
+	Chronicle.take_notes(reach)
+	assert(Chronicle.alive(reach, "keeper") and reach.residents.keeper.name != iona and Residents.public_view(reach, "host").size() == 1)
+	assert(Campaign.valid(reach))
 
 	var s: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(s, false, "standard"))
@@ -95,6 +104,13 @@ func run():
 		Chronicle.advance(s)
 	var fact: Dictionary = s.chronicle.facts.filter(func(f): return f.kind == "killed")[0]
 	assert("quay" in fact.heard and "fen" in fact.heard and "archive" in fact.heard)
+	# A dead resident's post is filled; the ledger still remembers the dead.
+	var heir: String = s.residents.keeper.name
+	assert(heir != keeper and Chronicle.alive(s, "keeper") and keeper in Chronicle.dead_names(s))
+	assert(s.story.sites.court.npc == heir and Campaign.valid(s))
+	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == "keeper" and f.cause == fact.id and heir in f.text))
+	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
+	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")
 	s = await travel(game, s, "quay")
 	assert("Word has reached" in s.journal.back() and keeper in s.journal.back())
 	# Same-faction residents elsewhere remember: the pilot is cold toward the company.
@@ -115,6 +131,14 @@ func run():
 	assert(paid and Campaign.valid(paid.state))
 	s = paid.state
 	assert(s.factions.folk.standing == 0 and Quests.blood_owed(s, "court").is_empty())
+
+	# Rumors that arrive after a visit are told on the next one, once.
+	Chronicle.news(s, "archive")
+	var late := Chronicle.record(s, "aided", {"site":"fen", "target":"tender", "actors":["host"], "faction":Factions.of_resident(s, "tender"), "text":"Someone pulled a child from the fen."})
+	assert(late and Chronicle.news(s, "archive") == "")
+	late.heard.append("archive")
+	assert("pulled a child" in Chronicle.news(s, "archive") and Chronicle.news(s, "archive") == "")
+	assert(Campaign.valid(s))
 
 	assert(Chronicle.intent("How do we stop the attacks?") == "" and Chronicle.intent("I attack the guard") == "harmed")
 	assert(Chronicle.intent("Wait, did someone try to kill you, Iona?") == "" and Chronicle.intent("I punch him and yell where is it?") == "harmed" and Chronicle.intent("Do attack him") == "harmed" and Chronicle.intent("I punch him and yell \"where is it?\"") == "harmed")

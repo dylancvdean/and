@@ -14,18 +14,20 @@ const VERSION = 1
 const MAX_FACTS = 400
 const BUDGET = 3
 const SPREAD = 3
-const KINDS = ["visit","explore","victory","quest","discovery","standing","agenda","mark","rapport","amends","killed","harmed","aided"]
+const KINDS = ["visit","explore","victory","quest","discovery","standing","agenda","mark","rapport","amends","killed","harmed","aided","succession"]
 const PROPOSALS = ["killed","harmed","aided"]
-const RUMORS = ["killed","harmed","aided","victory","amends","standing"]
-const NOTABLE = ["killed","harmed","aided","victory","amends","standing","discovery","quest"]
+const RUMORS = ["killed","harmed","aided","victory","amends","standing","succession"]
+const NOTABLE = ["killed","harmed","aided","victory","amends","standing","discovery","quest","succession"]
 const SOURCES = ["engine","model","world","migration"]
 const PRESSURES = {"unrest":"silence","aid":"shelter","watch":"lanterns"}
 const CORE = ["court","quay","archive","fen"]
 const TOPOLOGY = {"court":["quay"],"quay":["court","archive","fen"],"archive":["quay"],"fen":["quay"]}
-const FIELDS = ["id","turn","kind","actors","target","site","faction","item","cause","text","source","public","heard"]
+const FIELDS = ["id","turn","kind","actors","target","site","faction","item","cause","text","source","public","heard","told"]
 const LETHAL = ["kill","slay","slew","murder","execut","behead","assassinat","strangl","slaughter"]
 const HARM = ["attack","strike","punch","hit","stab","beat","rob","threaten","shove","assault","burn","kick","wound","mug"]
 const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","save","assist"]
+# A dead resident's post is taken up by the first free name.
+const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
 const PRONOUNS = ["him","her","them","the keeper","the owner"]
 static var _pending := PackedStringArray()
 
@@ -34,7 +36,7 @@ const DEATH = ["dead","death","died","slain","grave","corpse","body","buried","k
 static func ensure(s: Dictionary) -> void:
 	Factions.ensure(s)
 	if not s.get("chronicle") is Dictionary:
-		s.chronicle = {"version":VERSION, "next":0, "facts":[], "fates":{}, "told":{}, "agenda":{}, "pressure":{}}
+		s.chronicle = {"version":VERSION, "next":0, "facts":[], "fates":{}, "agenda":{}, "pressure":{}}
 		_seed(s)
 		take_notes(s)
 	for site in sites(s):
@@ -101,13 +103,16 @@ static func home(s: Dictionary, resident: String) -> String:
 static func resident_name(s: Dictionary, resident: String) -> String:
 	return str(s.residents[resident].name) if resident in s.get("residents", {}) else resident
 
+# Fates map a resident post to the names of everyone who died holding it.
 static func alive(s: Dictionary, resident: String) -> bool:
-	return not s.has("chronicle") or resident not in s.chronicle.fates
+	if not s.has("chronicle") or resident not in s.get("residents", {}):
+		return true
+	return str(s.residents[resident].name) not in s.chronicle.fates.get(resident, [])
 
 static func dead_names(s: Dictionary) -> Array:
 	var out := []
-	for id in s.get("chronicle", {}).get("fates", {}):
-		out.append(resident_name(s, id))
+	for names in s.get("chronicle", {}).get("fates", {}).values():
+		out.append_array(names)
 	return out
 
 static func present(s: Dictionary) -> Array:
@@ -129,9 +134,9 @@ static func record(s: Dictionary, kind: String, fields := {}) -> Dictionary:
 	var c: Dictionary = s.chronicle
 	var site: String = str(fields.get("site", s.world.id))
 	var fact := {"id":int(c.next), "turn":int(fields.get("turn", s.turn)), "kind":kind, "actors":[], "target":"",
-		"site":site, "faction":"", "item":"", "cause":-1, "text":"", "source":"engine", "public":kind != "agenda", "heard":[site]}
+		"site":site, "faction":"", "item":"", "cause":-1, "text":"", "source":"engine", "public":kind != "agenda", "heard":[site], "told":[]}
 	for key in fields:
-		if key in fact and key not in ["id","heard"]:
+		if key in fact and key not in ["id","heard","told"]:
 			fact[key] = fields[key]
 	fact.text = str(fact.text).replace("\n", " ").strip_edges().left(240).strip_edges()
 	if not _fact_ok(s, fact):
@@ -165,7 +170,9 @@ static func _apply(s: Dictionary, fact: Dictionary) -> void:
 	var faction: String = fact.faction
 	match fact.kind:
 		"killed":
-			s.chronicle.fates[fact.target] = "dead"
+			if fact.target not in s.chronicle.fates:
+				s.chronicle.fates[fact.target] = []
+			s.chronicle.fates[fact.target].append(resident_name(s, fact.target))
 			notes.append(_shift(s, faction, -3, fact))
 			for other in Factions.RIVALS.get(faction, []):
 				notes.append(_shift(s, other, 1, fact))
@@ -257,6 +264,8 @@ static func check(s: Dictionary, actor: String, action: String, proposal) -> Dic
 	for id in s.residents:
 		if str(s.residents[id].name).to_lower() == wanted or id == wanted:
 			target = id
+	if target.is_empty() and dead_names(s).any(func(n): return str(n).to_lower() == wanted):
+		return {"error":"dead"}
 	if target.is_empty():
 		return {"error":"unknown"}
 	if not alive(s, target):
@@ -402,6 +411,10 @@ static func _simulate(s: Dictionary, site: String) -> void:
 				moved = true
 		if moved:
 			spread += 1
+	# A dead resident's post does not stay empty: a successor takes it up.
+	for id in s.get("residents", {}).keys():
+		if home(s, id) == site and not alive(s, id):
+			_succeed(s, id)
 	# Faction agendas tick at the sites they hold; threats tick where uncleared.
 	var holder := Factions.of_site(s, site)
 	if not _cleared(s, site):
@@ -418,6 +431,38 @@ static func _simulate(s: Dictionary, site: String) -> void:
 	c.pressure[site] = pressure
 	record(s, "agenda", {"site":site, "faction":holder, "source":"world",
 		"text":"%s move at %s (%s): %s" % [f.name, site_name(s, site), pressure, f.goal]})
+
+static func _succeed(s: Dictionary, id: String) -> void:
+	var person: Dictionary = s.residents[id]
+	var taken := dead_names(s).map(func(n): return str(n).to_lower())
+	for other in s.residents.values():
+		taken.append(str(other.name).to_lower())
+	for pc in s.party.values():
+		taken.append(str(pc.name).to_lower())
+	if s.has("story"):
+		for entry in s.story.sites.values():
+			taken.append(str(entry.npc).to_lower())
+	var heir := ""
+	for name in SUCCESSORS:
+		if name.to_lower() not in taken:
+			heir = name
+			break
+	if heir.is_empty():
+		return
+	var fallen: String = person.name
+	person.name = heir
+	person.contacts = {}
+	person.bonds = {}
+	if id == "keeper":
+		s.bonds = {}
+	if s.has("story"):
+		s.story.sites[home(s, id)].npc = heir
+	var killing := -1
+	for fact in s.chronicle.facts:
+		if fact.kind == "killed" and fact.target == id:
+			killing = int(fact.id)
+	record(s, "succession", {"site":home(s, id), "target":id, "faction":Factions.of_resident(s, id), "cause":killing,
+		"source":"world", "text":"%s has taken up %s's post as %s." % [heir, fallen, str(person.role).to_lower()]})
 
 static func _cleared(s: Dictionary, site: String) -> bool:
 	if site == str(s.world.id):
@@ -438,15 +483,13 @@ static func news(s: Dictionary, site: String, limit := 2) -> String:
 	if not s.get("chronicle") is Dictionary:
 		return ""
 	var c: Dictionary = s.chronicle
-	var seen := int(c.told.get(site, -1))
 	var out := PackedStringArray()
 	for i in range(c.facts.size() - 1, -1, -1):
 		var fact: Dictionary = c.facts[i]
-		if int(fact.id) <= seen or out.size() >= limit:
-			break
-		if fact.public and fact.kind in RUMORS and site in fact.heard and fact.site != site:
-			out.append(fact.text)
-	c.told[site] = int(c.next) - 1
+		if fact.public and fact.kind in RUMORS and site in fact.heard and site not in fact.told and fact.site != site:
+			if out.size() < limit:
+				out.append(fact.text)
+			fact.told.append(site)
 	if out.is_empty():
 		return ""
 	out.reverse()
@@ -528,13 +571,15 @@ static func _fact_ok(s: Dictionary, fact) -> bool:
 		return false
 	if not _list(fact.heard, 128) or not fact.heard.all(func(h): return h in known) or fact.site not in fact.heard:
 		return false
+	if not _list(fact.told, 128) or not fact.told.all(func(h): return h in fact.heard):
+		return false
 	return true
 
 static func valid(s: Dictionary) -> bool:
 	var c = s.get("chronicle")
 	if not c is Dictionary or c.get("version") != VERSION or not Factions.valid(s):
 		return false
-	if not c.has_all(["next","facts","fates","told","agenda","pressure"]) or c.size() != 7:
+	if not c.has_all(["next","facts","fates","agenda","pressure"]) or c.size() != 6:
 		return false
 	if not Factions._int(c.next, 0, 2147483647) or not c.facts is Array or c.facts.size() > MAX_FACTS:
 		return false
@@ -545,14 +590,15 @@ static func valid(s: Dictionary) -> bool:
 		last = int(fact.id)
 	var known := sites(s)
 	for id in c.fates:
-		if id not in s.get("residents", {}) or c.fates[id] != "dead":
+		if id not in s.get("residents", {}) or not _list(c.fates[id], 8) or c.fates[id].is_empty():
 			return false
-	for table in [c.told, c.agenda]:
-		if not table is Dictionary:
+		if not c.fates[id].all(func(n): return n is String and Reach.text_ok(n, 48)):
 			return false
-		for site in table:
-			if site not in known or not Factions._int(table[site], -1, 2147483647):
-				return false
+	if not c.agenda is Dictionary:
+		return false
+	for site in c.agenda:
+		if site not in known or not Factions._int(c.agenda[site], -1, 2147483647):
+			return false
 	if not c.pressure is Dictionary:
 		return false
 	for site in c.pressure:
