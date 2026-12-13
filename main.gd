@@ -175,7 +175,7 @@ func start_game(options: PackedStringArray):
 		saved.erase("loom_history")
 		saved.erase("checkpoint_lineage")
 	if branch or (can_fork() and not saved.has("timeline")):
-		saved.timeline = Store.timeline_id()
+		Loom.begin_timeline(saved)
 	if dedicated and saved.claims.get("host") == "local":
 		saved.claims.erase("host")
 		Campaign.clear_clarification(saved,"host")

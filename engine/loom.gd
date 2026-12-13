@@ -32,6 +32,12 @@ static func carry_guide(source: Dictionary, destination: Dictionary) -> void:
 	else:
 		destination.erase("guide")
 
+static func begin_timeline(state: Dictionary) -> void:
+	state.timeline = Store.timeline_id()
+	for node in state.get("loom_history",{}).get("nodes",{}).values():
+		if not node.state.has("timeline"):
+			node.state.timeline = state.timeline
+
 static func compatible(state: Dictionary, node: Dictionary) -> bool:
 	return safe(node.state) and node.state.claims == state.claims and node.state.get("timeline","") == state.get("timeline","")
 
