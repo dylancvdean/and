@@ -695,6 +695,17 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	var table_branches := await loom.weave_loom(table_only, 2)
 	var appended := loom.apply_loom(table_only, table_branches[0].id)
 	assert(appended and appended.state.journal.back().ends_with("\nDM: " + table_branches[0].prose))
+	var successive: Dictionary = table_only.duplicate(true)
+	var seen_prose := []
+	for available in [2,2,2,2,1,0]:
+		var choices := await loom.weave_loom(successive,2)
+		assert(choices.size() == available)
+		for choice in choices:
+			assert(choice.prose not in seen_prose)
+		if choices:
+			seen_prose.append(choices[0].prose)
+			successive = loom.apply_loom(successive,choices[0].id).state
+			successive.journal.append("Table: Time passes.")
 	# 13. Rogue, Paladin, Firebolt (Burning), Entangle (Restrained), Radiance
 	var rp := _state(["Rogue", "Paladin", "Mage", "Healer"])
 	rp.party.p3.build = {"base": Party.STATS.Mage.array, "dice": [], "gear": "Iron brooch", "kit": "Mystic kit", "spells": ["firebolt", "shimmer"]}

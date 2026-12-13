@@ -569,8 +569,7 @@ func loom(s: Dictionary, count := 3) -> Array:
 			"Dust drifts down through the gloom of %s while the aftermath of the turn echoes off the walls." % place,
 			"The air in %s cools noticeably, carrying a faint tang of iron and rain from beyond the threshold." % place
 		]
-		var offline := tones.slice(0, n)
-		return Array(offline).filter(func(prose): return narration_defect(s,prose,action).is_empty())
+		return tones.filter(func(prose): return narration_defect(s,prose,action).is_empty()).slice(0, n)
 	var prior := s.duplicate(true)
 	prior.journal.pop_back()
 	var branches := []
