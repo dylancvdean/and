@@ -504,8 +504,6 @@ func choose_entrance(s: Dictionary, actor: String, action: String, place: String
 		return {"clarification":{"question":"Which entrance do you mean?","options":entries.slice(0,4)}}
 	if entries.size() == 1:
 		return await enter_site(s,actor,entries[0],action)
-	if push_entry(s,"%s: %s\nTable: There is no accessible entrance to %s from here." % [s.party[actor].name,action,place]):
-		return {"state":s,"path":[]}
 	return {}
 
 func command(s: Dictionary, actor: String, action: String) -> String:
