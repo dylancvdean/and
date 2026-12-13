@@ -63,6 +63,7 @@ func run():
 	assert(regroup.motions.any(func(track): return track.id == "p2" and track.site == "court"))
 	assert(Campaign.valid(regroup.state))
 	assert(terrain_follow(game.rng))
+	await local_recovery(game)
 	print("PASS party formation, named orders, split saves, scoped encounters, cross-site regroup and terrain")
 	quit()
 
@@ -98,6 +99,36 @@ func switched_companion_order(original: Dictionary):
 	assert(app.state.turn == revision+1 and Campaign.valid(app.state))
 	DirAccess.remove_absolute(app.store.path)
 	app.queue_free()
+
+func local_recovery(game: Campaign):
+	var s := await game.begin_story(Campaign.Stories.TEMPLATES[0])
+	assert(await game.initialize(s,false,"standard"))
+	assert(Campaign.add_member(s,"p2","Absent","Healer",true))
+	assert(Campaign.add_member(s,"p3","Present","Healer",true))
+	s.party.p2.following = ""
+	s.party.p3.following = ""
+	s.party.p2.at = World.public_view(s).exits.quay
+	var split := await game.turn(s,"p2","/travel quay","",-1)
+	assert(split and Campaign.valid(split.state))
+	s = split.state
+	for member in s.party.values():
+		member.hp = 1
+		member.focus = 0
+		member.conditions.append("Poisoned")
+	var court := Campaign.snapshot(s,"host")
+	var bar: Dictionary = Campaign.Sites.actions(Campaign.scope(s,"host")).filter(func(item): return item.kind == "bar_counter").front()
+	assert(court.world.id == "court")
+	var drink := await game.turn(s,"host","/use %s drink" % bar.id,"",-1)
+	var meal := await game.turn(s,"host","/barter ale","",-1)
+	check_recovery(drink,"bar counter")
+	check_recovery(meal,"stew")
+
+func check_recovery(result: Dictionary, source: String):
+	assert(result and Campaign.valid(result.state))
+	var roster: Dictionary = result.state.party
+	assert(roster.host.hp == 5 and roster.p3.hp == 5 and "Poisoned" not in roster.p3.conditions)
+	assert(roster.p2.hp == 1 and roster.p2.focus == 0 and "Poisoned" in roster.p2.conditions,
+		"%s affected the hero at Quay" % source)
 
 func terrain_follow(rng: RandomNumberGenerator) -> bool:
 	var scene := {"rocks":[],"elevation":[],"edges":[[56,57,"climb"],[57,58,"ledge"]]}

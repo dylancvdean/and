@@ -164,7 +164,7 @@ static func barter(s: Dictionary, actor: String, item_id: String) -> String:
 	var pc: Dictionary = s.party[actor] if actor in s.party else {}
 	match item_id:
 		"ale":
-			for member in s.party.values():
+			for member in Party.local(s).values():
 				member.hp = mini(member.max_hp, member.hp + 4)
 				if "Poisoned" in member.conditions:
 					member.conditions.erase("Poisoned")
