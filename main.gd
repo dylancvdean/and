@@ -367,20 +367,22 @@ func request(action: String, target: String, tile: int, revision: int):
 		var scoped := Campaign.scope(state,actor)
 		var key := companion_for(scoped)
 		if key:
-			var copy := scoped.duplicate(true)
+			var source := state if key == Party.current(state) else scoped
+			var copy := source.duplicate(true)
 			var moves := []
 			if await game.ai_turn(copy,key,moves):
 				Campaign.resume_encounter(copy,state)
-				result = {"state":copy,"path":[],"motions":moves}
+				result = {"state":copy,"path":[],"motions":moves,"origin":source.world.id}
 	else:
 		result = await game.turn(state,actor,action,target,tile)
 	if not result:
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	var candidate: Dictionary = result.state
 	var moves: Array = result.get("motions",[])
+	var origin: String = result.get("origin",state.party[actor].site)
 	# A bounded batch prevents an all-companion initiative loop from blocking the host.
 	for step in 8:
-		if state.combat and state.party[actor].site != state.world.id:
+		if state.combat and origin != state.world.id:
 			break
 		var key := Party.current(candidate)
 		if not key or not candidate.party[key].ai or actively_controlled(key):
@@ -392,7 +394,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	if not Campaign.valid(candidate) or not store.write(candidate):
 		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
-	publish(result.path,"",actor,result.get("motion",""),moves,result.get("origin",state.party[actor].site))
+	publish(result.path,"",actor,result.get("motion",""),moves,origin)
 
 func controlled_actor(peer: int) -> String:
 	var seat: String = seats.peers[peer]
@@ -403,9 +405,11 @@ func actively_controlled(id: String) -> bool:
 	return id in seats.peers.values() or seats.peers.keys().any(func(peer): return controlled_actor(peer) == id)
 
 func companion_for(scoped: Dictionary) -> String:
+	var current := Party.current(state)
+	if current and not actively_controlled(current):
+		return current
 	if scoped.combat:
-		var current := Party.current(scoped)
-		return "" if actively_controlled(current) else current
+		return ""
 	var excluded: Array = scoped.party.keys().filter(actively_controlled)
 	return Campaign.companion(scoped,excluded)
 
