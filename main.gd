@@ -304,6 +304,12 @@ func request(action: String, target: String, tile: int, revision: int):
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
 	if sender == 1 and action.begins_with("/fork "):
 		return publish([],fork_campaign(action.trim_prefix("/fork ")))
+	if sender == 1 and "--host" not in args and "--server" not in args and action.begins_with("/switch "):
+		var next_actor := action.trim_prefix("/switch ").strip_edges()
+		if state.combat.is_empty() and next_actor in state.party and state.party[next_actor].hp > 0:
+			seats.peers[1] = next_actor
+			return publish([],"Now leading as %s (%s)." % [state.party[next_actor].name,state.party[next_actor].role])
+		return publish([],"Cannot switch party members right now.")
 	var result := {}
 	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
 		result = await game.revise(state,action)
@@ -321,7 +327,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	# A bounded batch prevents an all-companion initiative loop from blocking the host.
 	for step in 8:
 		var key := Party.current(candidate)
-		if not key or not candidate.party[key].ai:
+		if not key or not candidate.party[key].ai or key in seats.peers.values():
 			break
 		if not await game.ai_turn(candidate,key):
 			break
@@ -343,6 +349,7 @@ func send_view(peer: int,path: Array,notice: String,moved := ""):
 	if path.size() > 1:
 		snapshot.mover = moved
 	snapshot.can_fork = peer == 1 and can_fork()
+	snapshot.can_switch = peer == 1 and "--host" not in args and "--server" not in args and state.combat.is_empty() and state.party.size() > 1
 	snapshot.hosting = peer == 1 and "--host" in args
 	if snapshot.current:
 		snapshot.can_ai = snapshot.current not in seats.peers.values()

@@ -113,6 +113,8 @@ static func upgrade(s: Dictionary) -> bool:
 		s.marks = {}
 		s.bonds = {}
 		s.discretion = true
+	if not s.has("linked"):
+		s.linked = true
 	Party.upgrade(s)
 	if not World.valid(s):
 		return false
@@ -145,6 +147,8 @@ static func valid(s, migrating := false) -> bool:
 	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
 		return false
 	if s.get("difficulty") not in PRESETS or not s.get("claims") is Dictionary or not s.get("customized") is Array:
+		return false
+	if not s.get("linked", true) is bool:
 		return false
 	if s.has("story") and not Reach.text_ok(s.get("guide"),2000):
 		return false
@@ -209,6 +213,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.can_create = can_create(s,actor)
 	data.can_recruit = s.party.size() < 4 and s.combat.is_empty()
 	data.can_ai = not companion(s).is_empty()
+	data.linked = s.get("linked", true)
 	if s.combat.is_empty() and not data.world.explored:
 		data.actions.append("explore")
 	if not s.combat and data.props.any(func(p): return p.at == data.at):
@@ -271,6 +276,18 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				return ""
 			s.customized.append(key)
 			return "%s the %s joins the expedition." % [s.party[key].name,parts[1]]
+		"/link":
+			if not s.combat:
+				s.linked = not s.get("linked", true)
+				if s.linked:
+					Party.follow(s, actor)
+					return "Party linked — the company marches together behind %s." % s.party[actor].name
+				return "Party detached — %s scouts ahead alone." % s.party[actor].name
+		"/regroup":
+			if not s.combat:
+				s.linked = true
+				Party.follow(s, actor)
+				return "The company regroups around %s." % s.party[actor].name
 		"/voice":
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]
@@ -317,6 +334,8 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 			return {}
 		s.at = item.at
 		s.party[actor].at = s.at
+		if s.get("linked", true):
+			Party.follow(s, actor, path)
 		var outcome := ""
 		if item.id in ["gate","pearl"] and op in ["take","open"]:
 			var result := game.resolve(s,op,rng.randi_range(1,20),null,PRESETS[s.difficulty])
@@ -354,6 +373,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		if not s.combat:
 			s = move.state
 		s.party[actor].at = s.at
+		if not s.combat and s.get("linked", true):
+			Party.follow(s, actor, move.path)
 		path = move.path
 		outcome = move.outcome
 		action = "Walk to tile " + str(tile)

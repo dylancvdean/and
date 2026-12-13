@@ -11,7 +11,7 @@ const TONES = {
 	"renew":"67efbd","draught":"70d5f4","volley":"ace178","ward":"a7bfff","burst":"efa1f4","shimmer":"dabcff","ai":"baabf7",
 	"shove":"f2a359","disengage":"7dd3c8","stabilize":"6ee7b7","bless":"fde68a","frostbite":"7dd3fc","mark":"f87171",
 	"antitoxin":"6ee7b7","smoke":"cbd5e1",
-	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5",
+	"explore":"85e2cb","near":"9cddb0","labels":"89cfde","center":"8fc6f5","link":"d8a95a","split":"c97b63",
 	"rest":"abafff","short_rest":"ffb46e","pack":"f8bd70","light":"ffbf70"
 }
 var glyph := ""
@@ -182,6 +182,13 @@ func icon():
 			stroke([Vector2(-16,13),Vector2(-16,-9),Vector2(-5,-14),Vector2(6,-9),Vector2(16,-14),Vector2(16,9),Vector2(5,14),Vector2(-6,9),Vector2(-16,13)],ink)
 			for x in [-6,6]:
 				draw_line(Vector2(x,-10),Vector2(x,10),IVORY,1.6)
+		"link","split":
+			draw_arc(Vector2(-7,0),8,0,TAU,18,ink,2.4,true)
+			draw_arc(Vector2(7,0),8,0,TAU,18,ink,2.4,true)
+			if glyph == "link":
+				draw_line(Vector2(-6,0),Vector2(6,0),IVORY,2.6)
+			else:
+				draw_line(Vector2(-3,-12),Vector2(3,12),IVORY,2.2)
 		_:
 			for i in 8:
 				var d := Vector2.UP.rotated(i*PI/4)

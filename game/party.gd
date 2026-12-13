@@ -1079,6 +1079,53 @@ static func _apply_hit(attacker: Dictionary, victim: Dictionary, hit: Dictionary
 	var damage := " for %d damage" % hit.damage if hit.hit else ""
 	log.append("%s %s %s%s (%s)." % [attacker.name, result, victim.name, damage, hit.report])
 
+static func grant_xp(p: Dictionary, amount: int) -> bool:
+	if amount <= 0:
+		return false
+	var before := int(p.level)
+	p.xp = int(p.xp) + amount
+	var after := Rules.level(int(p.xp))
+	if after > before:
+		p.hit_dice = int(p.hit_dice) + (after - before)
+		p.level = after
+		p.max_slots = Character.slots(after, p.role in SPELLBOOK)
+		p.slots = p.max_slots
+		p.max_hp = health(p.role, after, p.abilities, p.get("build", {}).get("gear", ""))
+		p.max_focus = after + 1
+		p.hp = p.max_hp
+		p.focus = p.max_focus
+		return true
+	return false
+
+static func follow(s: Dictionary, actor: String, path: Array = []):
+	if not s.get("combat", {}).is_empty() or actor not in s.party:
+		return
+	var dest := int(s.party[actor].at)
+	var taken := [dest]
+	var candidates := []
+	# Prefer tiles immediately behind the leader along the walked path, then adjacent walkable hexes
+	if path.size() > 1:
+		for i in range(path.size() - 2, -1, -1):
+			var cell := int(path[i])
+			if cell not in candidates and cell not in s.scene.rocks:
+				candidates.append(cell)
+	for n in Grid.neighbors(s.scene, dest):
+		if n not in candidates and n not in s.scene.rocks and not Grid.path(s.scene, dest, n).is_empty():
+			candidates.append(n)
+	var ids: Array = s.party.keys()
+	ids.sort()
+	for id in ids:
+		var is_local_hero: bool = id == "host" and s.get("claims", {}).get("host", "") == "local"
+		if id == actor or s.party[id].hp <= 0 or (not s.party[id].ai and not is_local_hero):
+			continue
+		var spot := dest
+		for c in candidates:
+			if c not in taken:
+				spot = c
+				break
+		s.party[id].at = spot
+		taken.append(spot)
+
 static func _award(s: Dictionary):
 	s.cleared = true
 	for p in s.party.values():

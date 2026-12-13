@@ -248,4 +248,29 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 		"sites": {"court": {"name": "Weeping Ford", "description": "Rain falls on the ford."}}}
 	var opening := Stories.tavern_opening(story, ls.party)
 	assert("The Drowned Stag" in opening and "Hero1" in opening and "Hero2" in opening)
+	# 6. New procedural feature archetypes (trap, locked, fallen, spring, secret, banner) & biome coherence
+	ls.story = story
+	ls.world.places.court.features.append_array([
+		{"kind": "trap", "at": 112, "used": false},
+		{"kind": "locked", "at": 113, "used": false},
+		{"kind": "fallen", "at": 114, "used": false},
+		{"kind": "spring", "at": 115, "used": false},
+		{"kind": "secret", "at": 116, "used": false},
+		{"kind": "banner", "at": 117, "used": false}
+	])
+	var labels := Sites.props(ls).map(func(p): return p.label)
+	assert("Mire snare" in labels and "Moss-locked chest" in labels and "Drowned standard" in labels)
+	assert(Sites.resolve(ls, {"at": 112}, "disarm", "p1", rng) != "")
+	assert(Sites.resolve(ls, {"at": 113}, "unlock", "p1", rng) != "")
+	assert(Sites.resolve(ls, {"at": 114}, "examine", "p2", rng) != "")
+	assert(Sites.resolve(ls, {"at": 115}, "drink", "p1", rng) != "")
+	assert(Sites.resolve(ls, {"at": 116}, "uncover", "p2", rng) != "")
+	assert(Sites.resolve(ls, {"at": 117}, "claim", "p1", rng) != "")
+	assert(Party.valid(ls))
+	# 7. Overworld party follow & formation
+	ls.party.p1.at = 18
+	ls.party.p2.at = 56
+	Party.follow(ls, "p1", [56, 48, 40, 32, 24, 18])
+	assert(ls.party.p2.at == 24)
+	assert(Party.valid(ls))
 	return true

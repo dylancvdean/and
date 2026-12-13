@@ -405,9 +405,13 @@ func refresh_roster():
 		var tile := Glyph.new()
 		tile.member = m
 		tile.active = id == (snapshot.current if combat else actor)
-		tile.tooltip_text = "%s  ·  %s %d%s\nCenter camera" % [m.name,m.role,m.level,"  ·  AI" if m.ai else ""]
+		var switchable: bool = snapshot.get("can_switch",false) and id != actor and m.hp > 0
+		tile.tooltip_text = "%s  ·  %s %d%s\n%s" % [m.name,m.role,m.level,"  ·  AI" if m.ai else "","Switch leader  [Tab]" if switchable else "Center camera"]
 		tile.custom_minimum_size = Vector2(62,80)
-		tile.pressed.connect(center_on.bind(m.at))
+		if switchable:
+			tile.pressed.connect(send.bind("/switch " + id))
+		else:
+			tile.pressed.connect(center_on.bind(m.at))
 		rail.add_child(tile)
 	initiative.visible = not combat.is_empty()
 	if not combat:
@@ -501,9 +505,19 @@ func refresh_actions():
 		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial"}.get(op,op.capitalize())
 		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),send.bind("/ai" if op == "ai" else "/op "+op))
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
-	glyph_button(tools,"center","Center","F","Zoom to your hero.",center_on.bind(snapshot.at))
-	glyph_button(tools,"labels","Labels","X","Toggle landmark labels.",toggle_labels).active = show_labels
-	glyph_button(tools,"pack","Pack","I","Party and inventory.",toggle_panel.bind("Party"))
+	var multi_party := party.size() > 1 and combat.is_empty()
+	var tool_w := 48.0 if multi_party else 65.0
+	var b_center = glyph_button(tools,"center","Center","F","Zoom to your hero.",center_on.bind(snapshot.at))
+	var b_labels = glyph_button(tools,"labels","Labels","X","Toggle landmark labels.",toggle_labels)
+	b_labels.active = show_labels
+	if multi_party:
+		var linked: bool = snapshot.get("linked",true)
+		var b_link = glyph_button(tools,"link" if linked else "split","Linked" if linked else "Solo","L","Party follows together. Press L to detach/re-link, G to regroup." if linked else "Scouting solo. Press L or G to regroup the company.",send.bind("/link"))
+		b_link.active = linked
+		b_link.custom_minimum_size.x = tool_w
+	var b_pack = glyph_button(tools,"pack","Pack","I","Party and inventory.",toggle_panel.bind("Party"))
+	for tb in [b_center,b_labels,b_pack]:
+		tb.custom_minimum_size.x = tool_w
 	refresh_nearby(actions.size())
 	nav.visible = actor in party
 	zoom_controls.show()
@@ -868,6 +882,18 @@ func _unhandled_input(event):
 				center_on(snapshot.at)
 			elif key == KEY_X:
 				toggle_labels()
+			elif key == KEY_L and combat.is_empty() and party.size() > 1:
+				send("/link")
+			elif key == KEY_G and combat.is_empty() and party.size() > 1:
+				send("/regroup")
+			elif key == KEY_TAB and snapshot.get("can_switch",false):
+				var ids := party.keys()
+				var pos_idx := ids.find(actor)
+				for step in range(1, ids.size()):
+					var nxt: String = ids[(pos_idx + step) % ids.size()]
+					if party[nxt].hp > 0:
+						send("/switch " + nxt)
+						break
 			elif key == KEY_ENTER:
 				input.grab_focus()
 		return
@@ -1440,6 +1466,56 @@ func site_art(prop: Dictionary, p: Vector2):
 			draw_colored_polygon([p+Vector2(8,0),peak,peak+Vector2(17,2),p+Vector2(26,-5)],Color("ae6037"))
 			draw_colored_polygon([p+Vector2(-17,0),peak+Vector2(0,12),p+Vector2(1,0)],GOLD if used else ink)
 			draw_line(peak-Vector2(0,8),p+Vector2(-7,0),Color("724431"),3)
+		"trap":
+			# Iron bear-snare / jagged jaws on ground
+			draw_arc(p-Vector2(0,4),15,0,TAU,16,Color("4a4543") if used else Color("7a6d68"),2.5,true)
+			for i in 6:
+				var a := TAU * i / 6.0
+				var tip := p + Vector2(cos(a)*14, sin(a)*7 - 4)
+				draw_line(tip, tip + Vector2(0, -3 if used else -8), Color("b8543d") if not used else Color("5c524c"), 2.0)
+			if not used:
+				draw_circle(p-Vector2(0,4),4,Color("c94a38"))
+		"locked":
+			# Heavy iron-banded rune-vault with glowing padlock
+			box(p+Vector2(-19,-26),38,28,Color("2e2a2c"))
+			box(p+Vector2(-16,-23),32,22,Color("4d464a"))
+			for x in [-11,7]:
+				box(p+Vector2(x,-26),4,28,Color("8c6f47"))
+			draw_line(p+Vector2(-18,-12),p+Vector2(18,-12),Color("8c6f47"),2.5)
+			draw_circle(p-Vector2(0,12),5,Color("5c524c") if used else GOLD)
+			if not used:
+				draw_circle(p-Vector2(0,12),11,Color("d8a95a26"))
+		"fallen":
+			# Weathered cloak, cracked round shield, and sword hilt
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-20,2),p+Vector2(-8,-12),p+Vector2(14,-10),p+Vector2(20,4)]),Color("4f2d28"))
+			draw_circle(p+Vector2(-6,-6),9,Color("6e7478"))
+			draw_circle(p+Vector2(-6,-6),4,Color("8c6f47"))
+			draw_line(p+Vector2(4,-2),p+Vector2(16,-18),Color("b5bdc2"),2.2)
+			draw_line(p+Vector2(10,-15),p+Vector2(17,-10),GOLD,2.0)
+		"spring":
+			# Stone well ring with shimmering mineral spring
+			draw_arc(p-Vector2(0,6),18,0,TAU,20,Color("6e6860"),5.0,true)
+			draw_circle(p-Vector2(0,6),14,Color("244247") if used else Color("367378"))
+			if not used:
+				draw_circle(p-Vector2(0,6),18,Color("7fd4d424"))
+				draw_arc(p-Vector2(0,6),8,0.4,2.6,12,Color("c2f0eb"),1.6,true)
+		"secret":
+			# Subtle cracked flagstone with faint glint
+			diamond(p-Vector2(0,2),Color("4f4b44"),0.48)
+			draw_line(p+Vector2(-12,-4),p+Vector2(10,4),Color("1a1612"),2.0)
+			if not used:
+				draw_circle(p-Vector2(0,6),9,Color("e8c47622"))
+				draw_circle(p-Vector2(0,6),2.5,GOLD)
+			else:
+				diamond(p-Vector2(0,2),Color("14100d"),0.28)
+		"banner":
+			# Tall war-standard planted in a stone cairn
+			draw_circle(p-Vector2(0,2),11,Color("5c564e"))
+			draw_line(p+Vector2(0,-2),p+Vector2(0,-54),Color("856842"),3.0)
+			draw_line(p+Vector2(-14,-46),p+Vector2(14,-46),GOLD,2.5)
+			var flag_tint := Color("592c27") if used else Color("8c271e")
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-12,-45),p+Vector2(12,-45),p+Vector2(12,-20),p+Vector2(0,-27),p+Vector2(-12,-20)]),flag_tint)
+			draw_circle(p-Vector2(0,35),4,GOLD)
 		_:
 			cargo(p)
 	if not used:
