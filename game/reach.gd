@@ -70,7 +70,7 @@ static func new_state(scene: Dictionary, intro: String) -> Dictionary:
 		"turn":0, "journal":[intro], "notes":NOTES}
 
 static func valid(s) -> bool:
-	if not s is Dictionary or s.get("version") not in [1,2,3] or layout(s.get("scene")).is_empty():
+	if not s is Dictionary or s.get("version") not in [1,2,3,4] or layout(s.get("scene")).is_empty():
 		return false
 	if not Grid.occupiable(s.scene,s.get("at")):
 		return false

@@ -46,9 +46,11 @@ round() {
     local first="$1" second="$2"
     shift 2
     local barrier="$dir/start-$first"
+    local slot=expedition
     local options=()
     if [[ "$first" == north ]]; then options=(--notes="$dir/note"); else options=(--resume); fi
-    launch server --server --slot=expedition "${options[@]}" >"$dir/server.log" 2>&1 &
+    if [[ "${1:-}" == --split-disconnect ]]; then slot=split; fi
+    launch server --server --slot="$slot" "${options[@]}" "$@" >"$dir/server.log" 2>&1 &
     server=$!
     await_line "$server" "$dir/server.log" "SERVER READY"
     launch clients --join=127.0.0.1 --profile="$first" --barrier="$barrier" "$@" >"$dir/first.log" 2>&1 &
@@ -60,6 +62,7 @@ round() {
     touch "$barrier"
     await_line "$b" "$dir/second.log" "PASS"
     await_line "$a" "$dir/first.log" "PASS"
+    if [[ "$slot" == split ]]; then await_line "$server" "$dir/server.log" "DELEGATION SAVED"; fi
     wait "$a"
     a=""
     wait "$b"
@@ -72,4 +75,5 @@ round() {
 round north south
 # Reverse the order so fresh first-come assignments cannot accidentally pass.
 round south north --resume
+round north south --split-disconnect
 echo "PASS two client seats, independent movement, private projection and restart"

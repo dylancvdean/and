@@ -29,6 +29,9 @@ static func valid(s: Dictionary) -> bool:
 	return true
 
 static func _near(s: Dictionary, actor: String, id: String) -> bool:
+	var site: String = s.get("world",{}).get("id","")
+	if s.party[actor].get("site",site) != site or s.party[id].get("site",site) != site:
+		return false
 	return Grid.hex_distance(s.scene,s.party[actor].at,s.party[id].at) <= 2 and Grid.line_of_sight(s.scene,s.party[actor].at,s.party[id].at)
 
 static func witnesses(s: Dictionary, actor: String) -> Array:

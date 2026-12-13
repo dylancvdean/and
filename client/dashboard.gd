@@ -207,6 +207,19 @@ func party():
 		card.add_child(HSeparator.new())
 		var suffix := "  ·  You" if id == actor else ("  ·  AI" if m.ai else "")
 		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20,card)
+		var site: String = m.get("site",snapshot.world.id)
+		var leader: String = m.get("following","")
+		note("%s · hex %d%s" % [snapshot.get("sites",{}).get(site,site),m.at,
+			" · Following " + snapshot.party[leader].name if leader in snapshot.party else ""],WHITE,15,card)
+		if not snapshot.combat and id in snapshot.get("controllable",[]):
+			var controls := HBoxContainer.new()
+			card.add_child(controls)
+			if leader:
+				action(controls,"Wait here",submit.bind("/detach " + id))
+			if id != actor and m.hp > 0:
+				if leader != actor:
+					action(controls,"Link",submit.bind("/link " + id))
+				action(controls,"Regroup",submit.bind("/regroup " + id))
 		if m.get("background",""):
 			note(m.background,GOLD,14,card)
 		if m.get("bio",""):

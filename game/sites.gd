@@ -339,7 +339,8 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 		if f.used or op != KINDS[f.kind][1] or (f.kind == "shrine" and balance(s)<1):
 			return ""
 		f.used = true
-		var pc: Dictionary = s.party[actor] if actor in s.party else {}
+		var present := Party.local(s)
+		var pc: Dictionary = present.get(actor,{})
 		var roll_rng := rng if rng else RandomNumberGenerator.new()
 		match f.kind:
 			"crystal":
@@ -409,7 +410,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var healed := 0
 				var cured := 0
 				var pts := Rules.roll(roll_rng, 1, 6) + 2
-				for member in s.party.values():
+				for member in present.values():
 					var gain := mini(pts, member.max_hp - member.hp)
 					member.hp += gain
 					healed += gain
@@ -443,7 +444,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "%s pries at the loose stone, but finds only damp rubble (%s)." % [pc.name, check.report]
 			"banner":
 				var focus_gain := 0
-				for member in s.party.values():
+				for member in present.values():
 					var g := mini(1, member.max_focus - member.focus)
 					member.focus += g
 					focus_gain += g
@@ -453,7 +454,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					var skill := _best_skill(pc, "history", "persuasion")
 					var check := Character.check(pc, skill, 11, roll_rng)
 					if check.success:
-						for member in s.party.values():
+						for member in present.values():
 							if "Blessed" not in member.conditions:
 								member.conditions.append("Blessed")
 						cheer = " %s recalls the standard's oath (%s) — the company is Blessed!" % [pc.name, check.report]
@@ -464,7 +465,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var blessed := 0
 				var cured := 0
 				var dice_restored := 0
-				for member in s.party.values():
+				for member in present.values():
 					if f.kind in ["shrine","fire"]:
 						var gain := mini(1,member.max_focus-member.focus)
 						member.focus += gain
@@ -528,7 +529,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 			"bar_counter","hearth","bedroll","camp_cauldron","fountain","quench_trough","chandelier","brazier_urn","lantern_post","furnace":
 				var restored := 0
 				var focus_gain := 0
-				for member in s.party.values():
+				for member in present.values():
 					var hg := mini(4, member.max_hp - member.hp)
 					member.hp += hg
 					restored += hg
@@ -540,7 +541,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "The %s steadies the company (+%d HP, +%d focus)." % [KINDS[f.kind][0].to_lower(), restored, focus_gain]
 			"blood_altar","runic_circle","totem","bell_frame","anvil_block":
 				var buffed := 0
-				for member in s.party.values():
+				for member in present.values():
 					var tag := "Sharpened" if f.kind == "anvil_block" else "Blessed"
 					if tag not in member.conditions:
 						member.conditions.append(tag)

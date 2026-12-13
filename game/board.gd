@@ -152,6 +152,10 @@ static func neighbors(scene: Dictionary, tile: int) -> Array:
 static func path(scene: Dictionary, start: int, end: int, extra := []) -> Array:
 	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]),_terrain_cost(scene))
 
+static func safe_path(scene: Dictionary, start: int, end: int) -> Array:
+	return geometry(scene).shortest(start,end,scene.rocks,scene.get("rooms",[]),
+		func(a,b): return step_cost(scene,a,b) if fall_dice(scene,a,b) == 0 else -1)
+
 static func distances(scene: Dictionary, start: int, extra := [], budget := -1) -> Dictionary:
 	return geometry(scene).flood(start,scene.rocks + extra,scene.get("rooms",[]),budget,-1,{},_terrain_cost(scene))
 
@@ -249,6 +253,7 @@ static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0
 	var end := _cube(point(b,scene))
 	var samples := hex_distance(scene,a,b) * 4
 	var rooms: Array = scene.get("rooms",[])
+	var geo = geometry(scene)
 	var previous := a
 	for i in range(1,samples+1):
 		var t := float(i) / samples
@@ -257,11 +262,8 @@ static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0
 			if rooms:
 				return false
 			continue
-		if rooms and tile != previous and rooms[tile] != rooms[previous]:
-			var pa := point(previous,scene)
-			var pb := point(tile,scene)
-			if pa.x != pb.x and pa.y != pb.y:
-				return false
+		if not geo.allows_room_edge(previous,tile,rooms):
+			return false
 		previous = tile
 		if tile == a or tile == b:
 			continue

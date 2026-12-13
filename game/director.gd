@@ -45,10 +45,27 @@ func options(tiles: Array, count := 3) -> Array:
 	tiles.shuffle()
 	return tiles.slice(0,count)
 
-func interpret(s, action, target, choices := []) -> String:
+static func party_locations(s) -> Dictionary:
+	var locations := {}
+	for id in s.get("party",{}):
+		var pc: Dictionary = s.party[id]
+		locations[id] = {"name":pc.name,"site":pc.get("site",s.get("world",{}).get("id","")),
+			"hex":pc.at,"following":pc.get("following","")}
+	return locations
+
+func interpret(s, action, target, choices := [], orders := {}) -> String:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
 	var words := _words(action)
+	var phrase := " ".join(words)
+	if "regroup_party" in orders and phrase in ["everyone follow me","party follow me","regroup","everyone regroup"]:
+		return "regroup_party"
+	for id in s.get("party",{}):
+		var name := " ".join(_words(s.party[id].name))
+		if "wait_" + id in orders and phrase in [name + " wait here",name + " stay here"]:
+			return "wait_" + id
+		if "follow_" + id in orders and phrase in [name + " follow me",name + " regroup"]:
+			return "follow_" + id
 	for op in ["jump","climb"]:
 		if op in choices and words and (words[0] == op or (words.size() > 1 and words[0] == "i" and words[1] == op)):
 			return op
@@ -65,6 +82,8 @@ func interpret(s, action, target, choices := []) -> String:
 		return Reach.scripted(action, target)
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
+	context.party = party_locations(s)
+	context.party_orders = orders
 	if s.has("story"):
 		context.setting = s.story.premise
 		context.place = s.story.sites[s.world.id].description
@@ -314,6 +333,8 @@ func narrate(s, action, result) -> String:
 		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, pc.role, bg, hp_str, pack_str, cond, bio])
 	if roster.size():
 		facts += "\nCompany: " + "; ".join(roster) + "."
+		facts += "\nCurrent site: %s. Party locations (only members at this site are present; hexes are local to each site): %s." % [
+			s.get("world",{}).get("id",""),JSON.stringify(party_locations(s))]
 	if s.has("world"):
 		for prop in Sites.props(s):
 			if int(prop.at) == int(s.get("at", -1)):

@@ -4,6 +4,7 @@ extends SceneTree
 const PRIVATE_MARKER := "peers-test-private-note"
 var app = preload("res://main.tscn").instantiate()
 var sent := false
+var denied := false
 
 func _initialize():
 	root.add_child(app)
@@ -17,6 +18,9 @@ func check(ok: bool, message: String):
 
 func test():
 	var args := OS.get_cmdline_user_args()
+	if "--split-disconnect" in args:
+		await split_disconnect("--server" in args)
+		return
 	var resumed := "--resume" in args
 	var initial := 2 if resumed else 0
 	var first := "p2" if resumed else "host"
@@ -49,6 +53,13 @@ func test():
 			joined = true
 		if s.party.size() != 2 or not FileAccess.file_exists(app.option("--barrier","")):
 			continue
+		if not denied:
+			check(s.controllable == [expected],"Seat can control another player's member")
+			denied = true
+			app.view.send("/switch " + ("p2" if expected == "host" else "host"))
+			continue
+		if app.view.waiting and not sent:
+			continue
 		var positions := [[56,56],[48,56],[48,57],[48,58],[49,58]]
 		check(s.turn >= initial and s.turn <= initial+2,"Unexpected turn")
 		check(s.party.host.at == positions[s.turn][0] and s.party.p2.at == positions[s.turn][1],"Movement affected the wrong seat")
@@ -69,3 +80,78 @@ func test():
 			app.view.walk(positions[s.turn+1][0 if expected == "host" else 1])
 	push_error("Timeout waiting for "+expected+" after "+app.view.hint.text)
 	quit(1)
+
+func split_disconnect(server: bool):
+	var deadline := Time.get_ticks_msec() + 10000
+	if server:
+		print("SERVER READY")
+		while app.seats.peers.size() < 2 and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(app.seats.peers.size() == 2,"Both seats must be connected before the encounter")
+		var s: Dictionary = app.state.duplicate(true)
+		s.open = true
+		s.party.p2.at = s.scene.gate
+		app.game.rng.seed = 91
+		var crossing: Dictionary = await app.game.turn(s,"p2","/travel quay","",-1)
+		var encounter: Dictionary = await app.game.turn(crossing.state,"p2","/op challenge","",-1)
+		check(encounter and app.Campaign.valid(encounter.state),"Could not start the split encounter")
+		check(app.Party.current(encounter.state) == "p2" and not encounter.state.party.p2.ai,
+			"The current combatant must be the guest, not a recruited AI")
+		app.state = encounter.state
+		app.publish([])
+		var revision: int = app.state.turn
+		var host: Dictionary = app.state.party.host.duplicate(true)
+		while app.seats.peers.size() == 2 and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(app.seats.peers.values() == ["host"],"The guest did not disconnect")
+		print("GUEST DISCONNECTED")
+		while app.state.turn == revision and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(app.state.turn == revision+1 and app.Campaign.valid(app.state) and app.store.read().turn == revision+1,
+			"The delegated combat turn was not committed")
+		check(app.state.world.id == "quay" and app.state.party.host == host and not app.state.party.p2.ai,
+			"Delegation changed the host’s position or converted the guest to a companion")
+		print("DELEGATION SAVED")
+		return
+
+	var north: bool = app.option("--profile","") == "north"
+	var ready: String = app.option("--barrier","") + "-split"
+	var joined := false
+	var revision := -1
+	var delegated := false
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		var s: Dictionary = app.view.snapshot
+		if s.is_empty():
+			continue
+		if not joined:
+			print("JOINED ",s.actor)
+			joined = true
+		if not s.party.has("p2") or s.party.p2.site != "quay":
+			continue
+		if not north:
+			check(s.actor == "p2" and s.current == "p2","Guest is not taking a solo turn at Quay")
+			if FileAccess.file_exists(ready):
+				app.multiplayer.multiplayer_peer.close()
+				print("PASS guest left the remote encounter")
+				quit()
+				return
+			continue
+		check(s.actor == "host" and s.world.id == "court" and s.combat.is_empty() and not s.can_switch,
+			"Delegation must not move the host, expose the encounter, or transfer ownership")
+		if revision < 0:
+			check(not s.can_ai,"The host could delegate the connected guest's turn")
+			revision = s.turn
+			var signal_file := FileAccess.open(ready,FileAccess.WRITE)
+			check(signal_file != null,"Could not signal the guest to disconnect")
+			signal_file.close()
+		elif not delegated and s.can_ai:
+			delegated = true
+			app.view.send("/ai")
+		elif delegated and s.turn > revision:
+			check(s.turn == revision+1 and s.party.p2.site == "quay",
+				"AI delegation did not take one turn for the guest at Quay")
+			print("PASS disconnected guest’s remote combat turn delegated")
+			quit()
+			return
+	check(false,"Disconnected guest’s remote combat turn did not advance")

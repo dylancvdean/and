@@ -39,6 +39,7 @@ func _initialize():
 	assert(_scaled_encounters_and_spell_tiers())
 	assert(_ledge_cover_and_reactions())
 	assert(_push_respects_room_edges())
+	assert(_split_party_tactics())
 	assert(_stabilization_and_approval())
 	assert(_healer_rescues_stabilized_ally())
 	assert(await _combat_approval_witnesses())
@@ -158,6 +159,54 @@ func _push_respects_room_edges() -> bool:
 	s.party.p1.at = 34
 	s.scene.rooms[36] = 1
 	assert(36 in Grid.distances(s.scene,35,[],1) and "push" in Party.actions(s,"p1"))
+	return true
+
+func _split_party_tactics() -> bool:
+	var s := _state(["Guardian","Mage","Guardian"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 987
+	s.scene.rocks = []
+	s.world.places = {"quay":{"away":{"scene":s.scene.duplicate(true)}}}
+	s.party.p1.site = "court"
+	s.party.p2.site = "court"
+	s.party.p3.site = "quay"
+	assert(Party.grant_xp(s.party.p3,34000))
+	s.party.p3.at = 58
+	s.party.p3.following = "p2"
+	assert(Party.resolve(s,"p1","challenge",rng))
+	assert(s.combat.tier == 1 and s.combat.max_hp == Party._foe(s).hp + 6 and "p3" not in s.combat.order)
+	s.party.p1.at = 56
+	s.party.p2.at = 63
+	s.combat.at = 57
+	s.combat.initiative = {"p1":20,"p2":19,"@foe":2}
+	s.combat.order = ["p1","p2",Party.FOE]
+	s.combat.index = 0
+	assert(not Party.flanking(s,"p1") and Companions.witnesses(s,"p1").is_empty())
+	assert(not Party.provokes_oa(s,"p3",60) and "push" in Party.actions(s,"p1"))
+	var reactions := PackedStringArray()
+	Party._ally_opportunity(s,s.combat,55,rng,reactions)
+	assert("p3" not in s.combat.reactions)
+	s.combat.reactions.clear()
+	var remote: Dictionary = s.party.p3.duplicate(true)
+	for seed in 100:
+		rng.seed = seed
+		if Character.check(s.party.p1,"athletics",11,rng).success:
+			rng.seed = seed
+			break
+	assert("pushes" in Party.resolve(s,"p1","push",rng) and s.combat.at == 58)
+	assert(s.party.p3 == remote and Party.valid(s))
+
+	Party._end(s)
+	s.scene.rooms = []
+	s.scene.rooms.resize(64)
+	s.scene.rooms.fill(0)
+	s.scene.rooms[42] = 1
+	s.party.p1.at = 44
+	s.party.p2.at = 35
+	s.party.p2.following = "p1"
+	var formation := Party.follow(s,"p1",[42,43,44],rng)
+	assert(formation.left.is_empty() and formation.motions.size() == 1 and formation.motions[0].id == "p2")
+	assert(formation.motions[0].path.slice(0,2) != [35,42] and s.party.p3 == remote)
 	return true
 
 func _stabilization_and_approval() -> bool:

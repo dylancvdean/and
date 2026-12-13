@@ -2,6 +2,7 @@ extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
 const Grid = preload("res://game/board.gd")
+const Party = preload("res://game/party.gd")
 const Stories = preload("res://game/stories.gd")
 const Sites = preload("res://game/sites.gd")
 const Architect = preload("res://engine/architect.gd")
@@ -123,7 +124,7 @@ static func _lit_tiles(s: Dictionary, radius := VISION) -> Array:
 	var origins := []
 	if s.get("party") is Dictionary and not s.party.is_empty():
 		for m in s.party.values():
-			if m.get("hp", 1) > 0:
+			if m.get("hp", 1) > 0 and m.get("site",s.world.id) == s.world.id:
 				origins.append(int(m.at))
 	else:
 		origins.append(int(s.get("at", 56)))
@@ -354,7 +355,7 @@ DM:""" % [world.region.premise,title,desc,title])
 			Architect.raise_terrain(scene,bp)
 	return {"scene":scene, "description":desc, "blueprint":bp}
 
-static func _absence(s: Dictionary, id: String, models) -> String:
+static func _absence(s: Dictionary, id: String, models, travelers := []) -> String:
 	var w: Dictionary = s.world
 	var place: Dictionary = w.places[id]
 	var elapsed := maxi(1,int(s.turn) - int(place.away.turn))
@@ -388,23 +389,78 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 	place.visits += 1
 	var healed := false
 	if sign == "shelter":
-		for member in s.party.values():
+		for key in travelers:
+			var member: Dictionary = s.party[key]
 			if member.get("hp",0) > 0 and member.hp < member.max_hp:
 				member.hp += 1
 				healed = true
 	return "After %d turns away, you return to %s. %s%s" % [
 		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 
-static func travel(s: Dictionary, destination: String, models) -> String:
+static func scene_at(s: Dictionary, site: String) -> Dictionary:
+	if site == s.world.id:
+		return s.scene
+	return s.world.places.get(site,{}).get("away",{}).get("scene",{})
+
+static func _store_site(s: Dictionary):
+	s.world.places[s.world.id].away = {"scene":s.scene,"open":s.open,"inventory":s.inventory,
+		"cleared":s.cleared,"turn":s.turn,"arrival":s.world.arrival}
+
+static func activate(s: Dictionary, site: String) -> bool:
+	if site == s.world.id:
+		return true
+	if not s.world.places.has(site):
+		return false
+	var next: Dictionary = s.world.places[site].get("away",{})
+	if next.is_empty():
+		return false
+	_store_site(s)
+	s.world.places[site].erase("away")
+	s.world.id = site
+	var exits := _exits(s.world,site,next.scene).values()
+	s.world.arrival = next.get("arrival",56 if site == "court" else exits.front())
+	s.scene = next.scene
+	s.open = next.open
+	s.inventory = next.inventory
+	s.cleared = next.cleared
+	s.at = s.world.arrival
+	return true
+
+static func known_route(s: Dictionary, start: String, destination: String) -> Array:
+	var queue := [start]
+	var paths := {start:[]}
+	for site in queue:
+		if site == destination:
+			return paths[site]
+		var opened: bool = s.open if site == s.world.id else s.world.places[site].away.open
+		if not opened:
+			continue
+		for next in _exits(s.world,site,scene_at(s,site)):
+			if next not in paths and next != s.get("blocked_site","") and next in s.world.places:
+				paths[next] = paths[site] + [next]
+				queue.append(next)
+	return []
+
+static func travel(s: Dictionary, destination: String, models, travelers := [], leader := "host") -> String:
 	var w: Dictionary = s.world
 	var origin: String = w.id
 	var departures := _exits(w,origin,s.scene)
-	if destination not in departures or s.at != departures[destination] or not s.open or not s.combat.is_empty():
+	if destination == s.get("blocked_site","") or destination not in departures or s.at != departures[destination] or not s.open or not s.combat.is_empty():
 		return ""
+	var ids: Array = travelers
+	if ids.is_empty():
+		ids = s.party.keys()
+	var linked := Party.followers(s,leader)
+	ids = ids.filter(func(id):
+		if id not in s.party:
+			return false
+		var pc: Dictionary = s.party[id]
+		return not pc.has("site") or (pc.site == origin and (id == leader or id in linked)))
 	var text: String
 	var next: Dictionary
 	if destination in w.places:
-		text = await _absence(s,destination,models)
+		var occupied: bool = s.party.values().any(func(m): return m.get("site",origin) == destination)
+		text = "You arrive at %s." % _name(w,destination) if occupied else await _absence(s,destination,models,ids)
 		next = w.places[destination].away
 		w.places[destination].erase("away")
 	else:
@@ -415,8 +471,7 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 		var bp: Dictionary = generated.get("blueprint", Architect.infer(next.scene.name, generated.description, s.story.get("biome","") if s.has("story") else "", destination))
 		w.places[destination].blueprint = bp
 		Sites.populate(next.scene,w.places[destination],bp)
-	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,
-		"cleared":s.cleared, "turn":s.turn}
+	_store_site(s)
 	w.id = destination
 	w.arrival = _exits(w,destination,next.scene)[origin]
 	s.scene = Reach.layout(next.scene)
@@ -424,7 +479,10 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 	s.inventory = next.inventory
 	s.cleared = next.cleared
 	s.at = w.arrival
-	for member in s.party.values():
+	for id in ids:
+		var member: Dictionary = s.party[id]
+		if member.has("site"):
+			member.site = destination
 		member.at = w.arrival
 		member.runup = 0
 	if s.scene.has("shape"):
