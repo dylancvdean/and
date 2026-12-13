@@ -375,6 +375,13 @@ static func _accessible(pack: Dictionary) -> Dictionary:
 		occupied[tile] = true
 	return rooms
 
+static func terrain(scene: Dictionary) -> Dictionary:
+	var fields := {}
+	for key in ["elevation","edges"]:
+		if scene.has(key) and not Board.cell(scene[key],4225):
+			fields[key] = scene[key]
+	return fields
+
 static func valid(pack) -> bool:
 	if not pack is Dictionary or pack.get("version") != 1 or not _text(pack.get("intro"),1200):
 		return false
@@ -385,10 +392,11 @@ static func valid(pack) -> bool:
 			return false
 	if not pack.get("walls") is Array or not pack.get("links") is Array or not _text(pack.scene.get("name"),48):
 		return false
-	if pack.scene.get("rocks") != pack.walls or pack.entities.is_empty() or pack.scene.size() != pack.entities.size()+2+int(pack.scene.has("elevation"))+int(pack.scene.has("edges")):
+	var relief := terrain(pack.scene)
+	if pack.scene.get("rocks") != pack.walls or pack.entities.is_empty() or pack.scene.size() != pack.entities.size()+2+relief.size():
 		return false
-	if pack.scene.has("elevation") or pack.scene.has("edges"):
-		if pack.width != 8 or pack.height != 8 or pack.scene.has("shape") or pack.scene.has("shore") or not Board.terrain_valid(pack.scene):
+	if relief:
+		if pack.width != 8 or pack.height != 8 or pack.scene.has("shape") or pack.scene.has("shore") or not Board.terrain_valid(relief):
 			return false
 	for key in pack.assets:
 		var src = pack.assets[key]
@@ -402,7 +410,7 @@ static func valid(pack) -> bool:
 		var entity = pack.entities[entity_id]
 		if not _id(entity_id) or not entity is Dictionary or entity.get("class") not in classes:
 			return false
-		if not _id(entity.get("role")) or entity.role in roles or entity.role in ["rocks","name","elevation","edges"] or pack.scene.get(entity.role) != entity.get("at"):
+		if not _id(entity.get("role")) or entity.role in roles or entity.role in ["rocks","name"] or entity.role in relief or pack.scene.get(entity.role) != entity.get("at"):
 			return false
 		roles[entity.role] = true
 		var base: Dictionary = classes[entity["class"]]

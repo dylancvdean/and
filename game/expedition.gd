@@ -79,9 +79,7 @@ static func pack_layout(pack: Dictionary) -> Dictionary:
 	var scene := {"name":pack.scene.name,"rocks":pack.scene.rocks}
 	for role in Reach.TARGETS:
 		scene[role] = pack.scene.get(role)
-	for key in ["elevation","edges"]:
-		if pack.scene.has(key):
-			scene[key] = pack.scene[key]
+	scene.merge(Content.terrain(pack.scene))
 	var rooms := Content._rooms(pack)
 	var names: Array = pack.rooms.keys()
 	names.sort()
