@@ -58,6 +58,7 @@ func run():
 	assert(fight and "p2" not in fight.state.combat.order and "p3" in fight.state.combat.order)
 	assert(Campaign.valid(fight.state))
 	assert((await game.turn(fight.state,"p2","/op challenge","",-1)).is_empty())
+	await regroup_around_encounter(game,fight.state)
 	var regroup := await game.turn(remote.state,"host","everyone follow me","",-1)
 	assert(regroup and regroup.state.party.p2.site == "quay" and regroup.state.party.p2.following == "host")
 	assert(regroup.motions.any(func(track): return track.id == "p2" and track.site == "court"))
@@ -129,6 +130,20 @@ func check_recovery(result: Dictionary, source: String):
 	assert(roster.host.hp == 5 and roster.p3.hp == 5 and "Poisoned" not in roster.p3.conditions)
 	assert(roster.p2.hp == 1 and roster.p2.focus == 0 and "Poisoned" in roster.p2.conditions,
 		"%s affected the hero at Quay" % source)
+
+func regroup_around_encounter(game: Campaign, original: Dictionary):
+	var s := original.duplicate(true)
+	assert(Campaign.add_member(s,"p4","Available","Ranger",true))
+	s.party.p4.site = "court"
+	s.party.p4.at = 56
+	s.party.p2.at = 59
+	assert(Campaign.valid(s))
+	var regroup := await game.turn(s,"p2","/regroup","",-1)
+	assert(regroup and Campaign.valid(regroup.state),"Remote regroup moved a member still in initiative")
+	assert(regroup.state.party.host == s.party.host and regroup.state.party.p3 == s.party.p3)
+	assert(regroup.state.combat == s.combat)
+	assert(regroup.state.party.p4.following == "p2" and regroup.state.party.p4.at != 56)
+	assert("Left behind:" in regroup.state.journal.back())
 
 func terrain_follow(rng: RandomNumberGenerator) -> bool:
 	var scene := {"rocks":[],"elevation":[],"edges":[[56,57,"climb"],[57,58,"ledge"]]}

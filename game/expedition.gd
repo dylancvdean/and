@@ -327,11 +327,14 @@ static func party_orders(s: Dictionary, actor: String) -> Dictionary:
 			continue
 		if s.party[id].get("following",""):
 			orders["wait_" + id] = "/detach " + id
-		if id != actor and s.party[id].hp > 0:
+		if id != actor and s.party[id].hp > 0 and not held_by_encounter(s,id):
 			orders["follow_" + id] = "/regroup " + id
 	if orders.values().any(func(op): return op.begins_with("/regroup ")):
 		orders.regroup_party = "/regroup"
 	return orders
+
+static func held_by_encounter(s: Dictionary, id: String) -> bool:
+	return s.has("blocked_site") and s.party[id].site == s.blocked_site
 
 static func lead(s: Dictionary, old: String, next: String):
 	if s.party[next].following == old:
@@ -371,11 +374,14 @@ func group_action(s: Dictionary, actor: String, action: String) -> Dictionary:
 	var site: String = s.world.id
 	var ids: Array = [target] if target else s.party.keys()
 	ids.sort()
-	s.party[actor].following = ""
 	for id in ids:
 		if id == actor or not can_direct(s,actor,id) or s.party[id].hp <= 0:
 			continue
 		var pc: Dictionary = s.party[id]
+		if held_by_encounter(s,id):
+			report.left.append(pc.name)
+			continue
+		s.party[actor].following = ""
 		var route := World.known_route(s,pc.site,site)
 		for next in route:
 			var scene := World.scene_at(s,pc.site)
