@@ -243,7 +243,17 @@ static func intent(action: String) -> String:
 	var words := _predicate(action)
 	if words.is_empty() or (action.strip_edges().ends_with("?") and not action.strip_edges().to_lower().begins_with("i ")):
 		return ""
+	if _conditional(words):
+		return ""
 	return _verb_kind(words[0])
+
+static func _conditional(words: PackedStringArray) -> bool:
+	for i in words.size():
+		if words[i] in ["if","unless","when"]:
+			return true
+		if words[i] == "once" and Array(words.slice(i+1)).any(func(word): return word not in OBJECT_ADVERBS):
+			return true
+	return false
 
 static func _predicate(action: String) -> PackedStringArray:
 	var words := _words(action)

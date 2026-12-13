@@ -90,6 +90,21 @@ func run():
 	assert(rejected.is_empty(), "Attacks did not roll and record harm: " + ", ".join(rejected))
 	for row in actions:
 		_check_action(reach,row)
+	for row in [
+		["I only kill Iona Reed if she attacks me first","",""],
+		["I stab Iona Reed unless she surrenders","",""],
+		["I stab Iona Reed once she draws her sword","",""],
+		["When Iona Reed draws her sword, then I stab her","",""],
+		["I stab Iona Reed when she attacks","",""],
+		["I only stab Iona Reed once.","harmed","keeper"],
+		["I quickly stab Iona Reed with my sword.","harmed","keeper"],
+	]:
+		_check_action(reach,row)
+		var immediate: bool = not row[1].is_empty()
+		assert(await game.director.interpret(at_iona,row[0],"") == ("attempt" if immediate else "talk"), row[0])
+		if not immediate:
+			var discussed := await game.turn(at_iona,"host",row[0],"",-1)
+			assert(discussed and not "DC " in discussed.state.journal.back() and Chronicle.alive(discussed.state,"keeper"), row[0])
 	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
 	Chronicle.take_notes(reach)
 	assert(Residents.public_view(reach, "host").is_empty())
