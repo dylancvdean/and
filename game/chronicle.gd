@@ -377,6 +377,8 @@ static func excluded_residents(s: Dictionary, text: String) -> Array:
 static func _exclusion_length(words: PackedStringArray, index: int) -> int:
 	if words[index] in ["not","never","except","don't","cannot","can't"]:
 		return 1
+	if words[index] == "but" and index > 0 and words[index-1] in ["anyone","anybody","everyone","everybody","all","nobody","no one"]:
+		return 1
 	if index+1 < words.size() and ((words[index] == "other" and words[index+1] == "than") or (words[index] == "but" and words[index+1] == "not")):
 		return 2
 	return 0
@@ -415,6 +417,7 @@ static func clarification(s: Dictionary, action: String) -> Dictionary:
 	var options := []
 	var prior := ""
 	var unmatched := false
+	var excluded := excluded_residents(s,action)
 	for clause in clauses:
 		var parts := _predicate(clause)
 		if not parts:
@@ -439,6 +442,7 @@ static func clarification(s: Dictionary, action: String) -> Dictionary:
 		unmatched = unmatched or reference.has("unmatched")
 		if targets.is_empty() and reference.is_empty():
 			targets = present(s)
+		targets = targets.filter(func(id): return id not in excluded)
 		for id in targets.slice(0,3):
 			options.append({"op":op,"target":id})
 	if conditional or not alternatives or options.size() < 2:

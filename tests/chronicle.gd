@@ -176,6 +176,11 @@ func clarifications(game: Campaign, start: Dictionary):
 	var proof := start.duplicate(true)
 	assert(await Chronicle.propose(proof,"host",coordinated,"",null))
 	assert(proof.chronicle.facts.any(func(fact): return fact.kind == "harmed" and fact.target == "keeper"))
+	for request in ["I kill or knock out anyone but Iona Reed","I kill or knock out everyone but Iona Reed"]:
+		assert(Chronicle.excluded_residents(start,request) == ["keeper"],request)
+		assert(Chronicle.clarification(start,request).options == [{"op":"wait","target":""}],request)
+		var preserved := await game.turn(start,"host",request,"",-1)
+		assert(preserved and not preserved.state.has("clarifications") and Chronicle.alive(preserved.state,"keeper"),request)
 	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():
