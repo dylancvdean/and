@@ -273,7 +273,9 @@ static func snapshot(s, actor: String) -> Dictionary:
 			data.shared.append({"name":"Crystal shards × %d" % shards,"use":"","command":""})
 	var held: Array = s.inventory if s.world.id == "court" else s.world.places.court.away.inventory
 	if held:
-		data.shared.append({"name":"Tide pearl","use":"Fit pearl into gate","command":"/use gate open" if not s.open else ""})
+		var local_pearl: bool = s.world.id == "court"
+		data.shared.append({"name":"Tide pearl" if local_pearl else "Tide pearl (stored at %s)" % court.name,
+			"use":"Fit pearl into gate" if local_pearl else "","command":"/use gate open" if local_pearl and not s.open else ""})
 	if court.get("shore") == "carried":
 		data.shared.append({"name":"Tarred rope","use":"Rig tide winch","command":"/use winch rig" if not s.open else ""})
 	data.actions.append_array(Survey.actions(s,data.at))
