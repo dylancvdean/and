@@ -354,7 +354,6 @@ func request(action: String, target: String, tile: int, revision: int):
 		var next_actor := action.trim_prefix("/switch ").strip_edges()
 		if Campaign.can_direct(state,seats.peers[sender],next_actor) and state.party[next_actor].hp > 0:
 			var next := state.duplicate(true)
-			Campaign.clear_clarification(next,seat)
 			if not state.combat:
 				Campaign.lead(next,actor,next_actor)
 			if Campaign.valid(next) and store.write(next):
@@ -380,6 +379,7 @@ func request(action: String, target: String, tile: int, revision: int):
 		result = await game.turn(state,actor,action,target,tile,seat)
 	if not result:
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
+	actor = result.get("actor",actor)
 	var candidate: Dictionary = result.state
 	if candidate.turn > state.turn:
 		Campaign.clear_clarification(candidate,seat)

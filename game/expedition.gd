@@ -628,7 +628,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			var cleared := original.duplicate(true)
 			clear_clarification(cleared,seat)
 			return {"state":cleared,"path":[]}
-		if pending.actor != actor or pending.site != original.party[actor].site or parts.size() != 3:
+		actor = pending.actor
+		if not can_direct(original,seat,actor) or pending.site != original.party[actor].site or parts.size() != 3:
 			return {}
 		if mode == "/clarify_pick":
 			if not parts[2].is_valid_int() or int(parts[2]) not in range(pending.options.size()):
@@ -661,6 +662,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		return {"state":next,"path":[]}
 	if result:
 		clear_clarification(result.state,seat)
+		result.actor = actor
 		result.origin = local.world.id
 		if local.has("chronicle"):
 			settle(result.state,Chronicle.digest(local),actor)

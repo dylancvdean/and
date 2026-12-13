@@ -104,6 +104,16 @@ func clarifications(game: Campaign, start: Dictionary):
 	model.proposal = {"choice":"Wait — do not act now"}
 	var interpreted := await live.turn(proposed.state,"host","/clarify_reply %s Not yet" % live_token,"",-1)
 	assert(interpreted and interpreted.state.turn == start.turn + 1 and "You wait" in interpreted.state.journal.back())
+	var company := start.duplicate(true)
+	assert(Campaign.add_member(company,"p2","Cora","Guardian",true))
+	var companion := await game.turn(company,"p2",cases[0][0],"",-1,"host")
+	assert(companion and store.write(companion.state))
+	var resumed: Dictionary = store.read()
+	assert(Campaign.upgrade(resumed) and resumed.clarifications.host.actor == "p2")
+	var answer: String = "/clarify_pick %s 1" % resumed.clarifications.host.id
+	assert(not await game.turn(resumed,"p2",answer,"",-1,"p2"))
+	var from_hero := await game.turn(resumed,"host",answer,"",-1,"host")
+	assert(from_hero and from_hero.actor == "p2" and from_hero.state.journal.back().begins_with("Cora: Wait"))
 	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():
