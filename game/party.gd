@@ -589,7 +589,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 			if member.hp <= 0:
 				s.combat.remaining = 0
 				_advance(s, rng, log)
-				return {"path":[int(member.at)], "outcome":" ".join(log)}
+				return {"path":[int(member.at)], "outcome":" ".join(log), "ended_turn":true}
 	if s.combat:
 		s.combat.remaining = int(s.combat.remaining) - cost
 	if jump_plan:
@@ -618,7 +618,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 			log.append("%s falls (%dd6, %d damage)." % [member.name,dice,damage])
 			if s.combat and member.hp <= 0:
 				_advance(s,rng,log)
-				return {"path":completed,"outcome":" ".join(log)}
+				return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
 	if jump_plan:
 		log.append("%s jumps to hex %d." % [member.name,tile])
 	if not s.combat:
@@ -809,7 +809,11 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			return "The party retreats." if s.has("story") else "The party escapes into the mist."
 		"advance":
 			var step := move(s,actor,_approach(s,actor),rng)
-			if not s.combat.is_empty():
+			if step.get("ended_turn",false):
+				return step.outcome
+			if step:
+				if step.outcome:
+					log.append(step.outcome)
 				log.append("%s advances to tile %d." % [member.name,step.path.back()])
 		"disengage":
 			if "Disengaged" not in member.conditions:
