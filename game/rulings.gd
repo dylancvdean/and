@@ -3,8 +3,91 @@ extends RefCounted
 const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
 const Grid = preload("res://game/board.gd")
+const Chronicle = preload("res://game/chronicle.gd")
 
 const Rules = preload("res://rules/fifth.gd")
+const RESIDENT_ACTIONS = {"kill":["Kill","killed"],"harm":["Attack","harmed"],"knock_out":["Knock out","harmed"],"aid":["Aid","aided"]}
+
+static func clarification_actions(s: Dictionary, actor: String) -> Array:
+	var actions := []
+	if s.party[actor].hp <= 0 or (s.combat and Party.current(s) != actor):
+		return actions
+	if not s.combat:
+		actions.append({"op":"wait","target":"","label":"Wait — do not act now"})
+		for id in Chronicle.present(s):
+			for op in RESIDENT_ACTIONS:
+				actions.append({"op":op,"target":id,"label":"%s %s" % [RESIDENT_ACTIONS[op][0],s.residents[id].name]})
+	for op in Party.actions(s,actor):
+		if op == "challenge" and s.has("blocked_site"):
+			continue
+		var focus := Party.focus(s) if s.combat else ""
+		var label: String = op.replace("_"," ").capitalize()
+		if focus and op in ["attack","advance","push","shove","mark"] + Party.OFFENSIVE_SPELLS:
+			label += " · " + str(s.combat.name)
+		actions.append({"op":op,"target":focus,"label":label})
+	for op in ["jump","climb"]:
+		var destinations := Party.jump_options(s,actor).keys() if op == "jump" else Party.climb_options(s,actor)
+		for tile in destinations:
+			actions.append({"op":op,"target":str(tile),"label":"%s to hex %d" % [op.capitalize(),tile]})
+	return actions
+
+static func clarification_option(proposal, legal: Array) -> Dictionary:
+	if not proposal is Dictionary or not proposal.get("op") is String or not proposal.get("target") is String:
+		return {}
+	for option in legal:
+		if option.op == proposal.op and option.target == proposal.target:
+			return option
+	return {}
+
+static func clarification(proposal, legal: Array) -> Dictionary:
+	if not proposal is Dictionary or not Reach.text_ok(proposal.get("question"),240) or not proposal.get("options") is Array:
+		return {}
+	var options := []
+	for proposed in proposal.options:
+		var option := clarification_option(proposed,legal)
+		if option and option not in options:
+			options.append(option)
+		if options.size() == 4:
+			break
+	return {"question":proposal.question,"options":options} if options.size() >= 2 else {}
+
+static func clarification_reply(s: Dictionary, text: String, options: Array) -> Dictionary:
+	var reply := text.to_lower().strip_edges().rstrip(".!?").strip_edges()
+	for prefix in ["can i go with ","can we go with ","i'll go with ","i choose "]:
+		if reply.begins_with(prefix):
+			reply = reply.trim_prefix(prefix)
+			break
+	var rejected := Chronicle.rejected_reference(reply)
+	var matches := matching_options(s,rejected if rejected else reply,options)
+	if rejected:
+		return {"remaining":options.filter(func(option): return option not in matches)}
+	return {"chosen":matches[0]} if matches.size() == 1 else {}
+
+static func matching_options(s: Dictionary, reply: String, options: Array) -> Array:
+	var ordinal := reply.trim_prefix("option ").trim_prefix("the ").trim_suffix(" one")
+	var index := ["first","second","third","fourth"].find(ordinal)
+	if ordinal.is_valid_int():
+		index = int(ordinal) - 1
+	if index in range(options.size()):
+		return [options[index]]
+	for option in options:
+		if reply == option.label.to_lower() or (option.op == "wait" and reply in ["wait","do nothing"]):
+			return [option]
+	var target := Chronicle.clarification_reference(s,reply)
+	return options.filter(func(option): return option.op in RESIDENT_ACTIONS and option.target == target) if target else []
+
+static func clarified_resident(s: Dictionary, actor: String, option: Dictionary, adjustment: int, rng) -> String:
+	var action := str(option.label)
+	var kind: String = RESIDENT_ACTIONS[option.op][1]
+	var intent: String = ("kill" if kind == "killed" else "stab" if kind == "harmed" else "aid") + " " + s.residents[option.target].name
+	var verdict := Chronicle.check(s,actor,intent,{"kind":kind,"target":option.target})
+	if verdict.has("error"):
+		return ""
+	var decision := await adjudicate(s,actor,action,null,adjustment,rng)
+	if not decision.success:
+		return decision.text
+	var fact := Chronicle.commit(s,actor,verdict,"engine")
+	return decision.text + (" " + fact if fact else "")
 
 static func _infer_risk(action: String) -> String:
 	var low := action.to_lower()

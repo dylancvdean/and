@@ -181,6 +181,8 @@ static func valid(s, migrating := false) -> bool:
 	for key in s.claims:
 		if key not in s.party or s.party[key].ai or not Reach.text_ok(s.claims[key],64):
 			return false
+	if not clarifications_valid(s):
+		return false
 	for key in s.party:
 		var pc: Dictionary = s.party[key]
 		if not pc.get("site") is String or not pc.get("following") is String or pc.following == key:
@@ -586,15 +588,142 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 			return {"state":s,"path":moved.path,"motions":formation.motions}
 	return {}
 
-func turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
+static func clarifications_valid(s: Dictionary) -> bool:
+	var pending = s.get("clarifications",{})
+	if not pending is Dictionary or pending.size() > s.claims.size():
+		return false
+	for seat in pending:
+		var item = pending[seat]
+		if seat not in s.claims or not item is Dictionary or item.size() != 6:
+			return false
+		if not item.get("id") is String or item.id.length() != 32 or not item.id.is_valid_hex_number(false):
+			return false
+		if not item.get("actor") in s.party or not item.get("site") in s.world.places or not Reach.text_ok(item.get("question"),240):
+			return false
+		if not item.get("options") is Array or item.options.size() not in [0,2,3,4] or not item.get("request") is String or not Reach.text_ok(item.request,500):
+			return false
+		for option in item.options:
+			if not option is Dictionary or option.size() != 3 or not Reach.text_ok(option.get("op"),40) or not option.get("target") is String or option.target.length() > 80 or not Reach.text_ok(option.get("label"),160):
+				return false
+	return true
+
+static func clear_clarification(s: Dictionary, seat: String):
+	if s.has("clarifications"):
+		s.clarifications.erase(seat)
+		if s.clarifications.is_empty():
+			s.erase("clarifications")
+
+func turn(original: Dictionary, actor: String, action: String, target: String, tile: int, seat := "") -> Dictionary:
+	if seat.is_empty():
+		seat = actor
+	var pending: Dictionary = original.get("clarifications",{}).get(seat,{})
+	var parts := action.split(" ",false,2)
+	var mode := parts[0] if parts else ""
+	var chosen := {}
+	var replying := false
+	if tile == -1 and mode in ["/clarify_pick","/clarify_reply","/clarify_cancel"]:
+		if pending.is_empty() or parts.size() < 2 or parts[1] != pending.id:
+			return {}
+		if mode == "/clarify_cancel" or (mode == "/clarify_reply" and parts.size() == 3 and parts[2].strip_edges().to_lower().rstrip(".!") == "cancel"):
+			var cleared := original.duplicate(true)
+			clear_clarification(cleared,seat)
+			return {"state":cleared,"path":[]}
+		actor = pending.actor
+		if not can_direct(original,seat,actor) or pending.site != original.party[actor].site or parts.size() != 3:
+			return {}
+		if mode == "/clarify_pick":
+			if not parts[2].is_valid_int() or int(parts[2]) not in range(pending.options.size()):
+				return {}
+			chosen = pending.options[int(parts[2])]
+		else:
+			action = parts[2].strip_edges()
+			if not Reach.text_ok(action,450) or action.begins_with("/"):
+				return {}
+			replying = true
 	var local := scope(original,actor)
-	var result := await _turn(local,actor,action,target,tile)
+	var result: Dictionary
+	if replying:
+		result = await resolve_reply(local,actor,action,target,pending)
+		if result.is_empty():
+			return {"state":original.duplicate(true),"path":[]}
+	elif chosen:
+		result = await resolve_clarification(local,actor,chosen)
+	else:
+		result = await _turn(local,actor,action,target,tile)
+	if result.has("clarification"):
+		if seat not in original.claims:
+			return {}
+		var next := original.duplicate(true)
+		if not next.has("clarifications"):
+			next.clarifications = {}
+		var item: Dictionary = result.clarification
+		item.merge({"id":Crypto.new().generate_random_bytes(16).hex_encode(),"actor":actor,"site":local.world.id,"request":result.get("request",action)})
+		next.clarifications[seat] = item
+		return {"state":next,"path":[]}
 	if result:
+		if not result.get("keep_clarification",false):
+			clear_clarification(result.state,seat)
+		result.actor = actor
 		result.origin = local.world.id
 		if local.has("chronicle"):
 			settle(result.state,Chronicle.digest(local),actor)
 		resume_encounter(result.state,original)
 	return result
+
+func resolve_reply(s: Dictionary, actor: String, text: String, target: String, pending: Dictionary) -> Dictionary:
+	var options: Array = pending.options
+	var reference := Rulings.clarification_reply(s,text,options)
+	if reference.has("remaining"):
+		if reference.remaining == options:
+			return {}
+		var legal := Rulings.clarification_actions(s,actor)
+		var remaining: Array = reference.remaining.filter(func(option): return option in legal)
+		if remaining.size() == 1:
+			return await resolve_clarification(s,actor,remaining[0])
+		var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
+		return {"clarification":{"question":question,"options":remaining},"request":pending.request}
+	if reference.has("chosen"):
+		return await resolve_clarification(s,actor,reference.chosen)
+	var reply := text.to_lower().strip_edges().rstrip(".!?")
+	if reply in ["wait","ready","hold","do nothing","nothing","pass"]:
+		var legal := Rulings.clarification_actions(s,actor)
+		var op := "pass" if s.combat else "wait"
+		for option in legal:
+			if option.op == op:
+				return await resolve_clarification(s,actor,option)
+		return {}
+	var context := {"question":pending.question,"original_request":pending.request,
+		"options":options.map(func(option): return option.label)}
+	var result := await _turn(s,actor,text,target,-1,context)
+	if result.has("choice"):
+		for option in options:
+			if option.label == result.choice:
+				return await resolve_clarification(s,actor,option)
+		return {}
+	if result:
+		return result
+	for prefix in ["i meant to target ","i meant ","i mean ","at "]:
+		if reply.begins_with(prefix):
+			var matches := Rulings.matching_options(s,reply.trim_prefix(prefix),options)
+			if matches.size() == 1:
+				return await resolve_clarification(s,actor,matches[0])
+			break
+	return {}
+
+func resolve_clarification(s: Dictionary, actor: String, chosen: Dictionary) -> Dictionary:
+	var legal := Rulings.clarification_actions(s,actor)
+	if Rulings.clarification_option(chosen,legal) != chosen:
+		return {}
+	if chosen.op in ["jump","climb"]:
+		return await _turn(s,actor,"/" + chosen.op,"",int(chosen.target))
+	if chosen.op not in Rulings.RESIDENT_ACTIONS and chosen.op != "wait":
+		return await _turn(s,actor,"/op " + chosen.op,"",-1)
+	var copy := s.duplicate(true)
+	copy.party[actor].runup = 0
+	var outcome := "You wait without taking the proposed action." if chosen.op == "wait" else await Rulings.clarified_resident(copy,actor,chosen,PRESETS[copy.difficulty],rng)
+	if outcome and push_entry(copy,"%s: %s\nTable: %s" % [copy.party[actor].name,chosen.label,outcome]):
+		return {"state":copy,"path":[]}
+	return {}
 
 static func resume_encounter(s: Dictionary, original: Dictionary):
 	if s.has("blocked_site"):
@@ -610,7 +739,7 @@ static func settle(s: Dictionary, before: Dictionary, actor: String) -> void:
 		s.journal[-1] = s.journal.back() + "\nTable: " + notes
 	Chronicle.advance(s)
 
-func _turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
+func _turn(original: Dictionary, actor: String, action: String, target: String, tile: int, context := {}) -> Dictionary:
 	var s := original.duplicate(true)
 	if s.has("chronicle"):
 		s.combat_exits = World.public_view(s).exits.values()
@@ -618,12 +747,16 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var outcome := ""
 	var prose := ""
 	var motion := ""
+	var keep_clarification := false
 	var group := {"motions":[],"left":[]}
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
+	var ambiguity := {}
+	if tile == -1 and not s.combat and not action.begins_with("/") and not action.to_lower().begins_with("dm:"):
+		ambiguity = Chronicle.clarification(s,action)
 	if tile == -1 and action.begins_with("/"):
 		s.party[actor].runup = 0
-	if tile == -1 and not s.combat and not action.begins_with("/"):
+	if tile == -1 and not s.combat and not action.begins_with("/") and ambiguity.is_empty():
 		var interaction := Objects.intent(s,action)
 		if interaction:
 			return await use_object(s,actor,interaction,action)
@@ -697,7 +830,24 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 					tools.walk_to_pearl = s.scene.relic
 			choices.append_array(tools.keys())
 		var present: bool = not s.combat and s.at == s.scene.keeper
-		var op: String = await director.interpret(s,action,target,choices,orders)
+		var legal := Rulings.clarification_actions(s,actor) if director.models or ambiguity else []
+		if ambiguity.get("unmatched",false):
+			var candidates: Array = ambiguity.options.map(func(option): return option.target)
+			legal = legal.filter(func(option): return option.op not in Rulings.RESIDENT_ACTIONS or option.target in candidates)
+		var excluded := Chronicle.excluded_residents(s,action)
+		if excluded:
+			legal = legal.filter(func(option): return option.op not in Rulings.RESIDENT_ACTIONS or option.target not in excluded)
+		var op = await director.interpret(s,action,target,choices,orders,legal,context)
+		if op is Dictionary:
+			if op.has("choice"):
+				return op
+			return {"clarification":op}
+		if ambiguity:
+			var clarification := Rulings.clarification(ambiguity,legal)
+			if clarification:
+				return {"clarification":clarification}
+		if context and op == "":
+			return {}
 		if op in ["jump","climb"]:
 			var options: Array = public.jumps.keys() if op == "jump" else public.climbs
 			var dest := Director.traversal_target(s.scene,s.at,action,options)
@@ -707,8 +857,12 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		s.party[actor].runup = 0
 		if director.models and present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
 			op = "attempt"
+		keep_clarification = not context.is_empty() and op in ["talk","ask"]
 		if present and public.npcs and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
-			return await converse(s,actor,public.npcs[0].id,action)
+			var reply := await converse(s,actor,public.npcs[0].id,action)
+			if reply and keep_clarification:
+				reply.keep_clarification = true
+			return reply
 		var success := true
 		if op in interactions:
 			return await use_object(s,actor,interactions[op],action)
@@ -758,7 +912,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
 	if not push_entry(s,entry):
 		return {}
-	return {"state":s,"path":path,"motion":motion,"motions":group.get("motions",[])}
+	return {"state":s,"path":path,"motion":motion,"motions":group.get("motions",[]),"keep_clarification":keep_clarification}
 
 func converse(s: Dictionary, actor: String, id: String, action: String) -> Dictionary:
 	var reply := await Residents.talk(s,actor,id,action,director.models)

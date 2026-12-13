@@ -14,8 +14,16 @@ const Grid = Campaign.Grid
 
 class Liar:
 	var target := ""
+	var kind := "killed"
 	func structured(_prompt):
-		return {"kind":"killed","target":target}
+		return {"kind":kind,"target":target}
+
+class Clarifier:
+	var proposal: Dictionary
+	var prompt := ""
+	func structured(text: String):
+		prompt = text
+		return proposal
 
 func _initialize():
 	run.call_deferred()
@@ -30,6 +38,169 @@ func travel(game, s: Dictionary, dest: String) -> Dictionary:
 	var moved = await game.turn(walked.state, "host", "/travel " + dest, "", -1)
 	assert(moved and Campaign.valid(moved.state) and moved.state.world.id == dest)
 	return moved.state
+
+func clarifications(game: Campaign, start: Dictionary):
+	var cases := [
+		["I kill Iona Reed unless I get a signal",["kill","wait"]],
+		["I kill Iona Reed and flee, but only if she attacks first",["kill","wait"]],
+		["I kill the Iona Reed look-alike",["kill","wait"]],
+		["I kill the gate keeper impersonator",["kill","wait"]],
+		["I kill Iona Reed or knock her out, whichever is easier",["kill","knock_out"]],
+		["I kill Iona Reed or do nothing",["kill","wait"]],
+		["I attack",["harm","wait"]],
+	]
+	for row in cases:
+		var result := await game.turn(start,"host",row[0],"",-1)
+		assert(result and result.state.turn == start.turn and result.state.journal == start.journal, row[0])
+		var pending: Dictionary = result.state.clarifications.host
+		assert(pending.options.map(func(option): return option.op) == row[1] and Campaign.valid(result.state), row[0])
+		assert(Chronicle.alive(result.state,"keeper"))
+	var asked := await game.turn(start,"host",cases[4][0],"",-1)
+	var store := Store.new("clarification_test")
+	assert(store.write(asked.state))
+	var loaded: Dictionary = store.read()
+	assert(Campaign.upgrade(loaded) and loaded.clarifications == asked.state.clarifications)
+	var token: String = loaded.clarifications.host.id
+	var pick := "/clarify_pick %s 1" % token
+	var answered := {}
+	for seed in 40:
+		game.rng.seed = seed
+		var selected := await game.turn(loaded,"host",pick,"",-1)
+		assert(selected and selected.state.turn == start.turn + 1 and not selected.state.has("clarifications"))
+		if selected.state.chronicle.facts.any(func(f): return f.kind == "harmed" and f.target == "keeper"):
+			answered = selected.state
+			break
+	assert(answered and Chronicle.alive(answered,"keeper") and "Knock out Iona Reed" in answered.journal.back())
+	var replied := await game.turn(loaded,"host","/clarify_reply %s I bandage Iona Reed" % token,"",-1)
+	assert(replied and "DC " in replied.state.journal.back() and replied.state.turn == start.turn + 1 and not replied.state.has("clarifications"))
+	for answer in ["second","option 2","The second one?","Can I go with option 2?"]:
+		var selected := await game.turn(loaded,"host","/clarify_reply %s %s" % [token,answer],"",-1)
+		assert(selected and "Knock out Iona Reed" in selected.state.journal.back() and not selected.state.has("clarifications"),answer)
+	var knockout := await game.turn(loaded,"host","/clarify_reply %s knock her out" % token,"",-1)
+	assert(knockout and "knock her out" in knockout.state.journal.back() and "DC " in knockout.state.journal.back())
+	var missing := await game.turn(start,"host","I attack","",-1)
+	var reply_prefix: String = "/clarify_reply %s " % missing.state.clarifications.host.id
+	var question := "What does the pearl do?"
+	var ordinary := await game.turn(start,"host",question,"",-1)
+	var side_question := await game.turn(missing.state,"host",reply_prefix + question,"",-1)
+	assert(side_question and side_question.state.turn == start.turn + 1 and side_question.state.journal == ordinary.state.journal)
+	assert(side_question.state.residents.keeper.contacts.host.ask == question)
+	assert(side_question.state.clarifications == missing.state.clarifications)
+	assert(await game.turn(side_question.state,"host",reply_prefix + "The second one?","",-1))
+	var named := await game.turn(missing.state,"host",reply_prefix + "Iona Reed","",-1)
+	assert(named and "Attack Iona Reed" in named.state.journal.back() and "DC " in named.state.journal.back())
+	var specified := await game.turn(missing.state,"host",reply_prefix + "I mean the keeper","",-1)
+	assert(specified and "Attack Iona Reed" in specified.state.journal.back())
+	var unresolved := await game.turn(missing.state,"host",reply_prefix + "I'm not sure?","",-1)
+	assert(unresolved.state == missing.state and unresolved.state.turn == start.turn)
+	var not_iona := await game.turn(missing.state,"host",reply_prefix + "Not Iona Reed","",-1)
+	assert(not_iona and "You wait" in not_iona.state.journal.back() and not not_iona.state.has("clarifications"))
+	assert(not_iona.state.chronicle.facts == start.chronicle.facts)
+	var neither := await game.turn(loaded,"host","/clarify_reply %s Not Iona Reed" % token,"",-1)
+	assert(neither and neither.state.turn == start.turn and neither.state.clarifications.host.options.is_empty())
+	assert(Campaign.valid(neither.state))
+	var replacement_prefix: String = "/clarify_reply %s " % neither.state.clarifications.host.id
+	for action in ["Wait","Ready","Cancel"]:
+		var replacement := await game.turn(neither.state,"host",replacement_prefix + action,"",-1)
+		assert(replacement and not replacement.state.has("clarifications"),action)
+		assert(replacement.state.turn == start.turn + (0 if action == "Cancel" else 1),action)
+	var risk_preserved := false
+	for seed in 40:
+		game.rng.seed = seed
+		var kicked := await game.turn(missing.state,"host",reply_prefix + "I kick Iona Reed","",-1)
+		assert(kicked and "I kick Iona Reed" in kicked.state.journal.back() and not kicked.state.has("clarifications"))
+		if "mishap damage" in kicked.state.journal.back() and not "Natural 1" in kicked.state.journal.back():
+			risk_preserved = true
+			break
+	assert(risk_preserved,"A kick must retain its injury risk on a noncritical failure")
+	var cancelled := await game.turn(loaded,"host","/clarify_cancel " + token,"",-1)
+	assert(cancelled.state.turn == start.turn and not cancelled.state.has("clarifications"))
+	var replaced := await game.turn(loaded,"host",cases[0][0],"",-1)
+	assert(replaced.state.clarifications.size() == 1 and replaced.state.clarifications.host.id != token)
+	assert(not await game.turn(replaced.state,"host",pick,"",-1))
+	var dead := loaded.duplicate(true)
+	assert(Chronicle.commit(dead,"host",{"kind":"killed","target":"keeper"},"engine"))
+	assert(not await game.turn(dead,"host",pick,"",-1))
+	var model := Clarifier.new()
+	model.proposal = {"question":"What is your approach?","options":[
+		{"op":"kill","target":"keeper"},{"op":"aid","target":"pilot"},{"op":"wait","target":""},
+		{"op":"open","target":"invented"},{"op":"kill","target":"keeper"}]}
+	var live := Campaign.new(model)
+	var proposed := await live.turn(start,"host","I have a plan","",-1)
+	assert(proposed and proposed.state.turn == start.turn)
+	assert(proposed.state.clarifications.host.options.map(func(option): return option.op) == ["kill","wait"])
+	var live_token: String = proposed.state.clarifications.host.id
+	model.proposal.options = [{"op":"wait","target":""},{"op":"kill","target":"invented"}]
+	var fallback = await live.director.interpret(start,"I'll explain","",[],{},Campaign.Rulings.clarification_actions(start,"host"))
+	assert(fallback == "talk")
+	model.proposal.options.append({"op":"aid","target":"keeper"})
+	var followup := await live.turn(proposed.state,"host","/clarify_reply %s I want to help" % live_token,"",-1)
+	assert(followup and followup.state.turn == start.turn and "What is your approach?" in model.prompt and "I want to help" in model.prompt and "I have a plan" in model.prompt)
+	model.proposal = {"choice":"Wait — do not act now"}
+	var interpreted := await live.turn(proposed.state,"host","/clarify_reply %s Not yet" % live_token,"",-1)
+	assert(interpreted and interpreted.state == proposed.state)
+	var accepted := await live.turn(proposed.state,"host","/clarify_reply %s I'll hold back" % live_token,"",-1)
+	assert(accepted and accepted.state.turn == start.turn + 1 and "You wait" in accepted.state.journal.back())
+	model.proposal = {"question":"What will you do?","options":[
+		{"op":"kill","target":"keeper"},{"op":"aid","target":"keeper"},{"op":"wait","target":""}]}
+	var three := await live.turn(start,"host","I'm deciding what to do","",-1)
+	var three_token: String = three.state.clarifications.host.id
+	for rejection in ["Not the second one","Not option 2","Not 2","Not Aid Iona Reed"]:
+		var narrowed := await live.turn(three.state,"host","/clarify_reply %s %s" % [three_token,rejection],"",-1)
+		assert(narrowed and narrowed.state.turn == start.turn and narrowed.state.clarifications.host.id != three_token,rejection)
+		assert(narrowed.state.clarifications.host.options.map(func(option): return option.op) == ["kill","wait"],rejection)
+		assert(narrowed.state.clarifications.host.request == three.state.clarifications.host.request,rejection)
+	var company := start.duplicate(true)
+	assert(Campaign.add_member(company,"p2","Cora","Guardian",true))
+	var companion := await game.turn(company,"p2",cases[0][0],"",-1,"host")
+	assert(companion and store.write(companion.state))
+	var resumed: Dictionary = store.read()
+	assert(Campaign.upgrade(resumed) and resumed.clarifications.host.actor == "p2")
+	var answer: String = "/clarify_pick %s 1" % resumed.clarifications.host.id
+	assert(not await game.turn(resumed,"p2",answer,"",-1,"p2"))
+	var from_hero := await game.turn(resumed,"host",answer,"",-1,"host")
+	assert(from_hero and from_hero.actor == "p2" and from_hero.state.journal.back().begins_with("Cora: Wait"))
+	company.party.p2.at = 56
+	Party._begin(company,game.rng,PackedStringArray())
+	company.combat.initiative.host = 20
+	company.combat.initiative.p2 = 19
+	for foe in Party.foes(company):
+		company.combat.initiative[foe.id] = 5
+	company.combat.order = Party._order(company.combat.initiative)
+	company.combat.index = 0
+	assert(Campaign.valid(company) and Party.current(company) == "host")
+	var focus := Party.focus(company)
+	model.proposal = {"question":"What will you do?","options":[{"op":"guard","target":focus},{"op":"flee","target":focus}]}
+	var combat_question := await live.turn(company,"host","I need a moment","",-1)
+	var combat_token: String = combat_question.state.clarifications.host.id
+	var guarded := await live.turn(combat_question.state,"host","/clarify_pick %s 0" % combat_token,"",-1)
+	assert("host" in guarded.state.combat.guards and Party.current(guarded.state) == "p2")
+	for response in ["Do nothing","nothing","pass","wait","hold"]:
+		var passed := await live.turn(combat_question.state,"host","/clarify_reply %s %s" % [combat_token,response],"",-1)
+		assert(passed and passed.state.turn == company.turn + 1 and not passed.state.has("clarifications"),response)
+		assert(Party.current(passed.state) == "p2" and passed.state.combat.guards.is_empty() and Campaign.valid(passed.state),response)
+	var bystander := "I stab the bandit beside Iona Reed"
+	var tried := await game.turn(start,"host",bystander,"",-1)
+	assert(tried and tried.state.turn == start.turn + 1 and bystander in tried.state.journal.back())
+	assert("DC " in tried.state.journal.back() and not tried.state.has("clarifications"))
+	assert(tried.state.chronicle.facts == start.chronicle.facts)
+	var choices := Chronicle.clarification(start,bystander)
+	assert(choices.unmatched and choices.options == [{"op":"wait","target":""}])
+	var liar := Liar.new()
+	liar.target = "Iona Reed"
+	liar.kind = "harmed"
+	assert(await Chronicle.propose(start,"host",bystander,"Iona Reed falls.",liar) == "")
+	var coordinated := "attack the keeper but tell Iona Reed to surrender"
+	assert(Chronicle.excluded_residents(start,coordinated).is_empty())
+	var proof := start.duplicate(true)
+	assert(await Chronicle.propose(proof,"host",coordinated,"",null))
+	assert(proof.chronicle.facts.any(func(fact): return fact.kind == "harmed" and fact.target == "keeper"))
+	for request in ["I kill or knock out anyone but Iona Reed","I kill or knock out everyone but Iona Reed"]:
+		assert(Chronicle.excluded_residents(start,request) == ["keeper"],request)
+		assert(Chronicle.clarification(start,request).options == [{"op":"wait","target":""}],request)
+		var preserved := await game.turn(start,"host",request,"",-1)
+		assert(preserved and not preserved.state.has("clarifications") and Chronicle.alive(preserved.state,"keeper"),request)
+	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():
 	var game := Campaign.new(null)
@@ -65,6 +236,14 @@ func run():
 		["I stab Iona Reed quickly.","harmed","keeper"],
 		["Please, I very suddenly try to quietly stab Reed twice","harmed","keeper"],
 		["I helpfully bandage Iona twice","aided","keeper"],
+		["I bandage my friend Iona Reed","aided","keeper"],
+		["I bandage poor old Iona Reed","aided","keeper"],
+		["I bandage my friend Iona Reed look-alike","",""],
+		["I kill anyone except Iona Reed","killed",""],
+		["I kill anyone other than Iona Reed","killed",""],
+		["I kill anyone but Iona Reed","",""],
+		["I kill not Iona Reed","killed",""],
+		["attack the keeper but tell Iona Reed to surrender","harmed","keeper"],
 		["I stab the bandit beside Iona Reed","harmed",""],
 		["I kill the bandit beside Iona Reed","killed",""],
 		["I stab the bandit guarding Iona Reed","harmed",""],
@@ -84,6 +263,7 @@ func run():
 	var away := reach.duplicate(true)
 	away.at = 56
 	away.party.host.at = away.at
+	await clarifications(game,at_iona)
 	var rejected := PackedStringArray()
 	for row in actions.slice(0,3):
 		var harmed := {}
@@ -132,7 +312,7 @@ func run():
 		assert(await game.director.interpret(at_iona,row[0],"") == ("attempt" if immediate else "talk"), row[0])
 		if not immediate:
 			var discussed := await game.turn(at_iona,"host",row[0],"",-1)
-			assert(discussed and not "DC " in discussed.state.journal.back() and Chronicle.alive(discussed.state,"keeper"), row[0])
+			assert(discussed and discussed.state.turn == at_iona.turn and discussed.state.has("clarifications") and Chronicle.alive(discussed.state,"keeper"), row[0])
 			assert(await game.director.interpret(away,row[0],"") == "ask", row[0])
 	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
 	Chronicle.take_notes(reach)
