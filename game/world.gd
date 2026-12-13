@@ -292,7 +292,26 @@ static func register_site(s: Dictionary, from_id: String, spec: Dictionary, entr
 			host_scene.rocks.erase(int(new_exits[new_id]))
 	return new_id
 
+static func _cellar_name(s: Dictionary) -> String:
+	return s.scene.name.left(41).strip_edges() + " Cellar"
+
+static func _cellar_reference(s: Dictionary, query: String) -> bool:
+	var local_name := " ".join(Architect._words(_cellar_name(s)))
+	var full_name := " ".join(Architect._words(s.scene.name)) + " cellar"
+	return query in ["cellar","cellar door","cellar trapdoor","basement",local_name,local_name.trim_prefix("the "),
+		full_name,full_name.trim_prefix("the ")]
+
 static func entry_options(s: Dictionary, query: String) -> Array:
+	var cellar := _cellar_reference(s,query)
+	if s.has("story") and cellar:
+		var anchors: Dictionary = s.world.get("entrance_tiles",{}).get(s.world.id,{})
+		for feature in s.world.places[s.world.id].get("features",[]):
+			if feature.kind != "cellar_door":
+				continue
+			for id in anchors:
+				if anchors[id] == feature.at:
+					return [{"op":"enter","target":id,"label":"Enter " + _name(s.world,id)}]
+			return [{"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"}]
 	if query in ["cellar door","cellar trapdoor","basement"]:
 		query = "cellar"
 	var options := []
@@ -359,8 +378,7 @@ static func create_entrance(s: Dictionary, target: String, at: int) -> Dictionar
 	var hatch := target.begins_with("hatch_")
 	if hatch and not entrance_feature(s,at).get("used",false):
 		return {}
-	var subject := "cellar" if hatch else target.trim_prefix("new:")
-	var name := "%s %s" % [s.scene.name.left(47-subject.length()).strip_edges(),subject.capitalize()] if hatch else subject.capitalize()
+	var name := _cellar_name(s) if hatch else target.trim_prefix("new:").capitalize()
 	var spec := {"name":name,"description":"Cool air drifts through the stone passage beyond the entrance.",
 		"npc":"The caretaker","role":"Caretaker","goal":"Keep this place safe for those who shelter here."}
 	var id := register_site(s,s.world.id,spec,at,true)

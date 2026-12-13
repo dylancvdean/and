@@ -42,12 +42,19 @@ func run():
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
 	s.party.p3.following = ""
 	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
+	var named := "enter " + s.scene.name + " Cellar"
+	var locked := Campaign.World.entry_options(s,Director.entry_query(named))
+	assert(not hatch.used and locked.size() == 1 and locked[0].target == "hatch_" + str(hatch.at))
 	Quests.on_site(s,"fallen",s.party.host)
+	var via_name := await game.turn(s,"host",named,"",-1)
+	assert(via_name and Quests.has_evidence(via_name.state) and via_name.state.world.places.court.features.any(
+		func(f): return f.at == hatch.at and f.used))
 	for provider in [null,Model.new()]:
 		var tried := await Campaign.new(provider).turn(s,"host","I enter the cellar","",-1)
 		assert(tried)
 		var entered: Dictionary = tried.state
 		var cellar: String = entered.world.id
+		assert(cellar == via_name.state.world.id)
 		assert(cellar.begins_with("dyn_") and entered.party.host.site == cellar and entered.scene.name.ends_with("Cellar"))
 		assert(entered.party.p2.site == cellar and entered.party.p3.site == "court")
 		var view := Campaign.snapshot(entered,"host")
@@ -62,6 +69,8 @@ func run():
 		assert(back and back.state.world.id == "court" and back.state.party.host.at == hatch.at and Campaign.valid(back.state))
 		var again := await game.turn(back.state,"host","I climb down into the cellar","",-1)
 		assert(again and again.state.world.id == cellar and again.state.world.places.size() == 2)
+		var named_again := await game.turn(back.state,"host",named,"",-1)
+		assert(named_again and named_again.state.world.id == cellar and named_again.state.world.places.size() == 2)
 	var fresh := await game.turn(s,"host","I go into the cave","",-1)
 	assert(fresh and fresh.state.world.id == "dyn_cave" and Campaign.valid(fresh.state))
 	var alternatives := await game.turn(s,"host","Enter the cellar or the cave","",-1)
