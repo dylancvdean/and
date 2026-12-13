@@ -21,10 +21,14 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		for actor in approval[id]:
 			var bond = approval[id][actor]
-			if actor not in s.party or s.party[actor].ai or not bond is Dictionary or bond.size() != 2:
+			if actor not in s.party or s.party[actor].ai or not bond is Dictionary or not bond.has_all(["score","event"]):
 				return false
 			var score = bond.get("score")
 			if typeof(score) not in [TYPE_FLOAT,TYPE_INT] or score < -10 or score > 10 or score != int(score) or bond.get("event") not in REACTIONS:
+				return false
+			var memories = bond.get("memories",[])
+			if not memories is Array or memories.size() > 4 or not memories.all(func(line):
+				return line is String and line.length() <= 240 and not line.is_empty()):
 				return false
 	return true
 
@@ -38,20 +42,32 @@ static func witnesses(s: Dictionary, actor: String) -> Array:
 	return s.party.keys().filter(func(id):
 		return s.party[id].ai and s.party[id].hp > 0 and _near(s,actor,id))
 
-static func record_action(s: Dictionary, actor: String, event: String, witnessed_by = null):
+static func observe(s: Dictionary, fact: Dictionary):
+	var event: String = {"aided":"aid","aid":"aid","victory":"victory","retreat":"retreat","discovery":"discovery"}.get(fact.kind,"")
+	if event.is_empty() or fact.source == "migration":
+		return
+	for actor in fact.actors:
+		record_action(s,actor,event,fact.get("witnesses",[]),fact.text)
+
+static func record_action(s: Dictionary, actor: String, event: String, witnessed_by = null, memory := ""):
 	if event not in REACTIONS or actor not in s.party or s.party[actor].ai:
 		return
 	if not s.has("companion_approval"):
 		s.companion_approval = {}
 	var eligible: Array = witnesses(s,actor) if witnessed_by == null else witnessed_by
 	for id in eligible:
+		if id == actor or not s.party[id].ai:
+			continue
 		var companion: Dictionary = s.party[id]
 		if id not in s.companion_approval:
 			s.companion_approval[id] = {}
 		var bonds: Dictionary = s.companion_approval[id]
 		var bond: Dictionary = bonds.get(actor,{"score":0})
 		var score := clampi(int(bond.score) + int(REACTIONS[event].get(companion.role,REACTIONS[event].default)),-10,10)
-		bonds[actor] = {"score":score,"event":event}
+		bond.merge({"score":score,"event":event},true)
+		if memory:
+			bond.memories = (bond.get("memories",[]) + [memory]).slice(-4)
+		bonds[actor] = bond
 
 static func public_view(s: Dictionary, actor: String) -> Dictionary:
 	var result := {}
@@ -72,6 +88,8 @@ static func public_view(s: Dictionary, actor: String) -> Dictionary:
 			elif score <= -3:
 				choices.repair = "Ask how to make things right"
 		result[id] = {"score":score,"event":event,"choices":choices}
+		if bond.has("memories"):
+			result[id].memories = bond.memories.duplicate()
 	return result
 
 static func converse(s: Dictionary, actor: String, id: String, choice: String) -> String:
@@ -83,6 +101,9 @@ static func converse(s: Dictionary, actor: String, id: String, choice: String) -
 		"check_in":
 			reply = "I'm glad we're traveling together." if bond.score > 0 else ("I need time to see what kind of company we are." if bond.score < 0 else "Let's see what the road makes of us.")
 		"reflect":
+			var memories: Array = bond.get("memories",[])
+			if memories:
+				return "%s: I remember. %s" % [s.party[id].name,memories.back()]
 			match bond.event:
 				"aid":
 					reply = "You stopped to help when it would have been easier to press on. I noticed."

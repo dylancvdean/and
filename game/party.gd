@@ -754,6 +754,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 			if s.combat and "Prone" not in member.conditions:
 				member.conditions.append("Prone")
 			if s.combat and member.hp <= 0:
+				_event(s,"combat_down",[],member,"was downed by a fall")
 				s.combat.guards.erase(actor)
 				_advance(s,rng,log,before_cleanup)
 				return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
@@ -947,6 +948,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				msg += " and %s for %d damage" % [unit.name, splash2]
 			log.append(msg + "!")
 		"flee":
+			_event(s,"retreat",[actor],member,"led the party in retreat")
 			if before_cleanup.is_valid():
 				before_cleanup.call()
 			_end(s)
@@ -982,8 +984,11 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 					s.combat.at = dest
 					log.append("%s pushes %s to tile %d! (%s)" % [member.name,s.combat.name,dest,check_res.report])
 					if dice:
+						_event(s,"ledge_shove",[actor],s.combat,"was shoved off a ledge")
 						_add_foe_effect(s,focus(s),"Prone")
 						_fall(s.combat,dice,rng,log)
+						if s.combat.hp == 0:
+							_event(s,"fall_death",[actor],s.combat,"died from the fall")
 				else:
 					_add_foe_effect(s, focus(s), "Prone")
 					log.append("%s shoves %s prone! (%s)" % [member.name, s.combat.name, check_res.report])
@@ -996,12 +1001,14 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				patient.hp = 1
 				patient.conditions.erase("Stabilized")
 				s.combat.death_saves.erase(downed_id)
+				_event(s,"aid",[actor],patient,"was steadied")
 				log.append("%s steadies %s's breathing and restores 1 HP." % [member.name, patient.name])
 			else:
 				var med := Character.check(member, "medicine", 10, rng)
 				if med.success:
 					patient.conditions.append("Stabilized")
 					s.combat.death_saves.erase(downed_id)
+					_event(s,"aid",[actor],patient,"was stabilized")
 					log.append("%s stabilizes %s, who remains unconscious but no longer rolls death saves (%s)." % [member.name, patient.name, med.report])
 				else:
 					log.append("%s struggles to bind %s's wounds (%s)." % [member.name, patient.name, med.report])
@@ -1180,11 +1187,15 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 
 static func _remove_defeated(s: Dictionary, log: PackedStringArray, before_cleanup := Callable()) -> bool:
 	var fight: Dictionary = s.combat
+	var actor := current(s)
 	for unit in _units(s):
-		if unit.hp > 0:
+		if unit.hp > 0 and not unit.get("fled",false):
 			continue
 		var id: String = unit.id
-		log.append("%s fades from sight." % unit.name)
+		if not unit.get("fled",false) and not s.get("combat_facts",[]).any(func(f): return f.get("foe") == id and f.kind in ["combat_kill","fall_death"]):
+			_event(s,"combat_kill",[actor] if actor in s.party else [],unit,"was killed in combat")
+		if not unit.get("fled",false):
+			log.append("%s fades from sight." % unit.name)
 		if fight.order.find(id) <= fight.index:
 			fight.index -= 1
 		fight.order.erase(id)
@@ -1197,16 +1208,27 @@ static func _remove_defeated(s: Dictionary, log: PackedStringArray, before_clean
 				fight.other = {} if reserves.is_empty() else reserves.pop_front()
 			else:
 				fight.reserves.erase(unit)
-	if fight.hp <= 0:
+	if fight.hp <= 0 or fight.get("fled",false):
 		var survivors := _off_focus(s)
 		if survivors.is_empty():
+			_event(s,"victory",[actor] if actor in s.party else [],fight,"was driven off; the threat is broken" if fight.get("fled",false) else "was defeated; the threat is broken")
 			if before_cleanup.is_valid():
 				before_cleanup.call()
 			_award(s)
 			log.append("Each ally gains 300 XP, a tonic and a %s." % _charm(s).to_lower())
 			return true
+		fight.erase("fled")
 		_focus_on(s,survivors[0],false)
 	return false
+
+static func _event(s: Dictionary, kind: String, actors: Array, subject: Dictionary, outcome: String):
+	if not s.has("chronicle"):
+		return
+	if not s.has("combat_facts"):
+		s.combat_facts = []
+	var witnesses := local(s).keys().filter(func(id): return s.party[id].hp > 0)
+	s.combat_facts.append({"kind":kind,"actors":actors,"foe":subject.get("id",""),"witnesses":witnesses,
+		"item":subject.name,"text":"%s %s at hex %d." % [subject.name,outcome,subject.at]})
 
 static func _cast_higher(s: Dictionary, actor: String, spell: String, rng: RandomNumberGenerator, log: PackedStringArray):
 	var caster: Dictionary = s.party[actor]
@@ -1469,6 +1491,7 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 					status_note = " Stabilized."
 				elif tally.f >= 3:
 					downed.conditions.append("Fallen")
+					_event(s,"combat_fallen",[],downed,"fell in combat")
 					status_note = " Fallen; cannot be healed during this encounter."
 				log.append("%s: %s (%d/3 ✓, %d/3 ✕)%s" % [downed.name, ds.report, tally.s, tally.f, status_note])
 		else:
@@ -1514,6 +1537,13 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 		_clear_foe_effect(s, foe_id, "Prone")
 		foe_speed = maxi(1, foe_speed - 2)
 		log.append("%s scrambles back up from prone." % unit.name)
+	if foe_speed > 0 and int(unit.hp) * 4 <= int(unit.max_hp) and unit.at in s.get("combat_exits",[]):
+		var threatened := local(s).values().any(func(pc): return pc.hp > 0 and Grid.melee_reach(s.scene,pc.at,unit.at))
+		if not threatened:
+			unit.fled = true
+			_event(s,"foe_fled",[],unit,"fled through an exit")
+			log.append("%s flees through the exit." % unit.name)
+			return
 	var guards: Array = s.combat.guards
 	var id := ""
 	var route := []
@@ -1585,6 +1615,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 		if dice:
 			_fall(unit,dice,rng,log)
 			if unit.hp == 0:
+				_event(s,"fall_death",[],unit,"died from the fall")
 				return
 			_add_foe_effect(s,foe_id,"Prone")
 			break
@@ -1644,6 +1675,7 @@ static func _ally_opportunity(s: Dictionary, unit: Dictionary, tile: int, rng: R
 		log.append("Opportunity attack!")
 		_apply_hit(member,unit,hit,log)
 		if unit.hp == 0:
+			_event(s,"combat_kill",[id],unit,"was killed by an opportunity attack")
 			return true
 	return false
 
@@ -1663,8 +1695,11 @@ static func _hit_member(s: Dictionary, id: String, unit: Dictionary, hit: Dictio
 	if hit.hit and "Warded" in victim.conditions:
 		hit.damage = floori(hit.damage / 2.0)
 		victim.conditions.erase("Warded")
+	var was_up: bool = victim.hp > 0
 	_apply_hit(unit,victim,hit,log)
 	if victim.hp == 0:
+		if was_up:
+			_event(s,"combat_down",[],victim,"was downed by %s" % unit.name)
 		s.combat.guards.erase(id)
 
 static func _apply_hit(attacker: Dictionary, victim: Dictionary, hit: Dictionary, log: PackedStringArray):

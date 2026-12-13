@@ -17,6 +17,9 @@ const Content = preload("res://engine/content.gd")
 const Architect = preload("res://engine/architect.gd")
 const Quests = preload("res://game/quests.gd")
 const Companions = preload("res://game/companions.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const Factions = preload("res://game/factions.gd")
+const AMENDS = 20
 const PRESETS = {"story":-3, "standard":0, "perilous":3}
 
 var director
@@ -145,6 +148,10 @@ static func upgrade(s: Dictionary) -> bool:
 		if not s.has("survey"):
 			Survey.initialize(s)
 		Residents.initialize(s)
+	if not s.has("chronicle"):
+		if not valid(s,true) or not Survey.valid(s) or not Residents.valid(s):
+			return false
+		Chronicle.ensure(s)
 	return valid(s)
 
 static func valid(s, migrating := false) -> bool:
@@ -185,7 +192,7 @@ static func valid(s, migrating := false) -> bool:
 				return false
 			visited.append(leader)
 			leader = s.party[leader].following
-	return migrating or (Survey.valid(s) and Residents.valid(s))
+	return migrating or (Survey.valid(s) and Residents.valid(s) and Chronicle.valid(s))
 
 static func scope(s: Dictionary, actor: String) -> Dictionary:
 	var site: String = s.party[actor].get("site",s.world.id)
@@ -244,6 +251,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome,
 			"tavern":s.story.sites.court.name}
 		data.quests = Quests.public_view(s)
+	data.chronicle = Chronicle.public_view(s)
 	data.interactions = Objects.available(s)
 	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	data.shared = []
@@ -478,7 +486,23 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2 and not s.combat and s.has("story"):
 				var arch: String = str(World.public_view(s).get("blueprint", {}).get("archetype", ""))
 				if s.world.id == "court" or arch in ["tavern", "alchemist", "forge", "market", "harbor"]:
-					return Quests.barter(s, actor, parts[1].to_lower())
+					var seller := Residents.local_id(s)
+					var mood := Factions.of_resident(s, seller)
+					var standing: int = int(s.factions[mood].standing) if mood else 0
+					if not Chronicle.alive(s, seller):
+						return "Nobody is left here to trade with."
+					if standing <= Factions.HOSTILE:
+						return "%s refuses to trade with the company." % s.residents[seller].name
+					return Quests.barter(s, actor, parts[1].to_lower(), 1 if standing >= Factions.ALLIED else 0)
+		"/amends":
+			if not s.combat and s.has("story"):
+				var owed := Quests.blood_owed(s, str(s.world.id))
+				if owed.is_empty():
+					return ""
+				if int(s.quests.gold) < AMENDS:
+					return "Amends cost %d gold crowns (%d held)." % [AMENDS, int(s.quests.gold)]
+				s.quests.gold = int(s.quests.gold) - AMENDS
+				return _amends(s, actor, str(owed[0]))
 		"/voice":
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]
@@ -494,6 +518,8 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				return Survey.resolve(s,s.at,parts[1])
 			if parts[1] in Party.actions(s,actor):
 				var op := parts[1]
+				if s.has("chronicle"):
+					return Party.resolve(s,actor,op,rng)
 				var patient := Party._downed_adjacent(s,actor) if op == "stabilize" else ""
 				var uncleared: bool = not s.cleared
 				var witnesses := []
@@ -513,6 +539,11 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 
 static func with_left(outcome: String, report: Dictionary) -> String:
 	return outcome + (" Left behind: %s." % ", ".join(report.left) if report.left else "")
+
+static func _amends(s: Dictionary, actor: String, faction: String) -> String:
+	var fact := Chronicle.record(s, "amends", {"actors":[actor], "faction":faction,
+		"text":"%s paid blood-price to %s at %s." % [s.party[actor].name, s.factions[faction].name, Chronicle.site_name(s, str(s.world.id))]})
+	return (str(fact.get("text", "")) + " " + Chronicle.take_notes(s)).strip_edges()
 
 func use_object(s: Dictionary, actor: String, action: String, request := "") -> Dictionary:
 	var parts := action.split(" ",false)
@@ -557,6 +588,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var result := await _turn(local,actor,action,target,tile)
 	if result:
 		result.origin = local.world.id
+		if local.has("chronicle"):
+			settle(result.state,Chronicle.digest(local),actor)
 		resume_encounter(result.state,original)
 	return result
 
@@ -567,8 +600,17 @@ static func resume_encounter(s: Dictionary, original: Dictionary):
 		s.at = s.party[Party.current(s)].at
 		s.erase("blocked_site")
 
+# Engine outcomes become ledger facts; then due offscreen sites advance.
+static func settle(s: Dictionary, before: Dictionary, actor: String) -> void:
+	var notes := Chronicle.observe(before, s, actor)
+	if notes and Reach.text_ok(s.journal.back() + "\nTable: " + notes, 3000):
+		s.journal[-1] = s.journal.back() + "\nTable: " + notes
+	Chronicle.advance(s)
+
 func _turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
 	var s := original.duplicate(true)
+	if s.has("chronicle"):
+		s.combat_exits = World.public_view(s).exits.values()
 	var path := []
 	var outcome := ""
 	var prose := ""
@@ -660,7 +702,9 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 				return await _turn(original,actor,"/"+op,"",dest)
 			return {}
 		s.party[actor].runup = 0
-		if present and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
+		if present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
+			op = "attempt"
+		if present and public.npcs and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
 			return await converse(s,actor,public.npcs[0].id,action)
 		var success := true
 		if op in interactions:
@@ -699,10 +743,13 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 						var discovered := await World.discover_mentioned_place(s, narration, action, director.models)
 						if discovered:
 							Residents.register_resident(s, discovered.id, discovered.spec)
-							Companions.record_action(s,actor,"discovery")
-							prose += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
+							prose += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, discovered.via]
 			elif director.models:
 				prose = "\nNarration unavailable."
+			if success and op == "attempt":
+				var consequence := await Chronicle.propose(s, actor, action, narration, director.models)
+				if consequence:
+					prose += "\nTable: " + consequence
 	if outcome.is_empty():
 		return {}
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
@@ -719,8 +766,7 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 		var discovered := await World.discover_mentioned_place(s, reply, action, director.models)
 		if discovered:
 			Residents.register_resident(s, discovered.id, discovered.spec)
-			Companions.record_action(s,actor,"discovery")
-			line += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
+			line += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, discovered.via]
 	if not push_entry(s,line):
 		return {}
 	return {"state":s,"path":[]}
@@ -733,12 +779,21 @@ static func push_entry(s: Dictionary, text: String) -> bool:
 	return true
 
 func ai_turn(s, actor: String, motions := []) -> bool:
+	var before := Chronicle.digest(s) if s.has("chronicle") else {}
+	var ok := await _ai_turn(s, actor, motions)
+	if ok and before:
+		settle(s, before, actor)
+	return ok
+
+func _ai_turn(s, actor: String, motions := []) -> bool:
 	var pc = s.party[actor]
 	if pc.get("site",s.world.id) != s.world.id:
 		return false
 	var move_note := ""
 	var plan := {"move": -1, "op": "", "say": "I'll stay close."}
 	if s.combat:
+		if s.has("chronicle"):
+			s.combat_exits = World.public_view(s).exits.values()
 		plan = Party.plan_ai_turn(s, actor)
 		if plan.move >= 0:
 			var moved := Party.move(s, actor, plan.move, rng)

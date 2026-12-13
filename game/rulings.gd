@@ -111,6 +111,8 @@ static func valid(s) -> bool:
 static func apply(s, actor, op, proposal) -> String:
 	if not proposal is Dictionary or proposal.size() != 1:
 		return ""
+	if actor not in s.party or s.party[actor].get("site",s.world.id) != s.world.id or s.party[actor].at != s.at:
+		return ""
 	if op == "talk" and proposal.get("bond") in ["warmer","cooler"]:
 		var delta := 1 if proposal.bond == "warmer" else -1
 		s.bonds[actor] = clampi(s.bonds.get(actor,0) + delta,-3,3)
@@ -123,7 +125,7 @@ static func apply(s, actor, op, proposal) -> String:
 	if not s.has("story") and label.to_lower() in ["pearl","gate","keeper"]:
 		return ""
 	var site: String = s.world.id
-	if s.at in _reserved(s,site,s.scene):
+	if not Grid.occupiable(s.scene,s.at) or s.at in _reserved(s,site,s.scene):
 		return ""
 	var marks: Array = s.marks.get(site,[])
 	if marks.size() >= 8:
