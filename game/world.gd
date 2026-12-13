@@ -5,6 +5,10 @@ const Grid = preload("res://game/board.gd")
 const Stories = preload("res://game/stories.gd")
 const Sites = preload("res://game/sites.gd")
 const Architect = preload("res://engine/architect.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const MAX_DYNAMIC = 64
+const SIDES = 4
+const FIXED_SIDES = {"court":1,"quay":3,"archive":1,"fen":1}
 const OPEN_SIGNS = {"shelter":"A traveler has left fresh supplies under a shelter.","lanterns":"Lights mark a newly cleared trail.","silence":"The air is still. The usual sounds have fallen silent."}
 const REGION = {
 	"premise":"Two guilds dispute the last safe channel through Lantern Reach. Find four scraps of a survey to chart it before the tide turns.",
@@ -210,30 +214,39 @@ static func register_site(s: Dictionary, from_id: String, spec: Dictionary) -> S
 	if not s.has("story") or not s.has("world"):
 		return ""
 	var sites_map: Dictionary = s.story.sites
-	var dyn_count := 0
-	for k in sites_map.keys():
-		if str(k).begins_with("dyn_"):
-			dyn_count += 1
-	if dyn_count >= 6:
+	if sites_map.keys().filter(func(k): return str(k).begins_with("dyn_")).size() >= MAX_DYNAMIC:
 		return ""
-	var links: Dictionary = s.world.get("dynamic_links", {})
-	var from_links: Array = links.get(from_id, [])
-	# Keep room perimeters uncluttered (at most 2 dynamic exits per hub).
-	if from_links.size() >= 2:
+	from_id = _attach_point(s, from_id)
+	if from_id.is_empty():
 		return ""
-	var place_name: String = str(spec.get("name", "")).strip_edges().left(48)
-	var desc: String = str(spec.get("description", "")).strip_edges().left(240)
-	var npc: String = str(spec.get("npc", "")).strip_edges().left(32)
-	var role: String = str(spec.get("role", "merchant")).strip_edges().left(36)
-	var goal: String = str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(160)
-	var foe: String = str(spec.get("foe", "Back-alley cutthroat")).strip_edges().left(32)
-	if place_name.is_empty() or desc.is_empty() or npc.is_empty():
+	var place_name := _clean(spec.get("name", ""), 48)
+	var desc := _clean(spec.get("description", ""), 240)
+	var npc := _clean(spec.get("npc", ""), 28).replace(":", "")
+	var role := _clean(spec.get("role", "merchant"), 36)
+	var goal := _clean(spec.get("goal", "Keep trade moving and watch the road."), 160)
+	if place_name.is_empty() or desc.is_empty() or npc.is_empty() or role.is_empty() or goal.is_empty():
 		return ""
+	for text in [place_name, desc, npc, role, goal]:
+		if not Reach.text_ok(text, 240) or "<|" in text:
+			return ""
+	# Ledger check: a proposal may not resurrect the fallen under their name.
+	for fallen in Chronicle.dead_names(s):
+		if str(fallen).to_lower() == npc.to_lower():
+			return ""
+	var taken := ["dm","table","player","keeper"]
+	for pc in s.party.values():
+		taken.append(str(pc.name).to_lower())
 	for existing in sites_map.values():
 		if str(existing.get("name", "")).to_lower() == place_name.to_lower():
 			return ""
-		if str(existing.get("npc", "")).to_lower() == npc.to_lower():
-			npc = npc.left(28) + " Jr."
+		taken.append(str(existing.get("npc", "")).to_lower())
+	for person in s.get("residents", {}).values():
+		taken.append(str(person.name).to_lower())
+	var base_npc := npc
+	var n := 2
+	while npc.to_lower() in taken:
+		npc = "%s %d" % [base_npc.left(24), n]
+		n += 1
 	var base_slug := _slug(place_name)
 	if base_slug.is_empty():
 		base_slug = "place"
@@ -258,11 +271,33 @@ static func register_site(s: Dictionary, from_id: String, spec: Dictionary) -> S
 	fl.append(new_id)
 	s.world.dynamic_links[from_id] = fl
 	s.world.dynamic_links[new_id] = [from_id]
-	if from_id == s.world.id and s.has("scene") and s.scene.has("rocks"):
-		var new_exits := _exits(s.world, from_id, s.scene)
+	var host_scene: Dictionary = s.scene if from_id == s.world.id else s.world.places.get(from_id, {}).get("away", {}).get("scene", {})
+	if host_scene.has("rocks"):
+		var new_exits := _exits(s.world, from_id, host_scene)
 		if new_id in new_exits:
-			s.scene.rocks.erase(int(new_exits[new_id]))
+			host_scene.rocks.erase(int(new_exits[new_id]))
 	return new_id
+
+static func _clean(value, limit: int) -> String:
+	return str(value).replace("\n", " ").replace("\r", " ").strip_edges().left(limit).strip_edges()
+
+static func _spare(s: Dictionary, id: String) -> int:
+	return SIDES - int(FIXED_SIDES.get(id, 0)) - _dynamic_links(s.world, id).size()
+
+# The site graph grows without a global cap: a full hub hands new places to
+# the nearest site with a free edge, so every room keeps four usable exits.
+static func _attach_point(s: Dictionary, from_id: String) -> String:
+	var seen := {from_id:true}
+	var queue := [from_id]
+	while queue:
+		var here: String = queue.pop_front()
+		if _spare(s, here) > 0:
+			return here
+		for next in Chronicle.neighbors(s, here):
+			if next not in seen:
+				seen[next] = true
+				queue.append(next)
+	return ""
 
 static func _mentions_place(text: String) -> bool:
 	var low := text.to_lower()
@@ -301,7 +336,7 @@ Response: %s""" % [", ".join(existing), player_text, spoken])
 	var new_id := register_site(s, s.world.id, spec)
 	if new_id.is_empty():
 		return {}
-	return {"id": new_id, "spec": s.story.sites[new_id]}
+	return {"id": new_id, "spec": s.story.sites[new_id], "via": _name(s.world, str(s.world.dynamic_links[new_id][0]))}
 
 static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 	var scene := Reach.layout(raw)
@@ -361,6 +396,8 @@ static func _absence(s: Dictionary, id: String, models) -> String:
 		if s.has("story"):
 			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
 		var recent_text := "\n".join(s.journal.slice(-3)).right(900)
+		for line in Chronicle.heard(s, id, 3) + Chronicle.private_notes(s, id, 2):
+			recent_text += "\n" + str(line)
 		var draft = await models.generate(false, """Private DM notes (gritty classic fantasy — concrete physical changes, weather, tracks, faction moves; 2-3 sentences):
 %s
 Region: %s
@@ -379,6 +416,12 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 			if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
 				event = draft
 				sign = data.sign
+	var forced := Chronicle.sign_for(s, id)
+	if forced:
+		sign = forced
+		if not models or event.begins_with("After "):
+			var notes := Chronicle.private_notes(s, id, 1)
+			event = notes[0] if notes else "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
 	place.private_event = event
 	place.sign = sign
 	place.visits += 1
@@ -424,7 +467,8 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 		member.at = w.arrival
 	if s.scene.has("shape"):
 		reveal(s)
-	return text
+	var word := Chronicle.news(s, destination)
+	return text + (" " + word if word else "")
 
 static func _found(w: Dictionary) -> int:
 	return w.places.values().filter(func(p): return p.explored).size()

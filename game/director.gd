@@ -8,6 +8,7 @@ const Residents = preload("res://game/residents.gd")
 const World = preload("res://game/world.gd")
 const Party = preload("res://game/party.gd")
 const Quests = preload("res://game/quests.gd")
+const Chronicle = preload("res://game/chronicle.gd")
 var models
 
 func _init(provider):
@@ -71,6 +72,9 @@ func interpret(s, action, target, choices := []) -> String:
 		if lid in s.residents:
 			context.speaker = s.residents[lid].name
 	context.erase("journal")
+	var ledger := Chronicle.brief(s)
+	if ledger:
+		context.ledger = ledger
 	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
@@ -200,6 +204,8 @@ static func narration_defect(s: Dictionary, prose: String, action := "") -> Stri
 		return "short"
 	if _has_ghost_npc(s, prose, action):
 		return "ghost"
+	if Chronicle.contradiction(s, prose, action):
+		return "dead"
 	if _is_ramble(prose):
 		return "ramble"
 	if _has_mech_leak(prose):
@@ -274,8 +280,12 @@ func narrate(s, action, result) -> String:
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("story"):
 		var site_info: Dictionary = s.story.sites[s.world.id]
+		var here_id := Residents.local_id(s)
 		facts = "Place: %s. %s Present here: %s (%s)." % [
 			site_info.name, site_info.description, site_info.npc, site_info.role]
+		if not Chronicle.alive(s, here_id):
+			facts = "Place: %s. %s %s (%s) is dead; nobody tends this place." % [
+				site_info.name, site_info.description, site_info.npc, site_info.role]
 		var qbrief := Quests.brief(s)
 		if qbrief:
 			facts += "\nQuest & leads: " + qbrief
@@ -319,6 +329,9 @@ func narrate(s, action, result) -> String:
 		facts += "\nCourier objective: " + courier.objective
 		if courier.alliance:
 			facts += " Crew: " + courier.alliance
+	var ledger := Chronicle.brief(s)
+	if ledger:
+		facts += "\n" + ledger
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""

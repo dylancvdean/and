@@ -5,6 +5,19 @@ const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
 const Sites = preload("res://game/sites.gd")
 const Quests = preload("res://game/quests.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const Factions = preload("res://game/factions.gd")
+# Daily routines by role keyword: where a resident's attention is each phase.
+const ROUTINES = {
+	"keep":["unbarring the doors","haggling with carters","watching the road","banking the hearth"],
+	"pilot":["sounding the channel","poling cargo across","mending nets","lighting the mooring lamps"],
+	"archiv":["copying charts","cataloguing scraps","arguing over margins","trimming lamp wicks"],
+	"tender":["checking snares","cutting reeds","guiding stragglers","listening for the bell"],
+	"smith":["stoking the forge","hammering blades","quenching steel","sweeping slag"],
+	"apothec":["grinding roots","steeping tonics","treating the sick","sealing phials"],
+	"priest":["leading prayers","tending graves","hearing confessions","keeping vigil"],
+}
+const DEFAULT_ROUTINE = ["opening up","tending trade","trading gossip","closing up"]
 
 const LOCAL = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}
 const DYN_COLORS = ["c98b5b","7da38c","9c87c4","c47b7b","7ca6b8","c7a65f"]
@@ -131,11 +144,19 @@ static func valid(s: Dictionary) -> bool:
 				return false
 	return true
 
+static func routine(person: Dictionary, turn: int) -> String:
+	var role := str(person.role).to_lower()
+	var day: Array = DEFAULT_ROUTINE
+	for key in ROUTINES:
+		if key in role:
+			day = ROUTINES[key]
+	return str(day[(turn / 6) % day.size()])
+
 static func public_view(s: Dictionary, actor: String) -> Array:
 	if actor not in s.party:
 		return []
 	var id: String = local_id(s)
-	if id not in s.residents:
+	if id not in s.residents or not Chronicle.alive(s, id):
 		return []
 	var person: Dictionary = s.residents[id]
 	var scores := _bonds(s,id)
@@ -255,6 +276,14 @@ static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: Str
 		sheet += "\nClues the visitor knows: " + " ".join(facts.clues_found)
 	if facts.get("quest_brief", ""):
 		sheet += "\nActive leads & evidence: " + str(facts.quest_brief)
+	if facts.get("activity", ""):
+		sheet += "\nRight now: " + str(facts.activity)
+	if facts.get("faction", ""):
+		sheet += "\nAllegiance: " + str(facts.faction)
+	if facts.get("ledger", []):
+		sheet += "\nWhat everyone here has heard: " + " ".join(facts.ledger)
+	if facts.get("departed", []):
+		sheet += "\nDead, never alive: " + ", ".join(facts.departed)
 	var previous := ""
 	if memory:
 		previous = "\n%s: %s\n%s: %s" % [facts.visitor, memory.ask, facts.name, memory.reply]
@@ -279,14 +308,26 @@ Gareth: Mud up to your boot-tops and dead men who forgot how to stay buried. Kee
 		var reply: String = _trim_dialogue(draft.strip_edges().trim_prefix(facts.name + ":").strip_edges())
 		if not _line(reply, 320) or _has_speaker_prefix(reply) or "<|" in reply or "dm notes" in reply.to_lower():
 			continue
+		if _revives(facts.get("departed", []), reply):
+			continue
 		var review = await models.structured("""Review this in-character NPC line. Approve natural speech, personality, rumors, and plausible local details (such as naming nearby shops, people, or roads). Reject ONLY direct contradictions of established facts, invented free mechanical rewards/items, or out-of-character speaker switches. A friendly or hostile exchange can shift rapport by one step. Return only {"verdict":"accept" or "reject","bond":"warmer" or "cooler" or "steady"}.
 """ + JSON.stringify({"facts":facts,"action":action,"reply":reply}))
 		if review is Dictionary and review.size() == 2 and review.get("verdict") == "accept" and review.get("bond") in SHIFTS:
 			return {"line":reply,"shift":SHIFTS[review.bond]}
 	return {}
 
+static func _revives(departed: Array, reply: String) -> bool:
+	var words := Chronicle._words(reply)
+	if Chronicle._has_stem(words, Chronicle.DEATH):
+		return false
+	for name in departed:
+		var parts := Chronicle._words(str(name))
+		if parts and parts[0].length() >= 3 and parts[0] in words:
+			return true
+	return false
+
 static func talk(s: Dictionary, actor: String, id: String, action: String, models) -> String:
-	if s.combat or actor not in s.party or id != local_id(s) or s.party[actor].at != s.scene.keeper:
+	if s.combat or actor not in s.party or id != local_id(s) or s.party[actor].at != s.scene.keeper or not Chronicle.alive(s, id):
 		return ""
 	action = action.strip_edges()
 	if action.is_empty() or action == "/talk " + id:
@@ -295,7 +336,8 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 		return ""
 	var person: Dictionary = s.residents[id]
 	var scores := _bonds(s,id)
-	var score := int(scores.get(actor,0))
+	var base := int(scores.get(actor,0))
+	var score := clampi(base + Factions.attitude(s, id), -3, 3)
 	var memory: Dictionary = person.contacts.get(actor,{})
 	var quest := Survey.public_view(s)
 	var world := World.public_view(s)
@@ -320,6 +362,15 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 			if qbrief:
 				facts.quest_brief = qbrief
 		facts.visitor_history = s.party[actor].get("bio","")
+		facts.activity = routine(person, int(s.turn))
+		var known := Chronicle.heard(s, str(s.world.id), 3)
+		if known:
+			facts.ledger = known
+		var faction := Factions.of_resident(s, id)
+		if faction:
+			facts.faction = "%s (%s toward the company)" % [s.factions[faction].name, Factions.stance(int(s.factions[faction].standing))]
+		if Chronicle.dead_names(s):
+			facts.departed = Chronicle.dead_names(s)
 		var proposal := await _dialogue(models,facts,memory,action)
 		if proposal:
 			response = proposal.line
@@ -333,7 +384,7 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 	var question := action.left(160).strip_edges()
 	if memory and memory.ask.to_lower() == question.to_lower() and memory.stage == quest.stage:
 		shift = 0
-	scores[actor] = clampi(score+shift,-3,3)
+	scores[actor] = clampi(base+shift,-3,3)
 	person.contacts[actor] = {"ask":question,"reply":response,"topic":topic,"stage":quest.stage,"visits":world.visits}
 	var q_note := Quests.on_talk(s, s.world.id, s.party[actor]) if s.has("story") else ""
 	return response + q_note

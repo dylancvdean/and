@@ -1,0 +1,157 @@
+extends SceneTree
+
+const Campaign = preload("res://game/expedition.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const Factions = preload("res://game/factions.gd")
+const Stories = preload("res://game/stories.gd")
+const World = preload("res://game/world.gd")
+const Residents = preload("res://game/residents.gd")
+const Director = preload("res://game/director.gd")
+const Quests = preload("res://game/quests.gd")
+const Store = preload("res://engine/store.gd")
+
+class Liar:
+	var target := ""
+	func structured(_prompt):
+		return {"kind":"killed","target":target}
+
+func _initialize():
+	run.call_deferred()
+
+func travel(game, s: Dictionary, dest: String) -> Dictionary:
+	var walked = await game.turn(s, "host", "walk", "", int(World.public_view(s).exits[dest]))
+	assert(walked)
+	var moved = await game.turn(walked.state, "host", "/travel " + dest, "", -1)
+	assert(moved and Campaign.valid(moved.state) and moved.state.world.id == dest)
+	return moved.state
+
+func run():
+	var game := Campaign.new(null)
+	# Lantern Reach campaigns get a ledger and their two guilds as factions.
+	var reach := Campaign.authored("res://content/harbor.xml")
+	assert(await game.initialize(reach, false, "standard"))
+	assert(Chronicle.valid(reach) and reach.factions.guild.name == reach.world.region.guild)
+
+	var s: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
+	assert(await game.initialize(s, false, "standard"))
+	assert(Campaign.valid(s) and s.chronicle.version == 1 and Factions.valid(s))
+	var keeper: String = s.residents.keeper.name
+	var pilot: String = s.residents.pilot.name
+
+	# Save migration: a pre-ledger save gains seeded facts, factions and agenda.
+	var old := s.duplicate(true)
+	old.world.places.court.explored = true
+	old.erase("chronicle")
+	old.erase("factions")
+	assert(not Campaign.valid(old))
+	assert(Campaign.upgrade(old) and Campaign.valid(old))
+	assert(old.chronicle.facts.any(func(f): return f.kind == "explore" and f.source == "migration"))
+	assert(old.chronicle.agenda.size() == 4)
+	var loaded = Store.normalized(JSON.parse_string(JSON.stringify(old)))
+	assert(Campaign.upgrade(loaded) and Campaign.valid(loaded))
+
+	# Model proposals are checked against the ledger before they become facts.
+	assert(Chronicle.check(s, "host", "I hug " + keeper, {"kind":"killed","target":keeper}).error == "intent")
+	assert(Chronicle.check(s, "host", "I kill the stranger", {"kind":"killed","target":"Nobody"}).error == "unknown")
+	assert(Chronicle.check(s, "host", "I kill " + s.residents.tender.name, {"kind":"killed","target":s.residents.tender.name}).error == "absent")
+	assert(Chronicle.check(s, "host", "I kill", ["killed"]).error == "invalid")
+	var bad := s.duplicate(true)
+	bad.chronicle.facts.append({"id":999})
+	assert(not Campaign.valid(bad))
+
+	# Turn flow: a successful hostile attempt becomes a ledger fact.
+	var hit := {}
+	for seed in 40:
+		game.rng.seed = seed
+		var tried = await game.turn(s, "host", "I attack %s with my fists" % keeper, "", -1)
+		if tried and "attacked" in tried.state.journal.back():
+			hit = tried.state
+			break
+	assert(hit and Campaign.valid(hit) and hit.factions.folk.standing == -1)
+	assert(hit.chronicle.facts.any(func(f): return f.kind == "harmed" and f.target == "keeper" and f.actors == ["host"]))
+
+	# Kill a resident: fate, faction hostility, quest lead, memory and privacy.
+	var killed := await Chronicle.propose(s, "host", "I kill %s with my axe" % keeper, "", null)
+	assert(keeper in killed and "hostile" in killed and "Quest Updated" in killed)
+	assert(not Chronicle.alive(s, "keeper") and s.factions.folk.standing == -3)
+	assert(Factions.stance(s.factions.folk.standing) == "hostile")
+	assert(Quests.blood_owed(s, "court") == ["folk"])
+	assert(Residents.public_view(s, "host").is_empty())
+	assert(await Residents.talk(s, "host", "keeper", "Hello", null) == "")
+	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")
+	var liar := Liar.new()
+	liar.target = keeper
+	assert(await Chronicle.propose(s, "host", "I murder " + keeper + " again", "Steel flashes.", liar) == "")
+	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
+	assert(Director.narration_defect(s, "%s lies dead and cold beside the hearth." % keeper, "look around") != "dead")
+	assert(keeper in Chronicle.brief(s) and "hostile" in Chronicle.brief(s))
+	var ghost := World.register_site(s, "court", {"name":"Ghost Inn","description":"A grey inn.","npc":keeper,"role":"innkeeper","goal":"Pour."})
+	assert(ghost == "")
+	assert(Campaign.valid(s))
+
+	# Rumors travel outward on the offscreen schedule; arrival tells the news.
+	for i in 48:
+		assert(Campaign.push_entry(s, "Table: Time passes."))
+		Chronicle.advance(s)
+	var fact: Dictionary = s.chronicle.facts.filter(func(f): return f.kind == "killed")[0]
+	assert("quay" in fact.heard and "fen" in fact.heard and "archive" in fact.heard)
+	s = await travel(game, s, "quay")
+	assert("Word has reached" in s.journal.back() and keeper in s.journal.back())
+	# Same-faction residents elsewhere remember: the pilot is cold toward the company.
+	var near = await game.turn(s, "host", "walk", "", s.scene.keeper)
+	var chat = await game.turn(near.state, "host", "Any work going?", "", -1)
+	assert(chat and pilot in chat.state.journal.back() and "Keep your distance" in chat.state.journal.back())
+	s = chat.state
+
+	# Faction pressure decides the outward sign when returning to a site.
+	s.chronicle.pressure.court = "aid"
+	s = await travel(game, s, "court")
+	assert(s.world.places.court.sign == "shelter" and "court" not in s.chronicle.pressure)
+
+	# Amends close the blood lead and restore standing.
+	assert("cost" in (await game.turn(s, "host", "/amends", "", -1)).state.journal.back())
+	s.quests.gold = 40
+	var paid = await game.turn(s, "host", "/amends", "", -1)
+	assert(paid and Campaign.valid(paid.state))
+	s = paid.state
+	assert(s.factions.folk.standing == 0 and Quests.blood_owed(s, "court").is_empty())
+
+	# Threat agendas create leads; engine victories close them.
+	s.factions.threat.progress = Factions.AGENDA - 1
+	s.cleared = false
+	Chronicle._simulate(s, "court")
+	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "active"))
+	var before := Chronicle.digest(s)
+	s.cleared = true
+	Campaign.settle(s, before, "host")
+	assert(s.chronicle.facts.any(func(f): return f.kind == "victory" and f.site == "court" and f.source == "engine"))
+	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "done"))
+	assert(Campaign.valid(s))
+
+	# The site graph grows past the old six-place cap and stays valid.
+	var grown := s.duplicate(true)
+	for i in 12:
+		var id := World.register_site(grown, "court", {"name":"Lane House %d" % i, "description":"A narrow timber house.",
+			"npc":"Hollis", "role":"merchant", "goal":"Sell lamp oil."})
+		assert(id.begins_with("dyn_"))
+		Residents.register_resident(grown, id, grown.story.sites[id])
+	Chronicle.ensure(grown)
+	assert(grown.story.sites.size() == 16 and Campaign.valid(grown))
+	for site in grown.chronicle.agenda:
+		assert(World._spare(grown, site) >= 0)
+	var due: int = grown.chronicle.agenda.keys().size()
+	for i in 200:
+		Campaign.push_entry(grown, "Table: Time passes.")
+	var stamp: Dictionary = grown.chronicle.agenda.duplicate()
+	Chronicle.advance(grown)
+	var ticked: int = grown.chronicle.agenda.keys().filter(func(k): return grown.chronicle.agenda[k] != stamp[k]).size()
+	assert(due > Chronicle.BUDGET and ticked == Chronicle.BUDGET)
+	assert(Factions.of_site(grown, grown.world.dynamic_links.keys().filter(func(k): return k.begins_with("dyn_"))[0]) != "")
+
+	# Snapshots expose public facts and faction standing, never private agendas.
+	var view := Campaign.snapshot(s, "host")
+	var text := JSON.stringify(view)
+	assert(view.chronicle.factions.size() == 4 and view.chronicle.fallen == [keeper])
+	assert("agenda" not in text and "bonds" not in text and "contacts" not in text)
+	print("PASS ledger facts, factions, proposal validation, rumors, schedules, migration and scaling")
+	quit()
