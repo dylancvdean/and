@@ -147,6 +147,29 @@ static func _secret_line(s: Dictionary, tile: int) -> String:
 	var lines: Array = SECRET_LORE.get(biome, SECRET_LORE.default)
 	return lines[int(tile) % lines.size()]
 
+static func discovered_lore(s: Dictionary) -> Array:
+	var found := []
+	if not s.get("world") is Dictionary or not s.world.get("places") is Dictionary:
+		return found
+	var place_ids: Array = s.world.places.keys()
+	place_ids.sort()
+	for pid in place_ids:
+		var place: Dictionary = s.world.places[pid]
+		for f in place.get("features", []):
+			if f.used and f.kind in ["fallen", "secret", "banner"]:
+				var line := _secret_line(s, int(f.at))
+				if line not in found:
+					found.append(line)
+	return found
+
+static func discovered_count(s: Dictionary) -> Dictionary:
+	var features: Array = s.world.places[s.world.id].get("features", []) if s.get("world") is Dictionary and s.world.get("places") is Dictionary and s.world.id in s.world.places else []
+	var done := 0
+	for f in features:
+		if f.used:
+			done += 1
+	return {"done": done, "total": features.size()}
+
 static func _best_skill(pc: Dictionary, a: String, b: String) -> String:
 	if a in pc.skills:
 		return a
@@ -171,10 +194,14 @@ static func actions(s:Dictionary) -> Array:
 			item.ops.push_front(KINDS[item.kind][1])
 	return items
 
-static func _give_supply(pc: Dictionary, tile: int) -> String:
+static func _give_supply(pc: Dictionary, tile: int, rare := false) -> String:
 	if not pc:
 		return ""
-	var loot: String = Party.ANTITOXIN if int(tile) % 2 == 0 else Party.SMOKE
+	var loot: String
+	if rare:
+		loot = Party.OIL if int(tile) % 2 == 0 else Party.PHIAL
+	else:
+		loot = Party.ANTITOXIN if int(tile) % 2 == 0 else Party.SMOKE
 	if pc.inventory.count(loot) < 4:
 		pc.inventory.append(loot)
 		return loot
@@ -237,7 +264,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "sleight of hand", "athletics")
 				var check := Character.check(pc, skill, 13, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at))
+					var loot := _give_supply(pc, int(f.at), true)
 					var leveled := Party.grant_xp(pc, 40)
 					var note := " Inside lies a %s (+40 XP)." % loot.to_lower() if loot else " (+40 XP)."
 					if leveled:
@@ -282,7 +309,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "perception", "investigation")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at) + 1)
+					var loot := _give_supply(pc, int(f.at) + 1, true)
 					var leveled := Party.grant_xp(pc, 50)
 					var reward := " Found a %s and gained 50 XP." % loot.to_lower() if loot else " Gained 50 XP."
 					if leveled:

@@ -34,7 +34,7 @@ func begin_story(seed:Dictionary) -> Dictionary:
 	var s := Reach.new_state(scene,Stories.tavern_opening(story,{}))
 	s.story = story
 	s.open = true
-	s.guide = "D&D 5e. " + story.title + ". " + story.premise + " Respect player choices. Follow consequences without imposing a quest or an ending."
+	s.guide = "Dark-fantasy D&D 5e tabletop campaign. " + story.title + ". " + story.premise + " Write grounded, tactile, sensory prose—iron, mud, candlelight, weather, consequence. Never sound like an assistant. Respect player choices and follow consequences."
 	s.notes = s.guide
 	return s
 
@@ -192,6 +192,8 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.props.append_array(data.survey.props)
 	data.props.append_array(Objects.shoreline(s.scene))
 	data.props.append_array(Sites.props(s))
+	data.clues = Sites.discovered_lore(s)
+	data.site_progress = Sites.discovered_count(s)
 	if s.has("story"):
 		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome,
 			"tavern":Stories.TAVERNS.get(s.story.biome,Stories.TAVERNS.grove).name}
@@ -288,6 +290,9 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				s.linked = true
 				Party.follow(s, actor)
 				return "The company regroups around %s." % s.party[actor].name
+		"/prepare":
+			if parts.size() == 2 and not s.combat and actor in s.party:
+				return Party.prepare_spell(s.party[actor], parts[1].to_lower())
 		"/voice":
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]

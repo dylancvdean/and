@@ -24,7 +24,7 @@ const STATS = {
 		"array":[12,10,14,8,15,13], "boosts":{"wis":2, "cha":1},
 		"skills":["medicine","insight"], "saves":["wis","cha"], "primary":"wis"}
 }
-const CONDITIONS = ["Poisoned", "Warded", "Prone", "Blessed", "Frightened", "Disengaged", "Stabilized"]
+const CONDITIONS = ["Poisoned", "Warded", "Prone", "Blessed", "Frightened", "Disengaged", "Stabilized", "Sharpened"]
 const COMBAT_CONDITIONS = ["Warded", "Prone", "Frightened", "Disengaged", "Stabilized"]
 const FOE_EFFECTS = ["Prone", "Chilled", "Marked"]
 const PALETTE = ["5bccbf", "ed9785", "94baef", "f3cf68", "ac9af2", "afd77f"]
@@ -44,6 +44,8 @@ const TONIC = "Tonic"
 const DRAUGHT = "Focus draught"
 const ANTITOXIN = "Antitoxin"
 const SMOKE = "Smoke vial"
+const OIL = "Whetstone oil"
+const PHIAL = "Starlight phial"
 const GEAR = {"Iron brooch":"+1 AC","Heart pendant":"+2 HP","Hawk ring":"+1 attack rolls"}
 const SUPPLIES = {"Field kit":[TONIC,DRAUGHT],"Medic kit":[TONIC,TONIC],"Mystic kit":[DRAUGHT,DRAUGHT]}
 const SPELLS = {
@@ -129,7 +131,25 @@ static func customize(member: Dictionary, background: String, bio: String, appea
 static func prepared(member: Dictionary) -> Array:
 	if member.has("build"):
 		return member.build.spells
-	return {"Mage":["shimmer"],"Healer":["ward"]}.get(member.role,[])
+	if member.has("spells"):
+		return member.spells
+	return {"Mage":["shimmer","frostbite"],"Healer":["ward","renew"]}.get(member.role,[])
+
+static func prepare_spell(member: Dictionary, spell: String) -> String:
+	var book: Array = SPELLBOOK.get(member.get("role",""), [])
+	if spell not in book:
+		return ""
+	var current_list: Array = prepared(member).duplicate()
+	if spell in current_list:
+		return ""
+	if current_list.size() >= 2:
+		current_list.pop_front()
+	current_list.append(spell)
+	if member.has("build"):
+		member.build.spells = current_list
+	else:
+		member.spells = current_list
+	return "%s prepares %s (%s)." % [member.name, spell.capitalize(), ", ".join(current_list).capitalize()]
 
 static func build_scores(role: String, build) -> Dictionary:
 	if not build is Dictionary or build.size() != 5 or not build.get("gear") in GEAR or not build.get("kit") in SUPPLIES:
@@ -591,6 +611,10 @@ static func actions(s: Dictionary, actor: String) -> Array:
 		ops.append("antitoxin")
 	if not s.combat.is_empty() and SMOKE in member.inventory and ("Warded" not in member.conditions or "Disengaged" not in member.conditions):
 		ops.append("smoke")
+	if OIL in member.inventory and "Sharpened" not in member.conditions:
+		ops.append("oil")
+	if not s.combat.is_empty() and PHIAL in member.inventory:
+		ops.append("phial")
 	return ops
 
 # The authority calls this on its uncommitted copy. Reject before consuming RNG.
@@ -608,7 +632,8 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			for p in s.party.values():
 				Character.long_rest(p)
 				p.focus = p.max_focus
-			return "After a long rest the party recovers health, focus and spell slots."
+			var camp := _camp_banter(s)
+			return (camp + " " if camp else "") + "After a long rest the party recovers health, focus and spell slots."
 		"short_rest":
 			var gained := Character.short_rest(member, STATS[member.role].die, rng)
 			return "%s spends one Hit Die during a short rest and recovers %d HP." % [member.name, gained]
@@ -644,6 +669,21 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				if buff not in member.conditions:
 					member.conditions.append(buff)
 			log.append("%s shatters a smoke vial! Obscured (Warded & Disengaged)." % member.name)
+		"oil":
+			member.inventory.erase(OIL)
+			if "Sharpened" not in member.conditions:
+				member.conditions.append("Sharpened")
+			log.append("%s coats their arms in whetstone oil (+2 damage on attacks until a long rest)." % member.name)
+		"phial":
+			member.inventory.erase(PHIAL)
+			var splash := Rules.roll(rng, 2, 4) + 2
+			s.combat.hp = maxi(0, int(s.combat.hp) - splash)
+			var msg := "%s hurls a starlight phial, searing %s for %d radiant damage" % [member.name, s.combat.name, splash]
+			if s.combat.other and int(s.combat.other.hp) > 0:
+				var splash2 := Rules.roll(rng, 2, 4) + 2
+				s.combat.other.hp = maxi(0, int(s.combat.other.hp) - splash2)
+				msg += " and %s for %d damage" % [s.combat.other.name, splash2]
+			log.append(msg + "!")
 		"flee":
 			_end(s)
 			return "The party retreats." if s.has("story") else "The party escapes into the mist."
@@ -703,7 +743,8 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			if cover:
 				target_ac += 2
 			var mark_bonus := Rules.roll(rng, 1, 6) if "Marked" in effects else 0
-			var hit := Rules.strike(rng, attack_bonus(member), target_ac, STATS[member.role].weapon, mod, dis, adv, bless, mark_bonus)
+			var sharp_bonus := 2 if "Sharpened" in member.conditions else 0
+			var hit := Rules.strike(rng, attack_bonus(member), target_ac, STATS[member.role].weapon, mod, dis, adv, bless, mark_bonus + sharp_bonus)
 			var notes := PackedStringArray()
 			if flank:
 				notes.append("Flanking")
@@ -715,6 +756,8 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				notes.append("+%d Bless" % bless)
 			if hit.hit and mark_bonus:
 				notes.append("+%d Mark" % mark_bonus)
+			if hit.hit and sharp_bonus:
+				notes.append("+2 Sharpened")
 			if notes.size():
 				hit.report += " · " + ", ".join(notes)
 			_apply_hit(member, s.combat, hit, log)
@@ -771,7 +814,15 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			if save.success:
 				damage = floori(damage * 0.5)
 			s.combat.hp = maxi(0, s.combat.hp - damage)
-			log.append("%s casts Sunburst on %s for %d damage. Save %s." % [member.name, s.combat.name, damage, save.report])
+			var burst_log := "%s casts Sunburst on %s for %d damage. Save %s." % [member.name, s.combat.name, damage, save.report]
+			if s.combat.other and int(s.combat.other.hp) > 0:
+				var save2 := Rules.check(Rules.roll(rng, 1, 20), _foe(s, s.combat.other.id).dex, 13)
+				var dmg2 := Rules.roll(rng, 3, 6)
+				if save2.success:
+					dmg2 = floori(dmg2 * 0.5)
+				s.combat.other.hp = maxi(0, int(s.combat.other.hp) - dmg2)
+				burst_log += " %s is caught in the glare for %d damage (%s)." % [s.combat.other.name, dmg2, save2.report]
+			log.append(burst_log)
 		"mend":
 			member.focus -= 1
 			var patient_id := _weakest_id(s.party)
@@ -790,6 +841,14 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			s.combat.guards.append(actor)
 			log.append("%s rallies the party, restoring health, steeling nerves and drawing the next attack." % member.name)
 	if not s.combat.is_empty():
+		# If secondary foe was defeated by AoE splash while primary survives, clean it up cleanly.
+		if s.combat.other and int(s.combat.other.hp) <= 0:
+			log.append("%s fades from sight." % s.combat.other.name)
+			s.combat.foe_effects.erase(s.combat.other.id)
+			s.combat.initiative.erase(s.combat.other.id)
+			s.combat.order.erase(s.combat.other.id)
+			s.combat.index = s.combat.order.find(actor)
+			s.combat.other = {}
 		if s.combat.hp <= 0 and s.combat.other:
 			# Remove the defeated creature from initiative. Re-find the acting
 			# member because removing an earlier slot shifts its index.
@@ -847,6 +906,21 @@ static func _weakest_id(party: Dictionary) -> String:
 			weakest = p
 			weakest_id = id
 	return weakest_id
+
+static func _camp_banter(s: Dictionary) -> String:
+	var ids: Array = s.party.keys()
+	ids.sort()
+	if ids.size() < 2:
+		return ""
+	var a: Dictionary = s.party[ids[0]]
+	var b: Dictionary = s.party[ids[1]]
+	var site_name: String = s.get("scene", {}).get("name", "the road")
+	var beats := [
+		"By the watch-fire near %s, %s whets steel while %s keeps an eye on the dark." % [site_name, a.name, b.name],
+		"%s shares dried rations over the embers while %s sketches the paths ahead of %s." % [a.name, b.name, site_name],
+		"Under a low moon at %s, %s takes the first watch so %s can sleep undisturbed." % [site_name, a.name, b.name]
+	]
+	return beats[int(s.get("turn", 0)) % beats.size()]
 
 static func _heal(member: Dictionary, points: int) -> int:
 	var gained := mini(points, member.max_hp - member.hp)
@@ -1187,6 +1261,13 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	var slots := Character.slots(level, p.role in SPELLBOOK)
 	if p.get("max_slots") != slots or not _number(p.get("slots"), 0, slots) or not _number(p.get("hit_dice"), 0, level):
 		return false
+	if p.has("spells"):
+		var book: Array = SPELLBOOK.get(p.role, [])
+		if not p.spells is Array or p.spells.size() != (2 if book else 0):
+			return false
+		for sp in p.spells:
+			if sp not in book or p.spells.count(sp) != 1:
+				return false
 	if not p.get("conditions") is Array or p.conditions.size() > CONDITIONS.size():
 		return false
 	for status in p.conditions:
@@ -1200,7 +1281,7 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 	var worn := [p.build.gear] if p.has("build") else []
 	if not p.get("inventory") is Array or not p.get("equipment") in [worn,worn+[charm]]:
 		return false
-	if not p.inventory.all(func(item): return item in [TONIC,DRAUGHT,ANTITOXIN,SMOKE,charm]):
+	if not p.inventory.all(func(item): return item in [TONIC,DRAUGHT,ANTITOXIN,SMOKE,OIL,PHIAL,charm]):
 		return false
 	var wins := int(p.xp / 300)
 	var supplies: Array = SUPPLIES[p.build.kit] if p.has("build") else [TONIC]
@@ -1208,7 +1289,9 @@ static func _valid_member(p, fighting: bool, limit: int, charm: String) -> bool:
 		and p.inventory.count(TONIC) <= wins + supplies.count(TONIC) \
 		and p.inventory.count(DRAUGHT) <= supplies.count(DRAUGHT) \
 		and p.inventory.count(ANTITOXIN) <= 4 \
-		and p.inventory.count(SMOKE) <= 4
+		and p.inventory.count(SMOKE) <= 4 \
+		and p.inventory.count(OIL) <= 4 \
+		and p.inventory.count(PHIAL) <= 4
 
 static func _valid_foe(s: Dictionary, unit: Dictionary) -> bool:
 	var id = unit.get("id")

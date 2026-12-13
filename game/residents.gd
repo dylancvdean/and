@@ -3,6 +3,7 @@ extends RefCounted
 const Reach = preload("res://game/reach.gd")
 const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
+const Sites = preload("res://game/sites.gd")
 
 const LOCAL = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}
 const CAST = {
@@ -108,18 +109,39 @@ static func _topic(action: String) -> String:
 	for phrase in ["neri","courier","raft","bell","rescue"]:
 		if phrase in lower:
 			return "courier"
-	for phrase in ["survey","scrap","guild","faction"]:
+	for phrase in ["survey","scrap","guild","faction","rumor","secret","clue","road","where","nearby","other"]:
 		if phrase in lower:
 			return "survey"
 	if lower in ["talk","hello","hi","greet"] or lower.begins_with("/talk "):
 		return "greeting"
 	return "local"
 
+static func _story_advice(s: Dictionary, id: String, topic: String, world: Dictionary) -> String:
+	var person: Dictionary = s.residents[id]
+	var site_id: String = s.world.id
+	var exits: Dictionary = world.get("exits", {})
+	var lore := Sites.discovered_lore(s)
+	if topic == "survey":
+		var leads := []
+		for dest in exits:
+			if dest in s.story.sites:
+				var other: Dictionary = s.story.sites[dest]
+				leads.append("%s at %s" % [other.npc, other.name])
+		var lead_line := "Word travels from %s." % " and ".join(leads) if leads else ""
+		if lore:
+			return "%s %s" % [lead_line, "You've already uncovered %d clue%s—keep pressing." % [lore.size(), "s" if lore.size() != 1 else ""]]
+		return "%s %s" % [person.goal, lead_line]
+	if s.get("cleared", false):
+		return "The road around %s breathes easier with that threat put down. %s" % [world.name, person.goal]
+	if not lore.is_empty():
+		return "So you've seen the marks out there yourself. %s" % person.goal
+	return person.goal
+
 static func _advice(s: Dictionary, id: String, topic: String, quest: Dictionary, world: Dictionary) -> String:
 	if topic == "identity":
 		return "%s, %s. %s" % [s.residents[id].name,s.residents[id].role.to_lower(),s.residents[id].goal]
 	if s.has("story"):
-		return s.residents[id].goal
+		return _story_advice(s, id, topic, world)
 	if topic == "survey":
 		if world.scraps == 4:
 			return "The guilds finally share the chart. Every pilot has a copy."
@@ -200,10 +222,14 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 	if models:
 		var facts := {"name":person.name,"role":person.role,"goal":person.goal,"visitor":pc,
 			"rapport":score,"place":world.name,"visible_sign":world.event,"visits":world.visits,
+			"threat_cleared":s.get("cleared",false),"time_of_day":world.get("phase",{}).get("label",""),
 			"crew":quest.alliance,"objective":quest.objective,"advice":advice}
 		if s.has("story"):
 			facts.situation = s.story.premise
 			facts.location = s.story.sites[s.world.id].description
+			var clues := Sites.discovered_lore(s)
+			if clues:
+				facts.clues_found = clues.slice(-3)
 		facts.visitor_history = s.party[actor].get("bio","")
 		var proposal := await _dialogue(models,facts,memory,action)
 		if proposal:
@@ -211,9 +237,9 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 			shift = proposal.shift
 	else:
 		var lower := action.to_lower()
-		if "insult" in lower or "liar" in lower:
+		if "insult" in lower or "liar" in lower or "threaten" in lower or "fool" in lower:
 			shift = -1
-		elif "thank" in lower or "appreciate" in lower:
+		elif "thank" in lower or "appreciate" in lower or "help" in lower or "swear" in lower or "pledge" in lower:
 			shift = 1
 	var question := action.left(160).strip_edges()
 	if memory and memory.ask.to_lower() == question.to_lower() and memory.stage == quest.stage:

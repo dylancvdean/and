@@ -5,6 +5,8 @@ const Sites = preload("res://game/sites.gd")
 const Reach = preload("res://game/reach.gd")
 const Survey = preload("res://game/survey.gd")
 const Residents = preload("res://game/residents.gd")
+const World = preload("res://game/world.gd")
+const Party = preload("res://game/party.gd")
 var models
 
 func _init(provider):
@@ -106,14 +108,20 @@ func narrate(s, action, result) -> String:
 	if s.scene.has("shore"):
 		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
 	if s.has("world"):
-		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty
+		var phase := World.atmosphere(int(s.get("turn",0)))
+		facts += " " + s.world.region.premise + " Difficulty: " + s.difficulty + ". Time: " + phase.label + "."
+		var clues := Sites.discovered_lore(s)
+		if clues:
+			facts += "\nClues uncovered: " + " ".join(clues.slice(-2))
 	if s.has("survey") and not s.has("story"):
 		var courier := Survey.public_view(s)
 		facts += "\nCourier objective: " + courier.objective
 		if courier.alliance:
 			facts += " Crew: " + courier.alliance
 	if s.get("combat"):
-		facts += "\nEncounter: %s, %d HP. Round %d." % [s.combat.name,s.combat.hp,s.combat.round]
+		var intent := Party.foe_intent(s)
+		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""
+		facts += "\nEncounter: %s%s, %d/%d HP. Round %d. Threat: %s." % [s.combat.name,foe_state,s.combat.hp,s.combat.max_hp,s.combat.round,intent.get("title","Strike")]
 	# Private events and host notes can only affect public text via explicitly
 	# approved facts. The public transcript uses a separately editable guide.
 	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts

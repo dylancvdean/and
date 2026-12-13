@@ -224,15 +224,25 @@ func party():
 				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15,card)
 		if Party.prepared(m):
 			note("Prepared   "+", ".join(Party.prepared(m)).capitalize(),GOLD,14,card)
+			if id == actor and snapshot.combat.is_empty() and m.role in Party.SPELLBOOK:
+				var spell_row := HFlowContainer.new()
+				card.add_child(spell_row)
+				var active_spells := Party.prepared(m)
+				for sp in Party.SPELLBOOK[m.role]:
+					var btn := action(spell_row,("✓ " if sp in active_spells else "+ ") + sp.capitalize(),submit.bind("/prepare " + sp))
+					btn.tooltip_text = Party.SPELLS[sp]
+					if sp in active_spells:
+						btn.disabled = true
+						btn.add_theme_color_override("font_disabled_color",GOLD)
 		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
 		var worn := ", ".join(m.equipment) if m.equipment else "None"
 		note("Pack   %s\nEquipped   %s" % [pack,worn],SEA,14,card)
 		if id == actor:
 			var controls := HFlowContainer.new()
 			card.add_child(controls)
-			for op in ["equip","unequip","potion","draught","antitoxin","smoke","rest","short_rest"]:
+			for op in ["equip","unequip","potion","draught","antitoxin","smoke","oil","phial","rest","short_rest"]:
 				if op in snapshot.actions:
-					var caption: String = {"potion":"Drink tonic","antitoxin":"Take antitoxin","smoke":"Smoke vial"}.get(op,op.capitalize())
+					var caption: String = {"potion":"Drink tonic","antitoxin":"Take antitoxin","smoke":"Smoke vial","oil":"Whetstone oil","phial":"Starlight phial"}.get(op,op.capitalize())
 					action(controls,caption,submit.bind("/op "+op))
 
 func region():
@@ -240,13 +250,26 @@ func region():
 	var story: Dictionary = snapshot.get("story",{})
 	note(world.name,GOLD,22)
 	var difficulty: String = snapshot.get("difficulty","standard").capitalize()
+	var phase_label: String = world.get("phase",{}).get("label","")
+	var prog: Dictionary = snapshot.get("site_progress",{})
+	var threat_note := "Area secured" if snapshot.get("cleared",false) else "Threat lurking"
 	if story:
 		note(story.title,SEA,18)
 		note(story.premise)
-		note("%s    •    Difficulty   %s" % [story.biome.capitalize(),difficulty],SEA)
+		var meta := "%s   ·   %s   ·   %s" % [story.biome.capitalize(),difficulty,threat_note]
+		if phase_label:
+			meta += "   ·   " + phase_label
+		if prog.get("total",0) > 0:
+			meta += "   ·   %d/%d landmarks" % [prog.done,prog.total]
+		note(meta,SEA,15)
 	else:
 		note(world.premise)
-		note("Survey scraps   %d/4    •    Difficulty   %s" % [world.get("scraps",0),difficulty],SEA)
+		note("Survey scraps   %d/4    •    Difficulty   %s    •    %s" % [world.get("scraps",0),difficulty,threat_note],SEA)
+	var clues: Array = snapshot.get("clues",[])
+	if clues:
+		note("UNCOVERED SECRETS & CLUES",GOLD,14)
+		for clue in clues:
+			note("✦  " + str(clue),WHITE,15)
 	if snapshot.get("npcs",[]):
 		note("PEOPLE HERE",GOLD,14)
 		for npc in snapshot.npcs:
@@ -282,10 +305,16 @@ func region():
 			note(str(faction))
 	var sites: Array = snapshot.get("props",[]).filter(func(prop): return prop.id.begins_with("site_"))
 	if sites:
+		var verbs := {}
+		for inter in snapshot.get("interactions",[]):
+			if inter.id.begins_with("site_") and inter.ops:
+				verbs[inter.at] = inter.ops[0]
+		sites.sort_custom(func(a,b): return int(a.lit) < int(b.lit))
 		note("PLACES TO EXPLORE",GOLD,14)
 		for prop in sites:
 			var line := row()
-			note(prop.label,WHITE,16,line)
+			var verb_tag := "  ·  " + str(verbs[prop.at]).capitalize() if not prop.lit and prop.at in verbs and verbs[prop.at] != "inspect" else ""
+			note(prop.label + verb_tag, Color("8a7c69") if prop.lit else WHITE, 15, line)
 			if snapshot.at == prop.at:
 				note("You are here",SEA,14,line)
 			else:

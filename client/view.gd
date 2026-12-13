@@ -42,6 +42,8 @@ const HELP = {
 	"mark":"Spend focus to mark a foe for +1d6 bonus weapon damage.",
 	"antitoxin":"Clear Poisoned/Frightened and restore 1d4 HP.",
 	"smoke":"Shatter a smoke vial to become Warded and Disengaged.",
+	"oil":"Coat arms in whetstone oil (+2 attack damage until long rest).",
+	"phial":"Hurl a starlight phial for 2d4 + 2 radiant damage to all foes.",
 	"flee":"Retreat from the encounter."
 }
 const GOLD = Color("d8a95a")
@@ -118,6 +120,7 @@ var dragging := false
 var zoom_controls := HBoxContainer.new()
 var clock := 0.0
 var floaters := []
+var vfx := []
 const VERBS = {"take":"Take pearl","open":"Open gate","salvage":"Take rope","rig":"Rig winch","hear_bell":"Listen","light":"Light lamp","dim":"Dim lamp"}
 
 func place(control: Control, x, y, w, h, size := 16):
@@ -172,13 +175,21 @@ func pick(cell: int) -> bool:
 			push_button(group,contextual(item,op),choose.bind("/use %s %s" % [item.id,op],cell))
 	if cell == snapshot.get("at",-1) and destination:
 		push_button(group,"Travel together",choose.bind("/travel "+destination,cell))
+	if cell == snapshot.get("at",-1) and local_npc.get("at",-1) == cell:
+		var npc_head := Label.new()
+		npc_head.text = local_npc.name + " · " + local_npc.role.capitalize()
+		npc_head.clip_text = true
+		npc_head.add_theme_color_override("font_color",GOLD)
+		group.add_child(npc_head)
+		push_button(group,"Greet",choose.bind("/talk "+local_npc.id,cell))
+		push_button(group,"Ask their story",choose.bind("Who are you and what do you want?",cell))
+		push_button(group,"Ask for rumors & leads",choose.bind("What rumors or clues have you heard nearby?",cell))
+		push_button(group,"Pledge your aid",choose.bind("We swear to help—thank you for trusting us.",cell))
 	if not group.get_child_count():
 		group.free()
 		return false
 	if cell != snapshot.at:
 		push_button(group,"Walk here",choose.bind("",cell))
-	elif local_npc.get("at",-1) == cell:
-		push_button(group,"Talk",choose.bind("/talk "+local_npc.id,cell))
 	for child in context.get_children():
 		context.remove_child(child)
 		child.queue_free()
@@ -502,7 +513,7 @@ func refresh_actions():
 	for op in actions:
 		var index := ops.get_child_count()
 		var key := str((index+1)%10) if index < 10 else ""
-		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial"}.get(op,op.capitalize())
+		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
 		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),send.bind("/ai" if op == "ai" else "/op "+op))
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	var multi_party := party.size() > 1 and combat.is_empty()
@@ -633,6 +644,10 @@ func spawn_floater(cell: int, text: String, color: Color):
 	if cell >= 0 and cell < centers.size():
 		floaters.append({"cell":cell, "text":text, "color":color, "age":0.0})
 
+func spawn_vfx(kind: String, from_cell: int, to_cell: int, color: Color):
+	if to_cell >= 0 and to_cell < centers.size():
+		vfx.append({"kind":kind, "from":from_cell, "to":to_cell, "color":color, "age":0.0})
+
 func present(data: Dictionary, notice: String):
 	var prev_party := party.duplicate(true)
 	var prev_foes := foes.duplicate(true)
@@ -644,6 +659,7 @@ func present(data: Dictionary, notice: String):
 	court = story.is_empty() and world.get("id","court") == "court"
 	if changed:
 		floaters.clear()
+		vfx.clear()
 		prepare_map()
 	combat = data.get("combat",{})
 	foes.clear()
@@ -658,29 +674,36 @@ func present(data: Dictionary, notice: String):
 				var delta := int(party[id].hp) - int(prev_party[id].hp)
 				if delta < 0:
 					spawn_floater(int(party[id].at), str(delta), Color("ff7a7a"))
+					spawn_vfx("slash", int(party[id].at), int(party[id].at), Color("ff6e5e"))
 				elif delta > 0:
 					spawn_floater(int(party[id].at), "+%d HP" % delta, Color("7ee8b2"))
+					spawn_vfx("halo", int(party[id].at), int(party[id].at), GOLD)
 		var latest: String = data.journal.back() if data.get("journal",[]) else ""
 		var was_crit := "critically hits" in latest
 		if was_crit:
 			ambience.play_hit(true)
 		elif "hits " in latest:
 			ambience.play_hit(false)
-		elif "blessing" in latest or "starlight" in latest or "Frostbite" in latest or "Sunburst" in latest or "renews" in latest or "weaves a ward" in latest:
+		elif "blessing" in latest or "starlight" in latest or "Frostbite" in latest or "Sunburst" in latest or "renews" in latest or "weaves a ward" in latest or "whetstone oil" in latest:
 			ambience.play_spell()
 		elif "d20 (" in latest:
 			ambience.play_dice()
 		for prev_cell in prev_foes:
 			var pf: Dictionary = prev_foes[prev_cell]
 			var matched := false
+			var src_cell := int(party.get(actor, {}).get("at", prev_cell))
+			var vfx_kind := "beam" if ("starlight" in latest or "Frostbite" in latest or "Sunburst" in latest or "volley" in latest) else "slash"
+			var vfx_color := Color("8bd3ff") if "Frostbite" in latest else (Color("e0b8ff") if "starlight" in latest else (GOLD if was_crit else Color("ff9e75")))
 			for cell in foes:
 				if foes[cell].get("id") == pf.get("id"):
 					matched = true
 					var fdelta := int(foes[cell].hp) - int(pf.hp)
 					if fdelta < 0:
 						spawn_floater(int(cell), "%d CRIT!" % fdelta if was_crit else str(fdelta), GOLD if was_crit else Color("ff9e75"))
+						spawn_vfx(vfx_kind, src_cell, int(cell), vfx_color)
 			if not matched:
 				spawn_floater(int(prev_cell), "DEFEATED!", GOLD)
+				spawn_vfx(vfx_kind, src_cell, int(prev_cell), GOLD)
 	var people = data.get("npcs",[])
 	local_npc = people.front() if people else {}
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
@@ -804,11 +827,14 @@ func zoom_at(factor: float, anchor: Vector2):
 	var mouse := anchor - MAP_CENTER
 	set_camera(next,mouse-(mouse-pan)*next/map_scale)
 
-func hex(p: Vector2, tint: Color, scale_factor := 1.0):
+func hex(p: Vector2, tint: Color, scale_factor := 1.0, rim := Color.TRANSPARENT):
 	var poly := PackedVector2Array()
 	for offset in [Vector2(0,-1),Vector2(1,-0.5),Vector2(1,0.5),Vector2(0,1),Vector2(-1,0.5),Vector2(-1,-0.5)]:
 		poly.append(p+offset*Vector2(half_width,radius)*scale_factor)
 	draw_colored_polygon(poly,tint)
+	if rim.a > 0.0:
+		poly.append(poly[0])
+		draw_polyline(poly,rim,1.0,true)
 
 func target_at(cell):
 	if not court:
@@ -952,6 +978,14 @@ func _process(dt):
 			if f.age < 1.35:
 				kept.append(f)
 		floaters = kept
+		alive = true
+	if vfx.size() > 0:
+		var kept_vfx := []
+		for e in vfx:
+			e.age += dt
+			if e.age < 0.45:
+				kept_vfx.append(e)
+		vfx = kept_vfx
 		alive = true
 	if snapshot and visible and not DisplayServer.get_name().to_lower().contains("headless"):
 		clock += dt
@@ -1188,7 +1222,7 @@ func draw_scene():
 				var ripple := p + Vector2((k*17+i)%24-16,k*6-12)
 				draw_line(ripple,ripple+Vector2(10,0),Color("63968b"),1)
 			continue
-		hex(p,color,0.97)
+		hex(p,color,0.97,Color(color.darkened(0.45),0.55))
 		hex(p,color.lightened(0.05),0.87)
 		for k in 5:
 			var speck := p+Vector2(((i+11)*37+k*17)%43-21,((i+3)*11+k*23)%19-9)
@@ -1259,6 +1293,12 @@ func draw_scene():
 func draw_path():
 	if context.visible or preview.size() < 2:
 		return
+	if combat.is_empty() and snapshot.get("linked",true) and party.size() > 1 and actor in party:
+		var lead_pt := map_pos(int(party[actor].at))
+		for id in party:
+			if id != actor and party[id].hp > 0 and party[id].ai:
+				var ally_pt := map_pos(int(party[id].at))
+				draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
 	var points := PackedVector2Array()
 	for cell in preview:
 		points.append(map_pos(cell))
@@ -1682,6 +1722,16 @@ func draw_party():
 					occupied.append(Rect2(project(tip)-Vector2(8,10),Vector2(16,10)))
 			var coat := Color.from_string(m.appearance,SEA)
 			person(point,coat if m.hp > 0 else Color("6a6a6a"),m)
+			if combat and m.hp <= 0:
+				var ds: Dictionary = combat.get("death_saves",{}).get(id,{"s":0,"f":0})
+				if "Stabilized" in m.get("conditions",[]):
+					draw_rect(Rect2(point+Vector2(-24,4),Vector2(48,14)),Color("16110ee6"))
+					label(point+Vector2(-20,15),"STABLE",10,SEA)
+				else:
+					draw_rect(Rect2(point+Vector2(-22,5),Vector2(44,12)),Color("16110ee6"))
+					for pip in 3:
+						draw_circle(point+Vector2(-16+pip*6,11),2.3,Color("6ee7b7") if pip < int(ds.s) else Color("3c332c"))
+						draw_circle(point+Vector2(4+pip*6,11),2.3,Color("ff6b6b") if pip < int(ds.f) else Color("3c332c"))
 			occupied.append(Rect2(project(point-Vector2(14,50)),Vector2(30,54)*map_scale))
 	for foe in foes.values():
 		var p := map_pos(foe.at)
@@ -1789,6 +1839,49 @@ func draw_atmosphere():
 		draw_circle(Vector2(x, y), r * 2.4, Color(mote_color, pulse * 0.14))
 		draw_circle(Vector2(x, y), r, Color(mote_color, pulse * 0.68))
 
+func draw_vfx():
+	for e in vfx:
+		var t: float = e.age / 0.45
+		var alpha := clampf(1.0 - t, 0.0, 1.0)
+		var dst := pos(e.to) - Vector2(0, 22)
+		var col := Color(e.color, alpha)
+		match e.kind:
+			"beam":
+				if e.from >= 0 and e.from < centers.size():
+					var src := pos(e.from) - Vector2(0, 24)
+					draw_line(src, dst, Color(e.color, alpha * 0.45), 6.0 * (1.0 - t * 0.5), true)
+					draw_line(src, dst, Color(WHITE, alpha * 0.9), 2.0, true)
+				draw_arc(dst, 10.0 + t * 26.0, 0, TAU, 24, col, 2.2, true)
+			"halo":
+				draw_arc(dst + Vector2(0, 14 - t * 24.0), 12.0 + t * 18.0, 0, TAU, 24, col, 2.0, true)
+			_:
+				var span := 18.0 + t * 14.0
+				draw_line(dst + Vector2(-span, -span * 0.7), dst + Vector2(span, span * 0.7), col, 3.2, true)
+				draw_line(dst + Vector2(-span * 0.6, -span * 0.4), dst + Vector2(span * 0.6, span * 0.4), Color(WHITE, alpha), 1.5, true)
+				draw_arc(dst, 8.0 + t * 20.0, 0, TAU, 18, Color(e.color, alpha * 0.5), 1.5, true)
+
+func draw_enemy_card():
+	if combat.is_empty() or hover not in foes:
+		return
+	var foe: Dictionary = foes[hover]
+	var fid: String = foe.get("id", focus)
+	var stats := PartyRules._foe(snapshot, fid)
+	var intent := PartyRules.foe_intent(snapshot, fid)
+	var effects := PartyRules.foe_effects(snapshot, fid)
+	var card := Rect2(666, 102, 244, 108)
+	draw_rect(card, Color("17120ef0"))
+	draw_rect(card, GOLD if fid == focus else Color("85663e"), false, 1.5)
+	draw_rect(card.grow(-4), Color("453421"), false, 1.0)
+	var title_line := "%s  ·  %s" % [foe.name, stats.get("trait","Foe")]
+	draw_string(serif, card.position + Vector2(12, 24), title_line, HORIZONTAL_ALIGNMENT_LEFT, 220, 15, GOLD if not intent.get("bloodied",false) else Color("ff8c7a"))
+	var stat_line := "HP %d/%d  ·  AC %d  ·  Rng %d  ·  Spd %d" % [foe.hp, foe.max_hp, int(stats.ac) + PartyRules._adjust(snapshot), int(stats.get("range",1)), int(stats.get("speed",4))]
+	label(card.position + Vector2(12, 46), stat_line, 12, WHITE, 222)
+	var eff_line := "Effects: " + (", ".join(effects) if effects else "None") + ("  ·  BLOODIED" if intent.get("bloodied",false) else "")
+	label(card.position + Vector2(12, 66), eff_line, 12, Color("ffa094") if intent.get("bloodied",false) else SEA, 222)
+	if intent:
+		label(card.position + Vector2(12, 86), "Next: " + intent.title, 12, GOLD, 222)
+		label(card.position + Vector2(12, 101), intent.detail, 11, Color("c4b49a"), 222)
+
 func draw_floaters():
 	for f in floaters:
 		var p := pos(f.cell) + Vector2(0, -48.0 - f.age * 36.0)
@@ -1812,7 +1905,9 @@ func _draw():
 		draw_party()
 		draw_set_transform(Vector2.ZERO)
 		draw_atmosphere()
+		draw_vfx()
 		draw_labels()
+		draw_enemy_card()
 		draw_floaters()
 		draw_hud()
 	# Subtle dark vignette framing the battlemap like a candlelit tabletop

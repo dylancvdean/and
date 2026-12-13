@@ -273,4 +273,42 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	Party.follow(ls, "p1", [56, 48, 40, 32, 24, 18])
 	assert(ls.party.p2.at == 24)
 	assert(Party.valid(ls))
+	# 8. Clue Codex & discovered count
+	var clues := Sites.discovered_lore(ls)
+	assert(clues.size() >= 1)
+	var prog := Sites.discovered_count(ls)
+	assert(prog.done == prog.total and prog.total == 10)
+	# 9. Out-of-combat spell preparation swap
+	var mage: Dictionary = ls.party.p2
+	assert(Party.prepare_spell(mage, "ward") != "")
+	assert("ward" in Party.prepared(mage) and Party.prepared(mage).size() == 2)
+	assert(Party.prepare_spell(mage, "ward") == "")
+	assert(Party.prepare_spell(ls.party.p1, "ward") == "")
+	assert(Party.valid(ls))
+	var reloaded: Dictionary = JSON.parse_string(JSON.stringify(ls))
+	Party.upgrade(reloaded)
+	assert(Party.valid(reloaded))
+	# 10. Whetstone oil, Starlight phial AoE, Sunburst AoE, and campfire rest banter
+	var pair := _state(["Guardian", "Mage"])
+	pair.world = {"id": "archive"}
+	pair.party.p1.inventory.append(Party.OIL)
+	pair.party.p1.inventory.append(Party.PHIAL)
+	var oil_log := Party.resolve(pair, "p1", "oil", rng)
+	assert("whetstone oil" in oil_log and "Sharpened" in pair.party.p1.conditions)
+	var rest_check := _state(["Guardian", "Mage"])
+	rest_check.party.p1.hp = 5
+	var rest_log := Party.resolve(rest_check, "p1", "rest", rng)
+	assert("Hero1" in rest_log and "Hero2" in rest_log and "After a long rest" in rest_log)
+	assert(Party.resolve(pair, "p1", "challenge", rng))
+	assert(pair.combat.other != {})
+	pair.combat.initiative = {"p1": 20, "p2": 18, "@foe": 3, "@echo": 4}
+	pair.combat.order = ["p1", "p2", "@echo", "@foe"]
+	pair.combat.index = 0
+	var hp1_before := int(pair.combat.hp)
+	var hp2_before := int(pair.combat.other.hp)
+	var phial_log := Party.resolve(pair, "p1", "phial", rng)
+	assert("starlight phial" in phial_log and (pair.combat.is_empty() or int(pair.combat.hp) < hp1_before))
+	if not pair.combat.is_empty() and pair.combat.other:
+		assert(int(pair.combat.other.hp) < hp2_before)
+	assert(Party.valid(pair))
 	return true
