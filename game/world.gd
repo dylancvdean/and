@@ -524,15 +524,18 @@ static func _absence(s: Dictionary, id: String, models, travelers := []) -> Stri
 	var place: Dictionary = w.places[id]
 	var elapsed := maxi(1,int(s.turn) - int(place.away.turn))
 	var sign: String = ["shelter","lanterns","silence"][(elapsed + int(place.visits) + 1) % 3]
-	var event := "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
-	if models:
+	var forced := Chronicle.sign_for(s, id)
+	if forced:
+		sign = forced
+	elif models:
 		var motives := "The pilots of %s want to keep the ferry running. %s wants exclusive access." % [w.region.guild,w.region.rival]
 		if s.has("story"):
 			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
 		var recent_text := "\n".join(s.journal.slice(-3)).right(900)
 		for line in Chronicle.heard(s, id, 3) + Chronicle.private_notes(s, id, 2):
 			recent_text += "\n" + str(line)
-		var draft = await models.generate(false, """Private DM notes (gritty classic fantasy — concrete physical changes, weather, tracks, faction moves; 2-3 sentences):
+		var data = await models.structured("""Choose one permitted outward effect for the returning party. Return exactly {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not propose other world changes.
+Private DM notes:
 %s
 Region: %s
 Local motives: %s
@@ -540,23 +543,12 @@ Previous offscreen event: %s
 Recent public events:
 %s
 Location: %s. Gate open: %s. Threat cleared: %s. Explored: %s.
-Table: The company has been away for %d turns. What happened here out of sight?
-DM: """ % [s.notes,w.region.premise,motives,place.private_event,
+Table: The company has been away for %d turns.
+""" % [s.notes,w.region.premise,motives,place.private_event,
 			recent_text,_name(w,id),place.away.open,
 			place.away.cleared,place.explored,elapsed])
-		if Reach.text_ok(draft,1200):
-			var data = await models.structured("""Select one outward effect that fits the private event. Return {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not include any prose.
-""" + draft)
-			if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
-				event = draft
-				sign = data.sign
-	var forced := Chronicle.sign_for(s, id)
-	if forced:
-		sign = forced
-		if not models or event.begins_with("After "):
-			var notes := Chronicle.private_notes(s, id, 1)
-			event = notes[0] if notes else "After %d turns, the locals leave a sign of %s." % [elapsed,sign]
-	place.private_event = event
+		if data is Dictionary and data.size() == 1 and data.get("sign") in SIGNS:
+			sign = data.sign
 	place.sign = sign
 	place.visits += 1
 	var healed := false
@@ -566,6 +558,8 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 			if member.get("hp",0) > 0 and member.hp < member.max_hp:
 				member.hp += 1
 				healed = true
+	place.private_event = "After %d turns, the locals leave a sign of %s.%s" % [
+		elapsed,sign," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 	return "After %d turns away, you return to %s. %s%s" % [
 		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 

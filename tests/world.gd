@@ -11,10 +11,7 @@ class Models:
 
 	func generate(chat, prompt):
 		assert(not chat)
-		if "Private DM notes" in prompt:
-			private_calls += 1
-			assert("test-secret" in prompt)
-			return "A hidden meeting between the ferrymen."
+		assert(not "Private DM notes" in prompt)
 		return "The rain falls in silver sheets."
 
 	func structured(prompt):
@@ -22,7 +19,9 @@ class Models:
 			return {"premise":"The river changed course.", "guild":"Rush", "rival":"Willow",
 				"quay":"Silt", "archive":"Stairs", "fen":"Flats"}
 		if "outward effect" in prompt:
-			return {"sign":"silence", "hp":99999} if malformed else {"sign":"shelter"}
+			private_calls += 1
+			assert("test-secret" in prompt)
+			return {"sign":"silence","event":"A hidden meeting opened the gate.","hp":99999} if malformed else {"sign":"shelter"}
 		layouts += 1
 		return {"keeper":19, "relic":36, "gate":4, "rocks":[23] if malformed else [13,45,51,22]}
 
@@ -79,7 +78,7 @@ func _initialize():
 	assert(models.layouts == 2 and models.private_calls == 1 and s.scene == quay)
 	assert(s.party.a.hp == 3 and s.party.b.hp == 0)
 	assert(not "hidden meeting" in JSON.stringify(World.public_view(s)))
-	assert("hidden meeting" in s.world.places.quay.private_event)
+	assert("sign of shelter" in s.world.places.quay.private_event and "regains 1 HP" in s.world.places.quay.private_event)
 	models.malformed = true
 	await cross(s,"fen",models)
 	assert("share the ferry" in World.explore(s))
