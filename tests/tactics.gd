@@ -12,6 +12,8 @@ const Director = preload("res://game/director.gd")
 const Expedition = preload("res://game/expedition.gd")
 const Content = preload("res://engine/content.gd")
 const Rulings = preload("res://game/rulings.gd")
+const Grid = Party.Grid
+const Companions = preload("res://game/companions.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -33,9 +35,143 @@ func _initialize():
 	assert(_shove_mark_and_spells())
 	assert(_stabilize_and_dying_flow())
 	assert(_enemy_archetypes_and_atmosphere())
+	assert(_scaled_encounters_and_spell_tiers())
+	assert(_ledge_cover_and_reactions())
+	assert(_stabilization_and_approval())
 	assert(await _intents_consumables_ai_and_landmarks())
 	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
 	quit()
+
+func _scaled_encounters_and_spell_tiers() -> bool:
+	var s := _state(["Mage","Guardian"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1729
+	s.scene.rocks = []
+	assert(not Party.prepare_spell(s.party.p1,"ice_lance"))
+	assert(Party.grant_xp(s.party.p1,6500) and Party.grant_xp(s.party.p2,6500))
+	assert(s.party.p1.level == 5 and s.party.p1.higher_slots == [3,2,0])
+	assert(Party.prepare_spell(s.party.p1,"chain_lightning"))
+	assert(Party.resolve(s,"p1","challenge",rng))
+	assert(Party.foes(s).size() == 3 and Party.valid(s))
+	assert(Party.foe_trait(s,Party.HEXER) == "Arcane" and Party.foe_trait(s,Party.BRUTE) == "Crushing")
+	assert(Party._foe_hp(s,Party.FOE) == 27)
+	s.party.p1.at = 35
+	s.party.p2.at = 63
+	for i in Party.foes(s).size():
+		var unit := Party._unit(s,Party.foes(s)[i].id)
+		unit.at = [36,37,43][i]
+	s.combat.initiative = {"p1":20,"p2":19,"@foe":4,"@hexer":3,"@brute":2}
+	s.combat.order = ["p1","p2","@foe","@hexer","@brute"]
+	s.combat.index = 0
+	assert(Party.target(s,"p1",Party.BRUTE) and Party.foes(s).size() == 3)
+	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
+	Party.upgrade(loaded)
+	assert(Party.valid(loaded) and Party.focus(loaded) == Party.BRUTE)
+	var cast := Party.resolve(loaded,"p1","chain_lightning",rng)
+	assert(cast.count(" takes ") == 3 and Character.slot_count(loaded.party.p1,3) == 1, cast + str(loaded.party.p1.higher_slots))
+	assert(loaded.party.p1.slots == s.party.p1.slots and Party.valid(loaded))
+	var survivor: Dictionary = Party.foes(loaded)[0]
+	assert(Party.target(loaded,"p2",survivor.id))
+	loaded.party.p2.at = 32
+	loaded.combat.at = 33
+	loaded.combat.hp = loaded.combat.max_hp
+	assert("Extra Attack" in Party.resolve(loaded,"p2","attack",rng))
+	assert(Party.valid(loaded))
+	Character.long_rest(loaded.party.p1)
+	assert(loaded.party.p1.higher_slots == [3,2,0])
+	var old := _state(["Mage"])
+	Party.grant_xp(old.party.p1,900)
+	old.party.p1.erase("higher_slots")
+	old.party.p1.slots = 0
+	Party.upgrade(old)
+	assert(old.party.p1.higher_slots == [2,0,0] and old.party.p1.slots == 0 and Party.valid(old))
+	assert(Rules.level(34000) == 8 and Character.higher_capacity(8,"Healer") == [3,3,2])
+	return true
+
+func _ledge_cover_and_reactions() -> bool:
+	var s := _state(["Guardian","Mage"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 987
+	s.scene.rocks = []
+	s.scene.elevation = []
+	s.scene.elevation.resize(Grid.count(s.scene))
+	s.scene.elevation.fill(0)
+	for height in [0,3,4,6]:
+		s.scene.elevation[57] = height
+		assert(Grid.cover(s.scene,56,58) == {0:0,3:2,4:5,6:-1}[height])
+	s.scene.elevation[56] = 15
+	s.scene.elevation[57] = 15
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 56
+	s.party.p2.at = 63
+	s.combat.at = 57
+	s.combat.initiative = {"p1":20,"p2":19,"@foe":2}
+	s.combat.order = ["p1","p2","@foe"]
+	s.combat.index = 0
+	assert("push" in Party.actions(s,"p1"))
+	for seed in 100:
+		rng.seed = seed
+		if Character.check(s.party.p1,"athletics",11,rng).success:
+			rng.seed = seed
+			break
+	var pushed := Party.resolve(s,"p1","push",rng)
+	assert("1d6" in pushed and s.combat.at == 58 and "Prone" in Party.foe_effects(s))
+	assert(Party.valid(s))
+	s.scene.elevation.fill(0)
+	s.combat.at = 27
+	s.party.p2.at = 35
+	s.combat.foe_effects.clear()
+	assert(Party.provokes_oa(s,"p2",43).size() == 1)
+	assert("Opportunity attack!" in Party.move(s,"p2",43,rng).outcome)
+	assert(s.combat.reactions == [Party.FOE])
+	assert(Party.move(s,"p2",35,rng) and Party.provokes_oa(s,"p2",43).is_empty())
+	assert(Party.move(s,"p2",43,rng) and Party.valid(s))
+	s.party.p1.at = 26
+	var reaction := PackedStringArray()
+	Party._ally_opportunity(s,s.combat,29,rng,reaction)
+	assert("p1" in s.combat.reactions and reaction[0] == "Opportunity attack!")
+	reaction.clear()
+	assert(not Party._ally_opportunity(s,s.combat,29,rng,reaction) and reaction.is_empty())
+	return true
+
+func _stabilization_and_approval() -> bool:
+	var s := _state(["Guardian","Paladin","Mage"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 87
+	s.scene.rocks = []
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 56
+	s.party.p2.at = 57
+	s.party.p3.at = 58
+	s.party.p3.hp = 0
+	s.combat.at = 0
+	s.combat.initiative = {"p1":20,"p2":19,"p3":18,"@foe":2}
+	s.combat.order = ["p1","p2","p3","@foe"]
+	s.combat.index = 1
+	for seed in 100:
+		rng.seed = seed
+		if Character.check(s.party.p2,"medicine",10,rng).success:
+			rng.seed = seed
+			break
+	var saved := Party.resolve(s,"p2","stabilize",rng)
+	assert("remains unconscious" in saved and "Death save" not in saved)
+	assert(s.party.p3.hp == 0 and "Stabilized" in s.party.p3.conditions and Party.valid(s))
+	s.party.p3.conditions.erase("Stabilized")
+	s.combat.death_saves.p3 = {"s":0,"f":3}
+	Party.upgrade(s)
+	assert("Fallen" in s.party.p3.conditions and Party._heal(s.party.p3,10) == 0 and Party.valid(s))
+	Party._end(s)
+	Companions.record_action(s,"p1","aid")
+	assert(Companions.public_view(s,"p1").p2.score == 2)
+	assert("trust" not in Companions.public_view(s,"p1").p2.choices)
+	Companions.record_action(s,"p1","promise_kept")
+	assert("trust" in Companions.public_view(s,"p1").p2.choices)
+	assert("earned my trust" in Companions.converse(s,"p1","p2","trust"))
+	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
+	assert(Companions.valid(loaded) and Companions.public_view(loaded,"p1").p2.score == 4)
+	loaded.party.p2.at = 0
+	assert(Companions.converse(loaded,"p1","p2","trust").is_empty())
+	return true
 
 func _advantage_and_death_saves() -> bool:
 	var rng := RandomNumberGenerator.new()

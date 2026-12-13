@@ -59,12 +59,10 @@ static func death_save(rng: RandomNumberGenerator) -> Dictionary:
 		return {"die": die, "revive": false, "success": 1, "fail": 0, "report": "Death save · d20 (%d) · Success." % die}
 	return {"die": die, "revive": false, "success": 0, "fail": 1, "report": "Death save · d20 (%d) · Failure." % die}
 
-# The initial adventure has four levels of advancement.
+const LEVEL_XP = [0,300,900,2700,6500,14000,23000,34000]
+
 static func level(xp: int) -> int:
-	if xp >= 2700:
-		return 4
-	if xp >= 900:
-		return 3
-	if xp >= 300:
-		return 2
+	for i in range(LEVEL_XP.size()-1,0,-1):
+		if xp >= LEVEL_XP[i]:
+			return i + 1
 	return 1

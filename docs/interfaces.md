@@ -55,3 +55,17 @@ The launcher passes a JSON seed as `--story` and a JSON array as `--lineup` with
 Each expanded map persists its outline index in `scene.shape`, obstacle positions in `scene.rocks` and 16 records in `world.places[id].features`. Each record has a kind, tile and used flag. Inspecting leaves that flag unchanged. Crystal balance is derived from opened caches, extracted crystals and activated shrines across all visited sites. The host checks reachability, duplicate placements, item counts and a nonnegative balance.
 
 Run `tests/new_game.gd` as a Godot script to check the editor, travel, shared discoveries, party sheets, dialogue and serialization. Add `-- --live` with the model endpoints running to include the raw draft and instruction model.
+
+## Companion approval
+
+`game/companions.gd` exposes `record_action(state, actor_id, event)` for the
+encounter engine or a world-fact ledger. Call it once per committed action,
+on the same working state that will be saved, after resolving success and
+positioning. Supported tags are `aid`, `victory`, `retreat`, `promise_kept`,
+`promise_broken`, and `discovery`. Unknown tags and non-player actors are
+ignored. Only conscious, nearby AI companions with line of sight react.
+Approval is per player/companion and bounded to −10…10. Saves without
+`companion_approval` start neutral. The snapshot's `companions` projection
+exposes a player's own approval and dialogue choices. Choices are invoked
+with `/companion <party-id> <choice-id>` outside combat while nearby; talking
+doesn't change the score.

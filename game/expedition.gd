@@ -16,6 +16,7 @@ const Rulings = preload("res://game/rulings.gd")
 const Content = preload("res://engine/content.gd")
 const Architect = preload("res://engine/architect.gd")
 const Quests = preload("res://game/quests.gd")
+const Companions = preload("res://game/companions.gd")
 const PRESETS = {"story":-3, "standard":0, "perilous":3}
 
 var director
@@ -160,7 +161,7 @@ static func valid(s, migrating := false) -> bool:
 		return false
 	if s.has("story") and not Reach.text_ok(s.get("guide"),2000):
 		return false
-	if not Party.valid(s) or not World.valid(s) or not Rulings.valid(s):
+	if not Party.valid(s) or not Companions.valid(s) or not World.valid(s) or not Rulings.valid(s):
 		return false
 	if "pack" in s:
 		if not Content.valid(s.pack):
@@ -189,6 +190,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.foes = Party.foes(s)
 	data.focus = Party.focus(s)
 	data.npcs = Residents.public_view(s,actor)
+	data.companions = Companions.public_view(s,actor)
 	data.current = Party.current(s)
 	data.reachable = Party.reachable(s,actor)
 	data.attack_range = Party.attack_range(s,actor)
@@ -288,6 +290,9 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		if s.at == s.survey.props[s.world.id].at:
 			return Survey.public_view(s).objective
 	match parts[0]:
+		"/companion":
+			if parts.size() == 3:
+				return Companions.converse(s,actor,parts[1],parts[2])
 		"/target":
 			if parts.size() == 2 and parts[1] != Party.focus(s) and Party.target(s,actor,parts[1]):
 				return "%s focuses on %s." % [s.party[actor].name,s.combat.name]
@@ -350,7 +355,18 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts[1] in Survey.actions(s,s.at):
 				return Survey.resolve(s,s.at,parts[1])
 			if parts[1] in Party.actions(s,actor):
-				return Party.resolve(s,actor,parts[1],rng)
+				var op := parts[1]
+				var patient := Party._downed_adjacent(s,actor) if op == "stabilize" else ""
+				var uncleared: bool = not s.cleared
+				var outcome := Party.resolve(s,actor,op,rng)
+				if outcome:
+					if patient and (s.party[patient].hp > 0 or "Stabilized" in s.party[patient].conditions):
+						Companions.record_action(s,actor,"aid")
+					if op == "flee":
+						Companions.record_action(s,actor,"retreat")
+					elif uncleared and s.cleared:
+						Companions.record_action(s,actor,"victory")
+				return outcome
 			if "pack" in s and s.world.id == "court" and not s.combat:
 				return Content.interact(s.pack,s.at,parts[1])
 	return ""
@@ -508,6 +524,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 						var discovered := await World.discover_mentioned_place(s, narration, action, director.models)
 						if discovered:
 							Residents.register_resident(s, discovered.id, discovered.spec)
+							Companions.record_action(s,actor,"discovery")
 							prose += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
 			elif director.models:
 				prose = "\nNarration unavailable."
@@ -527,6 +544,7 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 		var discovered := await World.discover_mentioned_place(s, reply, action, director.models)
 		if discovered:
 			Residents.register_resident(s, discovered.id, discovered.spec)
+			Companions.record_action(s,actor,"discovery")
 			line += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
 	if not push_entry(s,line):
 		return {}
@@ -548,6 +566,8 @@ func ai_turn(s, actor: String) -> bool:
 		if plan.move >= 0:
 			var moved := Party.move(s, actor, plan.move, rng)
 			if moved:
+				if moved.get("ended",false):
+					return push_entry(s,"Table: " + moved.outcome)
 				move_note = moved.outcome + " "
 	var choices := Party.actions(s,actor)
 	if not s.combat:
@@ -558,16 +578,17 @@ func ai_turn(s, actor: String) -> bool:
 	var speech: String = plan.say
 	if director.models:
 		var intent := Party.foe_intent(s) if s.combat else {}
-		var tactical := "Flanking: %s, Cover: %s, Foe intent: %s, Suggested: %s" % [
-			Party.flanking(s,actor), Party.has_cover(s,int(pc.at)), intent.get("title","none"), op]
+		var tactical := "Flanking: %s, Cover bonus: %d, Foe intent: %s, Suggested: %s" % [
+			Party.flanking(s,actor), Grid.cover(s.scene,s.combat.at,pc.at) if s.combat else 0, intent.get("title","none"), op]
 		var proposal = await director.models.structured("""Choose a single action for this companion and one short line of in-character dialogue. Stabilize downed allies, flank or use cover, and counter telegraphed enemy moves. Only flee in danger of defeat. Do not claim an outcome. Return {"op":"choice","say":"sentence"}.
 Adventurer: %s
+Approval toward travelers: %s
 Choices: %s
 Tactics: %s
 Scene: %s
 Combat: %s
 Distance: %d, range: %d
-Recent events: %s""" % [JSON.stringify(pc), choices, tactical, World.public_view(s).name + " " + s.get("guide",""), JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
+Recent events: %s""" % [JSON.stringify(pc), JSON.stringify(s.get("companion_approval",{}).get(actor,{})), choices, tactical, World.public_view(s).name + " " + s.get("guide",""), JSON.stringify(s.combat), Party.distance(s,actor),Party.attack_range(s,actor),s.journal.slice(-3)])
 		if proposal.get("op") in choices:
 			op = proposal.op
 		if Reach.text_ok(proposal.get("say"),200):

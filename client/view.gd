@@ -40,8 +40,9 @@ const HELP = {
 	"burst":"Cast a burst of magic.",
 	"rally":"Spend focus to rally the party and clear fear.",
 	"shove":"Athletics check to knock an adjacent foe prone (melee advantage).",
+	"push":"Athletics check to push an adjacent foe one hex away, including off ledges.",
 	"disengage":"Slip away safely without provoking opportunity attacks.",
-	"stabilize":"Steady a fallen adjacent ally and restore 1 HP.",
+	"stabilize":"Stop an adjacent ally's death saves. Healers also restore 1 HP.",
 	"bless":"Spend a spell slot to grant allies +1d4 to attacks and saves.",
 	"frostbite":"Spend a spell slot for 2d6 cold damage and chill the foe.",
 	"mark":"Spend focus to mark a foe for +1d6 bonus weapon damage.",
@@ -555,7 +556,7 @@ func refresh_actions():
 		var key := str((index+1)%10) if index < 10 else ""
 		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
 		var callback := select_traversal.bind(op) if op in ["jump","climb"] else send.bind("/ai" if op == "ai" else "/op "+op)
-		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),callback)
+		var tile = glyph_button(ops,op,caption,key,HELP.get(op,PartyRules.SPELLS.get(op,"Ask a companion to act." if op == "ai" else caption)),callback)
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	var multi_party := party.size() > 1 and combat.is_empty()
 	var tool_w := 48.0 if multi_party else 65.0
@@ -1524,8 +1525,9 @@ func draw_path():
 			tags.append(["OPPORTUNITY ATTACK!", Color("ff7a7a")])
 		if PartyRules.flanking(snapshot, actor, hover):
 			tags.append(["FLANKING · ADV", GOLD])
-		if PartyRules.has_cover(snapshot, hover):
-			tags.append(["HALF COVER +2 AC", SEA])
+		var cover := Grid.cover(snapshot.scene,combat.at,hover)
+		if cover > 0:
+			tags.append(["COVER +%d AC" % cover, SEA])
 		var ty := -34.0
 		for tag in tags:
 			var tw: float = ThemeDB.fallback_font.get_string_size(tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12
@@ -1807,7 +1809,10 @@ func draw_party():
 			person(point,coat if m.hp > 0 else Color("6a6a6a"),m)
 			if combat and m.hp <= 0:
 				var ds: Dictionary = combat.get("death_saves",{}).get(id,{"s":0,"f":0})
-				if "Stabilized" in m.get("conditions",[]):
+				if "Fallen" in m.get("conditions",[]):
+					draw_rect(Rect2(point+Vector2(-24,4),Vector2(48,14)),Color("16110ee6"))
+					label(point+Vector2(-20,15),"FALLEN",10,Color("ff6b6b"))
+				elif "Stabilized" in m.get("conditions",[]):
 					draw_rect(Rect2(point+Vector2(-24,4),Vector2(48,14)),Color("16110ee6"))
 					label(point+Vector2(-20,15),"STABLE",10,SEA)
 				else:
@@ -1858,7 +1863,7 @@ func draw_hud():
 		meter(761,"Focus",me.focus,me.max_focus,Color("3b5d5e"))
 		var resources := "Hit dice  %d" % me.get("hit_dice",0)
 		if me.get("max_slots",0):
-			resources += "    ·    Slots  %d/%d" % [me.slots,me.max_slots]
+			resources += "    ·    Slots  " + PartyRules.slot_summary(me)
 		var conds: Array = me.get("conditions",[])
 		if conds:
 			resources += "  ·  " + ", ".join(conds)
