@@ -187,7 +187,13 @@ static func _invitation_words(action: String) -> PackedStringArray:
 	return action.to_lower().replace("’","'").replace(","," ").replace("."," ").replace("!"," ").replace("?"," ").split(" ",false)
 
 static func _invitation_blocked(words: PackedStringArray) -> bool:
-	return words.is_empty() or words[0] in NOT_INVITING or NEGATIONS.any(func(word): return word in words)
+	return words.is_empty() or words[0] in NOT_INVITING or NEGATIONS.any(func(word): return word in words) or _deferred_invitation(words)
+
+static func _deferred_invitation(words: PackedStringArray) -> bool:
+	for i in words.size():
+		if Chronicle.is_subordinator(words,i) or words[i] in ["after","later","tomorrow","someday","eventually"]:
+			return true
+	return " next time " in (" " + " ".join(words) + " ")
 
 static func can_propose_invitation(action: String) -> bool:
 	return not _invitation_blocked(_invitation_words(action))

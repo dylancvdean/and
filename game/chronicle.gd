@@ -279,7 +279,7 @@ static func _single_action(words: PackedStringArray) -> bool:
 		var link := words[i]
 		if link == "or":
 			return false
-		if link in SUBORDINATORS or (link == "once" and not _frequency_once(words,i+1)):
+		if is_subordinator(words,i):
 			if not speech or link not in ["if","when"]:
 				return false
 			speech = false
@@ -298,6 +298,9 @@ static func _single_action(words: PackedStringArray) -> bool:
 		elif link in ["to","by","while"] and _speech_after(words,i+1):
 			speech = true
 	return true
+
+static func is_subordinator(words: PackedStringArray, i: int) -> bool:
+	return words[i] in SUBORDINATORS or (words[i] == "once" and not _frequency_once(words,i+1))
 
 static func _speech_after(words: PackedStringArray, start: int) -> bool:
 	for i in range(start,words.size()):
