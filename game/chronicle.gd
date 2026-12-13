@@ -216,7 +216,7 @@ static func _has_stem(words: PackedStringArray, stems: Array) -> bool:
 
 static func intent(action: String) -> String:
 	var words := _words(action)
-	if action.strip_edges().ends_with("?") or (words and words[0] in QUESTIONS):
+	if action.strip_edges().ends_with("?") and words and words[0] in QUESTIONS:
 		return ""
 	if _has_stem(words, LETHAL):
 		return "killed"

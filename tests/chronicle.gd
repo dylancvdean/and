@@ -117,6 +117,7 @@ func run():
 	assert(s.factions.folk.standing == 0 and Quests.blood_owed(s, "court").is_empty())
 
 	assert(Chronicle.intent("How do we stop the attacks?") == "" and Chronicle.intent("I attack the guard") == "harmed")
+	assert(Chronicle.intent("Do attack him") == "harmed" and Chronicle.intent("I punch him and yell \"where is it?\"") == "harmed")
 	var again := Quests.on_fact(s, {"kind":"killed","faction":"folk","site":"fen"}, {"target_name":"Ash","faction_name":"Folk","site_name":"Fen"})
 	var reopened: Dictionary = s.quests.leads.filter(func(l): return l.id == "blood_folk")[0]
 	assert(again and reopened.status == "active" and reopened.site == "fen" and "Ash" in reopened.title)
