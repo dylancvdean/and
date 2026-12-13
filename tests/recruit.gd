@@ -50,6 +50,11 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 		assert(not Residents.is_invitation(phrase),phrase)
 		var deferred: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(deferred and deferred.state.party.size() == size,phrase)
+	for phrase in ["They fought in the last fight. With us, the inn was safe.",
+		"Will they fight? With us, the inn was safe.","You can fight! With us, the inn is safe."]:
+		assert(not Residents.is_invitation(phrase),phrase)
+		var talked: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(talked and talked.state.party.size() == size,phrase)
 	var model := InvitationModel.new()
 	var live := Campaign.new(model)
 	var rephrased := "Would you consider signing on as our guide?"

@@ -184,7 +184,10 @@ static func recruit_class(role: String) -> String:
 	return "Rogue"
 
 static func _invitation_words(action: String) -> PackedStringArray:
-	return action.to_lower().replace("’","'").replace(","," ").replace("."," ").replace("!"," ").replace("?"," ").split(" ",false)
+	return Chronicle._words(action,true).filter(func(word): return word not in Chronicle.PUNCTUATION)
+
+static func _invitation_sentences(action: String) -> PackedStringArray:
+	return action.replace("!","\n").replace("?","\n").replace(".","\n").replace(";","\n").split("\n",false)
 
 static func _invitation_blocked(words: PackedStringArray) -> bool:
 	return words.is_empty() or words[0] in NOT_INVITING or NEGATIONS.any(func(word): return word in words) or _deferred_invitation(words)
@@ -199,7 +202,12 @@ static func can_propose_invitation(action: String) -> bool:
 	return not _invitation_blocked(_invitation_words(action))
 
 static func is_invitation(action: String) -> bool:
-	var words := _invitation_words(action)
+	for sentence in _invitation_sentences(action):
+		if _sentence_invites(_invitation_words(sentence)):
+			return true
+	return false
+
+static func _sentence_invites(words: PackedStringArray) -> bool:
 	var phrase := " ".join(words)
 	if phrase.begins_with("how about you "):
 		var proposal := phrase.trim_prefix("how about you ")
