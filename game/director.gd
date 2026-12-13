@@ -67,7 +67,9 @@ func interpret(s, action, target, choices := []) -> String:
 	elif s.has("survey"):
 		context.courier = Survey.public_view(s)
 	if speaking:
-		context.speaker = s.residents[Residents.LOCAL[s.world.id]].name
+		var lid := Residents.local_id(s)
+		if lid in s.residents:
+			context.speaker = s.residents[lid].name
 	context.erase("journal")
 	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.

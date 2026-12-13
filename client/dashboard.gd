@@ -284,8 +284,9 @@ func region():
 			for ev in evs:
 				bag.append("Evidence: " + str(ev))
 			note("   ·   ".join(bag), SEA, 14)
-		if world.id == "court" and snapshot.combat.is_empty():
-			note("TAVERN PROVISIONS & RUMORS",GOLD,14)
+		var shop_arch: String = str(world.get("blueprint", {}).get("archetype", ""))
+		if (world.id == "court" or shop_arch in ["tavern", "alchemist", "forge", "market", "harbor"]) and snapshot.combat.is_empty():
+			note("LOCAL PROVISIONS & RUMORS",GOLD,14)
 			var shop_row := HFlowContainer.new()
 			shop_row.add_theme_constant_override("h_separation", 8)
 			body.add_child(shop_row)

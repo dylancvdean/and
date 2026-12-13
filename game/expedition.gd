@@ -308,8 +308,10 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2 and not s.combat and actor in s.party:
 				return Party.prepare_spell(s.party[actor], parts[1].to_lower())
 		"/barter":
-			if parts.size() == 2 and not s.combat and s.has("story") and s.world.id == "court":
-				return Quests.barter(s, actor, parts[1].to_lower())
+			if parts.size() == 2 and not s.combat and s.has("story"):
+				var arch: String = str(World.public_view(s).get("blueprint", {}).get("archetype", ""))
+				if s.world.id == "court" or arch in ["tavern", "alchemist", "forge", "market", "harbor"]:
+					return Quests.barter(s, actor, parts[1].to_lower())
 		"/voice":
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]
@@ -465,6 +467,11 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 					var change := await Rulings.extract(s,actor,op,narration,director.models)
 					if change:
 						prose += "\nTable: " + change
+					if s.has("story"):
+						var discovered := await World.discover_mentioned_place(s, narration, action, director.models)
+						if discovered:
+							Residents.register_resident(s, discovered.id, discovered.spec)
+							prose += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
 			elif director.models:
 				prose = "\nNarration unavailable."
 	if outcome.is_empty():
@@ -479,6 +486,11 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 	if not reply:
 		return {}
 	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,s.residents[id].name,reply]
+	if s.has("story"):
+		var discovered := await World.discover_mentioned_place(s, reply, action, director.models)
+		if discovered:
+			Residents.register_resident(s, discovered.id, discovered.spec)
+			line += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, s.scene.name]
 	if not push_entry(s,line):
 		return {}
 	return {"state":s,"path":[]}

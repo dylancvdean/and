@@ -118,11 +118,21 @@ static func _text(value, limit: int, multiline := false) -> bool:
 	return "<|" not in value and "|>" not in value
 
 static func _sites_ok(sites, ids: Array) -> bool:
-	if not sites is Dictionary or sites.size() != ids.size():
+	if not sites is Dictionary or sites.size() < ids.size():
 		return false
+	for key in ids:
+		if key not in sites:
+			return false
+	var all_keys := []
+	all_keys.append_array(ids)
+	for key in sites.keys():
+		if key not in ids:
+			if not str(key).begins_with("dyn_"):
+				return false
+			all_keys.append(key)
 	var places := []
 	var people := RESERVED.duplicate()
-	for key in ids:
+	for key in all_keys:
 		var entry = sites.get(key)
 		if not entry is Dictionary or entry.size() != FIELDS.size():
 			return false

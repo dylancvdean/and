@@ -129,15 +129,21 @@ static func _words(text: String) -> PackedStringArray:
 	return out
 
 static func infer(place_name: String, description: String, biome := "", site_id := "") -> Dictionary:
-	var tokens := _words(place_name + " " + description)
+	var name_tokens := _words(place_name)
+	var desc_tokens := _words(description)
 	var chosen := ""
-	for arch in ["tavern", "crypt", "library", "forge", "castle", "temple", "alchemist", "sewer", "prison", "graveyard", "market", "harbor", "camp"]:
-		for word in KEYWORDS[arch]:
-			if word in tokens:
-				chosen = arch
+	var arch_order := ["tavern", "alchemist", "forge", "crypt", "temple", "prison", "sewer", "graveyard", "library", "castle", "market", "harbor", "camp"]
+	for tok_set in [name_tokens, desc_tokens]:
+		for arch in arch_order:
+			for word in KEYWORDS[arch]:
+				if word in tok_set:
+					chosen = arch
+					break
+			if chosen:
 				break
 		if chosen:
 			break
+	var tokens := _words(place_name + " " + description)
 	if not chosen:
 		if site_id == "archive":
 			chosen = "library"

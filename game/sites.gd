@@ -351,7 +351,8 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					extra = " Beneath the waxed cloth, %s also tucks away a %s." % [pc.name, loot.to_lower()]
 				return "You recover a crystal shard. A nearby offering altar might accept it." + extra
 			"ruin":
-				var npc = s.residents[{"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}[s.world.id]]
+				var lid: String = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}.get(s.world.id, s.world.id)
+				var npc = s.residents.get(lid, s.residents.get("keeper", {"name":"A wanderer","goal":"Keep moving."}))
 				var lore := "A recent inscription bears %s’s mark. “%s”" % [npc.name,npc.goal]
 				if pc and rng:
 					var skill := _best_skill(pc, "arcana", "history")

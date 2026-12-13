@@ -7,6 +7,33 @@ const Sites = preload("res://game/sites.gd")
 const Quests = preload("res://game/quests.gd")
 
 const LOCAL = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}
+const DYN_COLORS = ["c98b5b","7da38c","9c87c4","c47b7b","7ca6b8","c7a65f"]
+const VOICES = ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]
+
+static func local_id(s: Dictionary, site_id := "") -> String:
+	var sid: String = site_id if not site_id.is_empty() else str(s.world.id)
+	if sid in LOCAL:
+		return LOCAL[sid]
+	return sid
+
+static func register_resident(s: Dictionary, site_id: String, spec: Dictionary) -> void:
+	if not s.get("residents") is Dictionary or site_id in s.residents:
+		return
+	var idx: int = s.residents.size()
+	var npc_name: String = str(spec.get("npc", "Shopkeeper")).strip_edges().left(48)
+	if npc_name.is_empty():
+		npc_name = "Shopkeeper"
+	while s.party.values().any(func(pc): return pc.name.to_lower() == npc_name.to_lower()):
+		npc_name += " II"
+	s.residents[site_id] = {
+		"name": npc_name,
+		"role": str(spec.get("role", "merchant")).strip_edges().left(48),
+		"goal": str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(160),
+		"appearance": DYN_COLORS[idx % DYN_COLORS.size()],
+		"voice": VOICES[idx % VOICES.size()],
+		"contacts": {},
+		"bonds": {}
+	}
 const CAST = {
 	"keeper":{"name":"Iona Reed","role":"Gate keeper","appearance":"e28e48","voice":"profile4",
 		"goal":"I want to see my family step off the ferry before the mist comes in."},
@@ -43,27 +70,39 @@ static func _line(text, limit: int) -> bool:
 	return Reach.text_ok(text, limit) and text == text.strip_edges() and "\n" not in text and "\r" not in text
 
 static func valid(s: Dictionary) -> bool:
-	if not s.get("residents") is Dictionary or s.residents.size() != CAST.size() or not s.get("bonds") is Dictionary:
+	if not s.get("residents") is Dictionary or s.residents.size() < CAST.size() or not s.get("bonds") is Dictionary:
 		return false
+	for core_id in CAST:
+		if core_id not in s.residents:
+			return false
 	var names := ["dm","table","player","keeper"]
 	for pc in s.party.values():
 		names.append(pc.name.to_lower())
-	for id in CAST:
+	for id in s.residents.keys():
+		var is_core: bool = id in CAST
+		if not is_core and (not s.has("story") or id not in s.story.get("sites", {})):
+			return false
 		var person = s.residents.get(id)
 		if not person is Dictionary or person.size() != 7:
 			return false
-		if s.has("story") and person.get("name") != s.story.sites[LOCAL.find_key(id)].npc:
-			return false
+		if s.has("story"):
+			var site_key: String = LOCAL.find_key(id) if is_core else str(id)
+			if person.get("name") != s.story.sites[site_key].npc:
+				return false
 		if not _line(person.get("name"),48) or ":" in person.name or person.name.to_lower() in names:
 			return false
 		names.append(person.name.to_lower())
-		for key in ["role","goal","appearance"]:
-			var expected: String = CAST[id][key]
-			if s.has("story") and key != "appearance":
-				expected = s.story.sites[LOCAL.find_key(id)][key]
-			if person.get(key) != expected:
+		if is_core:
+			for key in ["role","goal","appearance"]:
+				var expected: String = CAST[id][key]
+				if s.has("story") and key != "appearance":
+					expected = s.story.sites[LOCAL.find_key(id)][key]
+				if person.get(key) != expected:
+					return false
+		else:
+			if not _line(person.get("role"),48) or not _line(person.get("goal"),160):
 				return false
-		if person.get("voice") not in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
+		if person.get("voice") not in VOICES:
 			return false
 		if not person.get("contacts") is Dictionary or not person.get("bonds") is Dictionary:
 			return false
@@ -95,7 +134,9 @@ static func valid(s: Dictionary) -> bool:
 static func public_view(s: Dictionary, actor: String) -> Array:
 	if actor not in s.party:
 		return []
-	var id: String = LOCAL[s.world.id]
+	var id: String = local_id(s)
+	if id not in s.residents:
+		return []
 	var person: Dictionary = s.residents[id]
 	var scores := _bonds(s,id)
 	return [{"id":id,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
@@ -245,7 +286,7 @@ Gareth: Mud up to your boot-tops and dead men who forgot how to stay buried. Kee
 	return {}
 
 static func talk(s: Dictionary, actor: String, id: String, action: String, models) -> String:
-	if s.combat or actor not in s.party or id != LOCAL[s.world.id] or s.party[actor].at != s.scene.keeper:
+	if s.combat or actor not in s.party or id != local_id(s) or s.party[actor].at != s.scene.keeper:
 		return ""
 	action = action.strip_edges()
 	if action.is_empty() or action == "/talk " + id:

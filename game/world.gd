@@ -30,30 +30,63 @@ const SIGNS = {
 }
 
 # Each crossing reserves both endpoint tiles before the far map exists.
+const PLACE_TRIGGERS = [
+	"shop","store","apothecary","smithy","forge","chandler","market","chapel","temple",
+	"shrine","cellar","crypt","tower","inn","tavern","bakery","healer","herbalist",
+	"armorer","trader","merchant","watchhouse","gaol","alley","guildhall","workshop"
+]
+
+static func _dynamic_links(world: Dictionary, id: String) -> Array:
+	var links: Dictionary = world.get("dynamic_links", {})
+	var arr = links.get(id, [])
+	return arr if arr is Array else []
+
 static func _exits(world: Dictionary, id: String, scene := {}) -> Dictionary:
 	# Story/sandbox campaigns use true outer-perimeter exits: the starting tavern
 	# opens through one front door onto the nearby road/crossroads (quay), which
-	# branches out to the other locations.
+	# branches out to the other locations — plus any dynamically materialized places.
 	if world.get("sandbox",false):
 		var s_ref: Dictionary = scene
 		if s_ref.is_empty() and id in world.get("places",{}) and world.places[id].has("away"):
 			s_ref = world.places[id].away.scene
+		var out := {}
+		var used_sides := []
 		if s_ref.has("shape"):
 			match id:
 				"court":
-					return {"quay": Grid.perimeter_tile(s_ref, "north")}
+					out["quay"] = Grid.perimeter_tile(s_ref, "north")
+					used_sides = ["north"]
 				"quay":
-					return {
-						"court": Grid.perimeter_tile(s_ref, "south"),
-						"archive": Grid.perimeter_tile(s_ref, "east"),
-						"fen": Grid.perimeter_tile(s_ref, "west")
-					}
+					out["court"] = Grid.perimeter_tile(s_ref, "south")
+					out["archive"] = Grid.perimeter_tile(s_ref, "east")
+					out["fen"] = Grid.perimeter_tile(s_ref, "west")
+					used_sides = ["south", "east", "west"]
 				"archive":
-					return {"quay": Grid.perimeter_tile(s_ref, "west")}
+					out["quay"] = Grid.perimeter_tile(s_ref, "west")
+					used_sides = ["west"]
 				"fen":
-					return {"quay": Grid.perimeter_tile(s_ref, "east")}
-		return {"court":{"quay":68},"quay":{"court":95,"archive":80,"fen":68},
-			"archive":{"quay":68},"fen":{"quay":95}}[id]
+					out["quay"] = Grid.perimeter_tile(s_ref, "east")
+					used_sides = ["east"]
+			var spare_sides := ["east", "west", "south", "north"]
+			for target_id in _dynamic_links(world, id):
+				if target_id in out:
+					continue
+				for side in spare_sides:
+					if side not in used_sides:
+						out[target_id] = Grid.perimeter_tile(s_ref, side)
+						used_sides.append(side)
+						break
+			return out
+		var legacy := {"court":{"quay":68},"quay":{"court":95,"archive":80,"fen":68},
+			"archive":{"quay":68},"fen":{"quay":95}}
+		out = legacy.get(id, {}).duplicate()
+		var fallback_tiles := [80, 68, 95, 72]
+		var fi := 0
+		for target_id in _dynamic_links(world, id):
+			if target_id not in out and fi < fallback_tiles.size():
+				out[target_id] = fallback_tiles[fi]
+				fi += 1
+		return out
 	var east := 8 * (2 + int(world.gate) % 3)
 	var west := 8 * (4 + int(world.gate) % 3)
 	match id:
@@ -151,7 +184,124 @@ DM:""" % s.scene.name)
 		reveal(s)
 
 static func _name(world: Dictionary, id: String) -> String:
-	return world.court_name if id == "court" else world.region[id]
+	if id == "court":
+		return world.court_name
+	if id in world.region:
+		return world.region[id]
+	var dyn_names: Dictionary = world.get("dynamic_names", {})
+	return str(dyn_names.get(id, id))
+
+static func _valid_site_id(s: Dictionary, id: String) -> bool:
+	if id in SITES:
+		return true
+	return s.has("story") and id.begins_with("dyn_") and id in s.story.get("sites", {})
+
+static func _slug(text: String) -> String:
+	var out := ""
+	for ch in text.to_lower():
+		var code := ch.unicode_at(0)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57):
+			out += ch
+		elif not out.is_empty() and not out.ends_with("_"):
+			out += "_"
+	return out.trim_suffix("_").left(18)
+
+static func register_site(s: Dictionary, from_id: String, spec: Dictionary) -> String:
+	if not s.has("story") or not s.has("world"):
+		return ""
+	var sites_map: Dictionary = s.story.sites
+	var dyn_count := 0
+	for k in sites_map.keys():
+		if str(k).begins_with("dyn_"):
+			dyn_count += 1
+	if dyn_count >= 6:
+		return ""
+	var links: Dictionary = s.world.get("dynamic_links", {})
+	var from_links: Array = links.get(from_id, [])
+	# Keep room perimeters uncluttered (at most 2 dynamic exits per hub).
+	if from_links.size() >= 2:
+		return ""
+	var place_name: String = str(spec.get("name", "")).strip_edges().left(48)
+	var desc: String = str(spec.get("description", "")).strip_edges().left(240)
+	var npc: String = str(spec.get("npc", "")).strip_edges().left(32)
+	var role: String = str(spec.get("role", "merchant")).strip_edges().left(36)
+	var goal: String = str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(160)
+	var foe: String = str(spec.get("foe", "Back-alley cutthroat")).strip_edges().left(32)
+	if place_name.is_empty() or desc.is_empty() or npc.is_empty():
+		return ""
+	for existing in sites_map.values():
+		if str(existing.get("name", "")).to_lower() == place_name.to_lower():
+			return ""
+		if str(existing.get("npc", "")).to_lower() == npc.to_lower():
+			npc = npc.left(28) + " Jr."
+	var base_slug := _slug(place_name)
+	if base_slug.is_empty():
+		base_slug = "place"
+	var new_id := "dyn_" + base_slug
+	var suffix := 2
+	while new_id in sites_map:
+		new_id = "dyn_" + base_slug.left(14) + "_" + str(suffix)
+		suffix += 1
+	sites_map[new_id] = {
+		"name": place_name,
+		"description": desc,
+		"npc": npc,
+		"role": role,
+		"goal": goal
+	}
+	if not s.world.has("dynamic_links"):
+		s.world["dynamic_links"] = {}
+	if not s.world.has("dynamic_names"):
+		s.world["dynamic_names"] = {}
+	s.world.dynamic_names[new_id] = place_name
+	var fl: Array = s.world.dynamic_links.get(from_id, [])
+	fl.append(new_id)
+	s.world.dynamic_links[from_id] = fl
+	s.world.dynamic_links[new_id] = [from_id]
+	if from_id == s.world.id and s.has("scene") and s.scene.has("rocks"):
+		var new_exits := _exits(s.world, from_id, s.scene)
+		if new_id in new_exits:
+			s.scene.rocks.erase(int(new_exits[new_id]))
+	return new_id
+
+static func _mentions_place(text: String) -> bool:
+	var low := text.to_lower()
+	for word in PLACE_TRIGGERS:
+		if word in low:
+			return true
+	return false
+
+static func discover_mentioned_place(s: Dictionary, spoken: String, player_text: String, models) -> Dictionary:
+	if not s.has("story") or not s.has("world"):
+		return {}
+	if not _mentions_place(spoken) and not _mentions_place(player_text):
+		return {}
+	var existing := PackedStringArray()
+	for entry in s.story.sites.values():
+		existing.append(str(entry.name))
+	var spec := {}
+	if models:
+		var proposal = await models.structured("""Did this tabletop exchange mention a specific nearby shop, building, or visitable place NOT already in [%s]?
+If NO specific new place was mentioned, return {"found":false}.
+If YES, return {"found":true,"name":"short evocative place name (max 40 chars)","description":"1 sensory sentence","npc":"short proprietor name (max 24 chars)","role":"apothecary/blacksmith/chandler/merchant/priest/etc","goal":"1 sentence motive","foe":"local threat"}.
+Player: %s
+Response: %s""" % [", ".join(existing), player_text, spoken])
+		if proposal is Dictionary and proposal.get("found") == true:
+			spec = proposal
+	else:
+		var low := (spoken + " " + player_text).to_lower()
+		if "apothecary" in low or "herbalist" in low:
+			spec = {"name":"Old Apothecary","description":"Shelves of stoppered glass phials and dried bitterthorn line the slate-floored shop.","npc":"Ysolde","role":"apothecary","goal":"Trade rare tonics for swamp roots.","foe":"Thief"}
+		elif "smith" in low or "forge" in low or "armorer" in low:
+			spec = {"name":"Harbor Smithy","description":"Coal smoke and hammer sparks rise from a soot-blackened anvil beside the lane.","npc":"Torin","role":"blacksmith","goal":"Keep blades sharp against the mire.","foe":"Iron mongrel"}
+		elif "shop" in low or "store" in low or "chandler" in low or "market" in low:
+			spec = {"name":"Lantern Chandler","description":"Coiled rope, tallow candles, oilcloth packs, and iron lanterns crowd the narrow timber shop.","npc":"Garrick","role":"chandler","goal":"Sell dry gear before the storm hits.","foe":"Cutpurse"}
+	if spec.is_empty():
+		return {}
+	var new_id := register_site(s, s.world.id, spec)
+	if new_id.is_empty():
+		return {}
+	return {"id": new_id, "spec": s.story.sites[new_id]}
 
 static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 	var scene := Reach.layout(raw)
@@ -172,11 +322,11 @@ static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 static func _generate(s: Dictionary, id: String, models) -> Dictionary:
 	var world: Dictionary = s.world
 	var title := _name(world,id)
-	var desc: String = SITES[id]
+	var desc: String = SITES.get(id, "A newly discovered place.")
 	var layouts := {
 		"quay":[9,12,18,30,45,51], "archive":[10,13,26,29,42,45], "fen":[11,16,21,30,41,44]
 	}
-	var scene := {"name":title, "keeper":19, "relic":37, "gate":5, "rocks":layouts[id]}
+	var scene := {"name":title, "keeper":19, "relic":37, "gate":5, "rocks":layouts.get(id, [10,13,26,29,42,45]).duplicate()}
 	if s.has("story"):
 		desc = s.story.sites[id].description
 	elif models:
@@ -340,7 +490,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	if not Grid.cell(w.get("gate")) or not Grid.cell(w.get("arrival"),Grid.count(s.scene)) or not Reach.text_ok(w.get("court_name"),48):
 		return false
-	if not w.get("places") is Dictionary or not w.get("id") in SITES or not w.places.has_all(["court",w.id]):
+	if not w.get("places") is Dictionary or not _valid_site_id(s, str(w.get("id", ""))) or not w.places.has_all(["court",w.id]):
 		return false
 	if w.get("sandbox",false) != s.has("story"):
 		return false
@@ -359,7 +509,7 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	for id in w.places:
 		var place = w.places[id]
-		if id not in SITES or not place is Dictionary or not _count(place.get("visits")) or place.visits == 0:
+		if not _valid_site_id(s, str(id)) or not place is Dictionary or not _count(place.get("visits")) or place.visits == 0:
 			return false
 		if not place.get("explored") is bool or not place.get("private_event") is String or place.private_event.length() > 1200:
 			return false
