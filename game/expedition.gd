@@ -548,6 +548,8 @@ func ai_turn(s, actor: String) -> bool:
 		if plan.move >= 0:
 			var moved := Party.move(s, actor, plan.move, rng)
 			if moved:
+				if moved.get("ended_turn",false):
+					return push_entry(s,"Table: " + moved.outcome)
 				move_note = moved.outcome + " "
 	var choices := Party.actions(s,actor)
 	if not s.combat:
