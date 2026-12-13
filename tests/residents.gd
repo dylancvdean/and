@@ -116,5 +116,12 @@ func run():
 	forged = s.duplicate(true)
 	forged.residents.pilot.bonds.host = 4
 	assert(not Residents.valid(forged))
+	var story := await game.begin_story(Campaign.Stories.TEMPLATES[0])
+	var long_goal := "a".repeat(Campaign.Stories.GOAL_LIMIT)
+	story.story.sites.court.goal = long_goal
+	assert(Campaign.Stories.valid(story.story) and await game.initialize(story,false,"standard"))
+	assert(Campaign.valid(story) and story.residents[Residents.local_id(story)].goal == long_goal)
+	story.residents[Residents.local_id(story)].goal += "a"
+	assert(not Campaign.valid(story))
 	print("PASS resident migrations, voices, rapport, privacy, model validation and return memory")
 	quit()

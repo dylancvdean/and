@@ -231,7 +231,7 @@ static func register_site(s: Dictionary, from_id: String, spec: Dictionary, entr
 	var desc := _clean(spec.get("description", ""), 240)
 	var npc := _clean(spec.get("npc", ""), 28).replace(":", "")
 	var role := _clean(spec.get("role", "merchant"), 36)
-	var goal := _clean(spec.get("goal", "Keep trade moving and watch the road."), 160)
+	var goal := _clean(spec.get("goal", "Keep trade moving and watch the road."), Stories.GOAL_LIMIT)
 	if place_name.is_empty() or desc.is_empty() or npc.is_empty() or role.is_empty() or goal.is_empty():
 		return ""
 	for text in [place_name, desc, npc, role, goal]:

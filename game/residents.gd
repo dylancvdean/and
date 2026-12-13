@@ -9,6 +9,7 @@ const Chronicle = preload("res://game/chronicle.gd")
 const Factions = preload("res://game/factions.gd")
 const Party = preload("res://game/party.gd")
 const People = preload("res://game/people.gd")
+const Stories = preload("res://game/stories.gd")
 # Daily routines by role keyword: where a resident's attention is each phase.
 const ROUTINES = {
 	"keep":["unbarring the doors","haggling with carters","watching the road","banking the hearth"],
@@ -42,7 +43,7 @@ static func register_resident(s: Dictionary, site_id: String, spec: Dictionary) 
 	s.posts[post] = People.add(s,post,{
 		"name": npc_name,
 		"role": str(spec.get("role", "merchant")).strip_edges().left(48),
-		"goal": str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(160),
+		"goal": str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(Stories.GOAL_LIMIT),
 		"appearance": DYN_COLORS[idx % DYN_COLORS.size()],
 		"voice": VOICES[idx % VOICES.size()],
 		"contacts": {},
@@ -125,7 +126,7 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		if not _line(person.get("name"),48) or ":" in person.name:
 			return false
-		if not person.post is String or person.post not in s.posts or not _line(person.role,48) or not _line(person.goal,160) or person.goal.begins_with("Table:"):
+		if not person.post is String or person.post not in s.posts or not _line(person.role,48) or not _line(person.goal,Stories.GOAL_LIMIT) or person.goal.begins_with("Table:"):
 			return false
 		if People.on_duty(s,id):
 			if person.name.to_lower() in names:

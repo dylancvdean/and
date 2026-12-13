@@ -22,7 +22,8 @@ const TEMPLATES = [
 
 const SLOTS = ["court","quay","archive","fen"]
 const BIOMES = ["grove","ember","frost"]
-const FIELDS = {"name":48,"npc":32,"role":40,"goal":200,"description":500}
+const GOAL_LIMIT = 200
+const FIELDS = {"name":48,"npc":32,"role":40,"goal":GOAL_LIMIT,"description":500}
 const RESERVED = ["rowan","lark","tess","orin","dm","gm","player","table","keeper","system","narrator"]
 const UNTITLED = {"grove":"The Thornwood March","ember":"The Ashfall Road","frost":"The Frostbound Pass"}
 const TAVERNS = {
