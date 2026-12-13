@@ -478,16 +478,26 @@ static func threatened_by(s: Dictionary, tile: int) -> Array:
 			threats.append(unit)
 	return threats
 
-static func provokes_oa(s: Dictionary, actor: String, to_tile: int) -> Array:
+static func provokes_oa(s: Dictionary, actor: String, to_tile: int, from_tile := -1) -> Array:
 	if not s.get("combat") is Dictionary or s.combat.is_empty() or actor not in s.party:
 		return []
 	if "Disengaged" in s.party[actor].conditions:
 		return []
-	var origin := int(s.party[actor].at)
+	var origin := int(s.party[actor].at) if from_tile < 0 else from_tile
 	var threats := []
 	for unit in threatened_by(s, origin):
 		if not Grid.melee_reach(s.scene, to_tile, int(unit.at)) and _can_react(s,unit.id):
 			threats.append(unit)
+	return threats
+
+static func path_opportunities(s: Dictionary, actor: String, path: Array) -> Array:
+	var threats := []
+	var seen := {}
+	for i in range(1,path.size()):
+		for unit in provokes_oa(s,actor,int(path[i]),int(path[i-1])):
+			if not seen.has(unit.id):
+				threats.append(unit)
+				seen[unit.id] = true
 	return threats
 
 static func _can_react(s: Dictionary, id: String) -> bool:

@@ -32,6 +32,7 @@ func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 func _initialize():
 	assert(_advantage_and_death_saves())
 	assert(_flanking_cover_and_oa())
+	assert(_path_opportunity_preview())
 	assert(_shove_mark_and_spells())
 	assert(_stabilize_and_dying_flow())
 	assert(_enemy_archetypes_and_atmosphere())
@@ -171,6 +172,23 @@ func _stabilization_and_approval() -> bool:
 	assert(Companions.valid(loaded) and Companions.public_view(loaded,"p1").p2.score == 4)
 	loaded.party.p2.at = 0
 	assert(Companions.converse(loaded,"p1","p2","trust").is_empty())
+	return true
+
+func _path_opportunity_preview() -> bool:
+	var s := _state(["Guardian","Ranger"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1729
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 34
+	s.party.p2.at = 63
+	s.combat.at = 27
+	s.combat.order = ["p1","p2",Party.FOE]
+	s.combat.index = 0
+	s.scene.rocks = [25,26,28,29,42,43,44,45]
+	var path := Party._path(s,"p1",37)
+	assert(path == [34,35,36,37] and Party.provokes_oa(s,"p1",37).is_empty())
+	assert(Party.path_opportunities(s,"p1",path).map(func(unit): return unit.id) == [Party.FOE])
+	assert("Opportunity attack!" in Party.move(s,"p1",37,rng).outcome)
 	return true
 
 func _advantage_and_death_saves() -> bool:

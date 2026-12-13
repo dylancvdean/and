@@ -1515,7 +1515,7 @@ func draw_path():
 		label(end+Vector2(-24,24),"%dd6 fall" % fall,12,Color("ff7a7a"))
 	label(end+Vector2(-4*steps.length(),5),steps,14,WHITE)
 	if combat and snapshot.get("current","") == actor:
-		var oa := PartyRules.provokes_oa(snapshot, actor, hover)
+		var oa := PartyRules.path_opportunities(snapshot, actor, preview)
 		for threat in oa:
 			var fp := map_pos(int(threat.at))
 			draw_line(fp, map_pos(int(snapshot.at)), Color("ff6b6b"), 3.0, true)
