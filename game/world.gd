@@ -40,6 +40,7 @@ const PLACE_TRIGGERS = [
 	"shrine","cellar","crypt","tower","inn","tavern","bakery","healer","herbalist",
 	"armorer","trader","merchant","watchhouse","gaol","alley","guildhall","workshop"
 ]
+const INTERIORS = ["cellar","basement","cave","cavern","building","upstairs","attic","room","house","crypt","tower","tunnel","shop","inn","temple","forge","warehouse","barn","hut","library","shrine","chamber"]
 
 static func _dynamic_links(world: Dictionary, id: String) -> Array:
 	var links: Dictionary = world.get("dynamic_links", {})
@@ -73,11 +74,15 @@ static func _exits(world: Dictionary, id: String, scene := {}) -> Dictionary:
 					out["quay"] = Grid.perimeter_tile(s_ref, "east")
 					used_sides = ["east"]
 			var spare_sides := ["east", "west", "south", "north"]
+			var entry: Dictionary = world.get("entrance_tiles",{}).get(id,{})
 			for target_id in _dynamic_links(world, id):
 				if target_id in out:
 					continue
+				if target_id in entry:
+					out[target_id] = entry[target_id]
+					continue
 				for side in spare_sides:
-					if side not in used_sides:
+					if side not in used_sides and Grid.perimeter_tile(s_ref,side) not in entry.values():
 						out[target_id] = Grid.perimeter_tile(s_ref, side)
 						used_sides.append(side)
 						break
@@ -213,13 +218,13 @@ static func _slug(text: String) -> String:
 			out += "_"
 	return out.trim_suffix("_").left(18)
 
-static func register_site(s: Dictionary, from_id: String, spec: Dictionary) -> String:
+static func register_site(s: Dictionary, from_id: String, spec: Dictionary, entrance := -1, adjacent := false) -> String:
 	if not s.has("story") or not s.has("world"):
 		return ""
 	var sites_map: Dictionary = s.story.sites
 	if sites_map.keys().filter(func(k): return str(k).begins_with("dyn_")).size() >= MAX_DYNAMIC:
 		return ""
-	from_id = _attach_point(s, from_id)
+	from_id = (from_id if _spare(s,from_id) > 0 else "") if adjacent else _attach_point(s, from_id)
 	if from_id.is_empty():
 		return ""
 	var place_name := _clean(spec.get("name", ""), 48)
@@ -274,12 +279,135 @@ static func register_site(s: Dictionary, from_id: String, spec: Dictionary) -> S
 	fl.append(new_id)
 	s.world.dynamic_links[from_id] = fl
 	s.world.dynamic_links[new_id] = [from_id]
+	if entrance >= 0:
+		if not s.world.has("entrance_tiles"):
+			s.world.entrance_tiles = {}
+		if not s.world.entrance_tiles.has(from_id):
+			s.world.entrance_tiles[from_id] = {}
+		s.world.entrance_tiles[from_id][new_id] = entrance
 	var host_scene: Dictionary = s.scene if from_id == s.world.id else s.world.places.get(from_id, {}).get("away", {}).get("scene", {})
 	if host_scene.has("rocks"):
 		var new_exits := _exits(s.world, from_id, host_scene)
 		if new_id in new_exits:
 			host_scene.rocks.erase(int(new_exits[new_id]))
 	return new_id
+
+static func _cellar_name(s: Dictionary) -> String:
+	return s.scene.name.left(41).strip_edges() + " Cellar"
+
+static func _cellar_reference(s: Dictionary, query: String) -> bool:
+	var local_name := " ".join(Architect._words(_cellar_name(s)))
+	var full_name := " ".join(Architect._words(s.scene.name)) + " cellar"
+	return query in ["cellar","cellar door","cellar trapdoor","basement",local_name,local_name.trim_prefix("the "),
+		full_name,full_name.trim_prefix("the ")]
+
+static func _cellar_entrances(s: Dictionary) -> Array:
+	var options := []
+	if not s.has("story"):
+		return options
+	var anchors: Dictionary = s.world.get("entrance_tiles",{}).get(s.world.id,{})
+	for feature in s.world.places[s.world.id].get("features",[]):
+		if feature.kind != "cellar_door":
+			continue
+		var linked = anchors.find_key(feature.at)
+		if linked != null:
+			options.append({"op":"enter","target":linked,"label":"Enter " + _name(s.world,linked)})
+		else:
+			options.append({"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"})
+	return options
+
+static func _hatch_returns(s: Dictionary) -> Array:
+	var options := []
+	var here: String = s.world.id
+	var anchors: Dictionary = s.world.get("entrance_tiles",{})
+	for site in _dynamic_links(s.world,here):
+		var at: int = anchors.get(site,{}).get(here,-1)
+		if at < 0:
+			continue
+		for feature in s.world.places.get(site,{}).get("features",[]):
+			if feature.kind == "cellar_door" and feature.at == at:
+				options.append({"op":"enter","target":site,"label":"Enter " + _name(s.world,site)})
+				break
+	return options
+
+static func entry_options(s: Dictionary, query: String) -> Array:
+	if query in ["trapdoor","hatch","door","doorway"]:
+		return _cellar_entrances(s) + _hatch_returns(s)
+	if query in ["upstairs","stairs up"]:
+		var returns := _hatch_returns(s)
+		if returns or query == "stairs up":
+			return returns
+	var hatch_options := _cellar_entrances(s)
+	if _cellar_reference(s,query) and hatch_options:
+		return hatch_options
+	if query in ["cellar door","cellar trapdoor","basement"]:
+		query = "cellar"
+	var options := []
+	var exits := _exits(s.world,s.world.id,s.scene)
+	var any_entrance := query == "entrance"
+	for id in exits:
+		var name := _name(s.world,id)
+		var words := Architect._words(name)
+		if query == str(id) or (query and (" " + query + " ") in (" " + " ".join(words) + " ")) or any_entrance:
+			options.append({"op":"enter","target":id,"label":"Enter " + name})
+	if any_entrance:
+		for hatch in hatch_options:
+			if hatch not in options:
+				options.append(hatch)
+	if not s.has("story"):
+		return options
+	if options or any_entrance or query.is_empty() or _spare(s,s.world.id) <= 0:
+		return options
+	for id in s.story.sites:
+		if id == query or (" " + query + " ") in (" " + " ".join(Architect._words(_name(s.world,id))) + " "):
+			return options
+	for word in query.split(" ",false):
+		if word in INTERIORS:
+			return [{"op":"enter","target":"new:" + query,"label":"Enter " + query.capitalize()}]
+	return options
+
+static func entrance_feature(s: Dictionary, at: int) -> Dictionary:
+	for feature in s.world.places[s.world.id].get("features",[]):
+		if feature.kind == "cellar_door" and int(feature.at) == at:
+			return feature
+	return {}
+
+static func entry_tile(s: Dictionary, target: String) -> int:
+	var exits := _exits(s.world,s.world.id,s.scene)
+	if target in exits:
+		return int(exits[target])
+	if target.begins_with("hatch_"):
+		return int(target.trim_prefix("hatch_"))
+	if target.begins_with("new:"):
+		var used := exits.values() + [s.scene.gate,s.scene.keeper,s.scene.relic]
+		for side in ["east","west","south","north"]:
+			var at := Grid.perimeter_tile(s.scene,side)
+			if at not in used and Grid.path(s.scene,s.at,at):
+				return at
+	return -1
+
+static func can_enter(s: Dictionary, actor: String, target: String) -> bool:
+	if s.combat or not s.open or target == s.get("blocked_site","") or s.party[actor].hp <= 0:
+		return false
+	var exits := _exits(s.world,s.world.id,s.scene)
+	if target not in exits:
+		if not s.has("story") or _spare(s,s.world.id) <= 0:
+			return false
+		var query := target.trim_prefix("new:") if target.begins_with("new:") else "cellar"
+		if not entry_options(s,query).any(func(option): return option.target == target):
+			return false
+	var at := entry_tile(s,target)
+	return at >= 0 and not Grid.path(s.scene,s.party[actor].at,at).is_empty()
+
+static func create_entrance(s: Dictionary, target: String, at: int) -> Dictionary:
+	var hatch := target.begins_with("hatch_")
+	if hatch and not entrance_feature(s,at).get("used",false):
+		return {}
+	var name := _cellar_name(s) if hatch else target.trim_prefix("new:").capitalize()
+	var spec := {"name":name,"description":"Cool air drifts through the stone passage beyond the entrance.",
+		"npc":"The caretaker","role":"Caretaker","goal":"Keep this place safe for those who shelter here."}
+	var id := register_site(s,s.world.id,spec,at,true)
+	return {"id":id,"spec":s.story.sites[id]} if id else {}
 
 static func _clean(value, limit: int) -> String:
 	return str(value).replace("\n", " ").replace("\r", " ").strip_edges().left(limit).strip_edges()
@@ -379,9 +507,10 @@ DM:""" % [world.region.premise,title,desc,title])
 				data.name = title
 				if _layout_ok(world,id,data):
 					scene = Reach.layout(data)
-					desc = prose.left(600)
 	var biome: String = s.story.get("biome","") if s.has("story") else ""
 	var bp := await Architect.design(title, desc, biome, id, models if s.has("story") else null)
+	if not bp.indoors and world.get("entrance_tiles",{}).values().any(func(links): return links.has(id)):
+		bp = Architect.infer("Cellar",desc,biome,id)
 	if s.scene.has("shape"):
 		var shape: int = Architect.shape_id(bp) if s.has("story") else 1+(int(s.scene.shape)+world.places.size()-1)%3
 		var limit: int = Architect.obstacle_count(bp) if s.has("story") else 26
@@ -601,6 +730,13 @@ static func valid(s: Dictionary) -> bool:
 		return false
 	if w.get("sandbox",false) != s.has("story"):
 		return false
+	var anchors = w.get("entrance_tiles",{})
+	if not anchors is Dictionary or anchors.values().any(func(entry): return not entry is Dictionary):
+		return false
+	for entry in anchors.values():
+		for at in entry.values():
+			if not at is int and not at is float:
+				return false
 	if s.has("story"):
 		if not Stories.valid(s.story) or s.has("pack") or not s.open or s.inventory or w.region.premise != s.story.premise:
 			return false
@@ -652,4 +788,17 @@ static func valid(s: Dictionary) -> bool:
 		var scene: Dictionary = s.scene if id == w.id else place.away.scene
 		if not Sites.valid(scene,place):
 			return false
+	for from_id in anchors:
+		if not w.get("sandbox",false) or from_id not in w.places:
+			return false
+		var site: Dictionary = w.places[from_id]
+		var scene: Dictionary = s.scene if from_id == w.id else site.away.scene
+		var used := []
+		for to_id in anchors[from_id]:
+			var at = anchors[from_id][to_id]
+			if to_id not in _dynamic_links(w,from_id) or not Grid.cell(at,Grid.count(scene)) or at in used:
+				return false
+			if at not in Grid.perimeter_tiles(scene) and not site.features.any(func(f): return f.kind == "cellar_door" and f.at == at and f.used):
+				return false
+			used.append(at)
 	return Sites.balance(s) >= 0

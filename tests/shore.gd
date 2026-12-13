@@ -8,6 +8,8 @@ var app = Main.instantiate()
 
 class SalvageModel:
 	func structured(prompt):
+		if prompt.begins_with("Check a draft of DM narration"):
+			return {"grounded":true}
 		if "salvage_wreck" in prompt:
 			return {"op":"salvage_wreck"}
 		return {"verdict":"accept"}
