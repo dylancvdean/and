@@ -76,11 +76,11 @@ func run():
 	assert(found and found.spec.name == "Mirelle's")
 	var serial := s.duplicate(true)
 	for i in range(Chronicle.SUCCESSORS.size() + 1):
-		var occupant: String = serial.residents.keeper.name
-		assert(Chronicle.record(serial,"killed",{"target":"keeper","actors":["host"],"text":occupant + " was killed."}))
-		Chronicle._succeed(serial,"keeper")
+		var id := Campaign.Residents.local_id(serial)
+		assert(Chronicle.record(serial,"killed",{"target":id,"actors":["host"],"text":serial.residents[id].name + " was killed."}))
+		Chronicle._succeed(serial,id)
 		assert(Campaign.valid(serial))
-	assert(not Chronicle.alive(serial,"keeper") and serial.chronicle.fates.keeper.size() == Chronicle.SUCCESSORS.size() + 1)
+	assert(Chronicle.present(serial).is_empty() and serial.chronicle.fates.size() == Chronicle.SUCCESSORS.size() + 1)
 	assert(Campaign.add_member(s,"p2","Follower","Guardian",true))
 	var shared_name := serial.duplicate(true)
 	assert(Campaign.add_member(shared_name,"p2","Follower","Guardian",true))

@@ -776,6 +776,8 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 		"court": {"name": "Taproom", "description": "Warm tavern.", "npc": "Maren", "role": "barkeep"},
 		"quay": {"name": "Quay", "description": "Wet pier.", "npc": "Voss", "role": "ferryman"}
 	}}
+	ghost_s.posts = {"keeper":"keeper","pilot":"pilot"}
+	ghost_s.residents = {"keeper":{"name":"Maren","post":"keeper"},"pilot":{"name":"Voss","post":"pilot"}}
 	assert(Director.narration_defect(ghost_s, "Maren pours an ale beside the wet pilings.", "I inspect the pier") == "ghost")
 	assert(Director.narration_defect(ghost_s, "Voss coils a wet hawser beside the creaking pilings.", "I inspect the pier") == "")
 

@@ -16,12 +16,6 @@ const THREAT_GOALS = {
 	"ember":"Wake the slag-fires beneath the caldera.",
 	"frost":"Bury the pass under ice and silence."
 }
-# Lantern Reach core residents and their home sites.
-const HOMES = {"keeper":"court","pilot":"quay","archivist":"archive","tender":"fen"}
-
-static func _home(id: String) -> String:
-	return HOMES.get(id, id)
-
 static func create(s: Dictionary) -> Dictionary:
 	var out := {}
 	if s.has("story"):

@@ -321,18 +321,19 @@ func run():
 	assert(Residents.public_view(reach, "host").is_empty())
 	Chronicle._simulate(reach, "court")
 	Chronicle.take_notes(reach)
-	assert(Chronicle.alive(reach, "keeper") and reach.residents.keeper.name != iona and Residents.public_view(reach, "host").size() == 1)
+	var next_keeper := Residents.local_id(reach)
+	assert(Chronicle.alive(reach,next_keeper) and reach.residents[next_keeper].name != iona and Residents.public_view(reach, "host").size() == 1)
 	for row in [
 		["I stab Iona Reed twice","harmed",""],
 		["I quickly stab Iona the gate keeper","harmed",""],
-		["I quickly stab the keeper twice","harmed","keeper"],
+		["I quickly stab the keeper twice","harmed",next_keeper],
 	]:
 		_check_action(reach,row)
 	assert(Campaign.valid(reach))
 
 	var s: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(s, false, "standard"))
-	assert(Campaign.valid(s) and s.chronicle.version == 1 and Factions.valid(s))
+	assert(Campaign.valid(s) and s.chronicle.version == Chronicle.VERSION and Factions.valid(s))
 	var keeper: String = s.residents.keeper.name
 	var pilot: String = s.residents.pilot.name
 	var bystander := s.duplicate(true)
@@ -422,18 +423,49 @@ func run():
 	var fact: Dictionary = s.chronicle.facts.filter(func(f): return f.kind == "killed")[0]
 	assert("quay" in fact.heard and "fen" in fact.heard and "archive" in fact.heard)
 	# A dead resident's post is filled; the ledger still remembers the dead.
-	var heir: String = s.residents.keeper.name
-	assert(heir != keeper and Chronicle.alive(s, "keeper") and keeper in Chronicle.dead_names(s))
-	assert(s.story.sites.court.npc == heir and Campaign.valid(s))
+	var heir_id := Residents.local_id(s)
+	var heir: String = s.residents[heir_id].name
+	assert(heir_id != "keeper" and heir != keeper and Chronicle.alive(s,heir_id) and keeper in Chronicle.dead_names(s))
+	assert(s.residents.keeper.name == keeper and s.story.sites.court.npc == keeper and Campaign.valid(s))
+	assert(s.residents[heir_id].role == s.residents.keeper.role)
+	for field in ["goal","voice","appearance"]:
+		assert(s.residents[heir_id][field] != s.residents.keeper[field])
+	assert(s.residents[heir_id].bonds.is_empty() and s.residents[heir_id].contacts.is_empty() and Factions.of_resident(s,heir_id).is_empty())
+	assert(Factions.of_resident(s,"keeper") == "folk" and Director.outcome_facts(s).resident_id == heir_id)
 	assert(Chronicle._guess(s, "I stab %s the %s" % [keeper, s.residents.keeper.role]) == "")
-	var fallen_name: String = s.chronicle.fates.keeper[0]
-	s.chronicle.fates.keeper[0] = heir.split(" ")[0] + " Coal-Eye"
-	assert(Chronicle._guess(s, "I stab %s" % heir) == "keeper" and Chronicle._guess(s, "I stab %s Coal-Eye" % heir.split(" ")[0]) == "")
-	assert(Chronicle._guess(s, "I stab %s the delver" % heir.split(" ")[0]) == "" and Chronicle._guess(s, "I stab him in the eye") == "keeper")
-	s.chronicle.fates.keeper[0] = fallen_name
-	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == "keeper" and f.cause == fact.id and heir in f.text))
+	s.residents.keeper.name = heir.split(" ")[0] + " Coal-Eye"
+	assert(Chronicle._guess(s, "I stab %s" % heir) == heir_id and Chronicle._guess(s, "I stab %s Coal-Eye" % heir.split(" ")[0]) == "")
+	assert(Chronicle._guess(s, "I stab %s the delver" % heir.split(" ")[0]) == "" and Chronicle._guess(s, "I stab him in the eye") == heir_id)
+	s.residents.keeper.name = keeper
+	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == heir_id and f.cause == fact.id and heir in f.text))
 	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
 	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")
+	var post_save := s.duplicate(true)
+	post_save.erase("posts")
+	post_save.residents.keeper.name = heir
+	post_save.residents.erase(heir_id)
+	for person in post_save.residents.values():
+		person.erase("post")
+	post_save.bonds = {"host":2}
+	post_save.story.sites.court.npc = heir
+	post_save.chronicle.version = 1
+	post_save.chronicle.fates = {"keeper":[keeper]}
+	for event in post_save.chronicle.facts:
+		if event.target == heir_id:
+			event.target = "keeper"
+		if event.has("residents"):
+			event.residents = event.residents.map(func(id): return "keeper" if id == heir_id else id)
+	var legacy_json := JSON.stringify(post_save)
+	var migrated: Dictionary = Store.normalized(JSON.parse_string(legacy_json))
+	var same: Dictionary = Store.normalized(JSON.parse_string(legacy_json))
+	assert(Campaign.upgrade(migrated) and Campaign.upgrade(same) and Campaign.valid(migrated) and migrated == same)
+	assert(Residents.local_id(migrated) == "keeper" and migrated.residents.keeper.name == heir and migrated.residents.keeper.bonds.host == 2)
+	var deaths: Array = migrated.chronicle.facts.filter(func(event): return event.kind == "killed")
+	var former_id: String = deaths[0].target
+	assert(former_id != "keeper" and migrated.chronicle.fates == {former_id:true} and migrated.residents[former_id].name == keeper)
+	assert(deaths[0].residents == [former_id])
+	assert(migrated.chronicle.facts.any(func(event): return event.kind == "succession" and event.target == "keeper" and event.cause == deaths[0].id))
+	assert(Factions.of_resident(migrated,former_id) == "folk" and Factions.of_resident(migrated,"keeper").is_empty())
 	s = await travel(game, s, "quay")
 	assert("Word has reached" in s.journal.back() and keeper in s.journal.back())
 	# Same-faction residents elsewhere remember: the pilot is cold toward the company.

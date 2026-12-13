@@ -153,6 +153,8 @@ static func upgrade(s: Dictionary) -> bool:
 		if not s.has("survey"):
 			Survey.initialize(s)
 		Residents.initialize(s)
+	if not Residents.migrate_people(s):
+		return false
 	if not s.has("chronicle"):
 		if not valid(s,true) or not Survey.valid(s) or not Residents.valid(s):
 			return false
@@ -281,7 +283,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 	if court.get("shore") == "carried":
 		data.shared.append({"name":"Tarred rope","use":"Rig tide winch","command":"/use winch rig" if not s.open else ""})
 	data.actions.append_array(Survey.actions(s,data.at))
-	data.rapport = s.bonds.get(actor,0)
+	data.rapport = Residents._bonds(s,Residents.local_id(s,"court")).get(actor,0)
 	data.summary = s.summary
 	data.guide = s.get("guide", Reach.NOTES)
 	data.difficulty = s.difficulty

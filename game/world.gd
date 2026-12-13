@@ -551,7 +551,11 @@ static func _absence(s: Dictionary, id: String, models, travelers := []) -> Stri
 	elif models:
 		var motives := "The pilots of %s want to keep the ferry running. %s wants exclusive access." % [w.region.guild,w.region.rival]
 		if s.has("story"):
-			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
+			var present := Chronicle.present(s,id)
+			motives = "Nobody tends this place."
+			if present:
+				var person: Dictionary = s.residents[present[0]]
+				motives = person.name + " says: " + person.goal
 		var recent_text := "\n".join(s.journal.slice(-3)).right(900)
 		for line in Chronicle.heard(s, id, 3) + Chronicle.private_notes(s, id, 2):
 			recent_text += "\n" + str(line)
@@ -689,7 +693,11 @@ static func explore(s: Dictionary) -> String:
 		reveal(s, 9)
 	if s.has("story"):
 		var local: Dictionary = s.story.sites[w.id]
-		return "%s You hear someone calling out. It is %s, the %s. “%s”" % [local.description,local.npc,local.role,local.goal]
+		var present := Chronicle.present(s)
+		if present.is_empty():
+			return local.description
+		var person: Dictionary = s.residents[present[0]]
+		return "%s You hear someone calling out. It is %s, the %s. “%s”" % [local.description,person.name,person.role,person.goal]
 	var count := _found(w)
 	var text := "%s Survey scraps recovered %d/%d." % [CLUES[w.id],count,SITES.size()]
 	if count == SITES.size():

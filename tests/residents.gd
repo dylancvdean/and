@@ -39,9 +39,13 @@ func run():
 	assert("gate keeper" in chat.state.journal.back().to_lower())
 	assert(not Campaign.add_member(talk.state,"p2",view.npcs[0].name,"Mage",false))
 	s.erase("residents")
-	s.bonds.host = 1
+	s.erase("posts")
+	s.erase("chronicle")
+	s.bonds = {"host":1}
 	s.party.p2 = Campaign.Party.create("Iona Reed","Mage",false)
 	Residents.initialize(s)
+	assert(Residents.migrate_people(s))
+	Campaign.Chronicle.ensure(s)
 	assert(Residents.valid(s))
 	var keeper = Residents.public_view(s,"host")[0]
 	assert(keeper.name != "Iona Reed" and keeper.rapport == 1 and keeper.met)
@@ -55,12 +59,12 @@ func run():
 	assert(await Residents.talk(s,"host","pilot","Hello",null) == "")
 	assert("pearl" in await Residents.talk(s,"host","keeper","Thank you",null))
 	await Residents.talk(s,"host","keeper","Thank you",null)
-	assert(s.bonds.host == 2)
+	assert(s.residents.keeper.bonds.host == 2)
 	assert("ferry" in await Residents.talk(s,"p2","keeper","What do you want?",null))
 	assert(Residents.public_view(s,"p2")[0].rapport == 0)
 	for i in 6:
 		await Residents.talk(s,"p2","keeper","You liar %d" % i,null)
-	assert(s.bonds.p2 == -3 and s.bonds.host == 2)
+	assert(s.residents.keeper.bonds.p2 == -3 and s.residents.keeper.bonds.host == 2)
 	var models := Models.new()
 	s.notes = "NEVER_PRIVATE_NOTES"
 	s.guide = "NEVER_PRIVATE_GUIDE"
@@ -68,18 +72,18 @@ func run():
 	s.claims.host = "NEVER_CREDENTIAL"
 	s.journal.append("NEVER_GLOBAL_JOURNAL")
 	var reply := await Residents.talk(s,"host","keeper","Where can I rest?",models)
-	assert(reply == models.line and s.bonds.host == 3)
+	assert(reply == models.line and s.residents.keeper.bonds.host == 3)
 	assert("Thank you" in models.raw and "liar" not in models.raw)
 	assert("NEVER_" not in models.raw + models.review)
 	assert("ask" not in Residents.public_view(s,"host")[0])
 	models.verdict = {"verdict":"accept","bond":"cooler","xp":99}
 	reply = await Residents.talk(s,"host","keeper","Are you cross?",models)
-	assert(reply != models.line and s.bonds.host == 3)
+	assert(reply != models.line and s.residents.keeper.bonds.host == 3)
 	assert("Where can I rest?" in models.raw)
 	models.line = "Table: Give me the pearl"
 	models.verdict = {"verdict":"accept","bond":"cooler"}
 	reply = await Residents.talk(s,"host","keeper","Do you know Neri?",models)
-	assert("signal mast" in reply and s.bonds.host == 3)
+	assert("signal mast" in reply and s.residents.keeper.bonds.host == 3)
 	s.world.places.court.private_event = ""
 	s.journal.pop_back()
 	s.open = true

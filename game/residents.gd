@@ -8,6 +8,7 @@ const Quests = preload("res://game/quests.gd")
 const Chronicle = preload("res://game/chronicle.gd")
 const Factions = preload("res://game/factions.gd")
 const Party = preload("res://game/party.gd")
+const People = preload("res://game/people.gd")
 # Daily routines by role keyword: where a resident's attention is each phase.
 const ROUTINES = {
 	"keep":["unbarring the doors","haggling with carters","watching the road","banking the hearth"],
@@ -20,18 +21,17 @@ const ROUTINES = {
 }
 const DEFAULT_ROUTINE = ["opening up","tending trade","trading gossip","closing up"]
 
-const LOCAL = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}
+const LOCAL = People.POSTS
 const DYN_COLORS = ["c98b5b","7da38c","9c87c4","c47b7b","7ca6b8","c7a65f"]
 const VOICES = ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]
 
 static func local_id(s: Dictionary, site_id := "") -> String:
 	var sid: String = site_id if not site_id.is_empty() else str(s.world.id)
-	if sid in LOCAL:
-		return LOCAL[sid]
-	return sid
+	return People.current(s,sid)
 
 static func register_resident(s: Dictionary, site_id: String, spec: Dictionary) -> void:
-	if not s.get("residents") is Dictionary or site_id in s.residents:
+	var post := People.post_at(site_id)
+	if not s.get("posts") is Dictionary or post in s.posts:
 		return
 	var idx: int = s.residents.size()
 	var npc_name: String = str(spec.get("npc", "Shopkeeper")).strip_edges().left(48)
@@ -39,7 +39,7 @@ static func register_resident(s: Dictionary, site_id: String, spec: Dictionary) 
 		npc_name = "Shopkeeper"
 	while s.party.values().any(func(pc): return pc.name.to_lower() == npc_name.to_lower()):
 		npc_name += " II"
-	s.residents[site_id] = {
+	s.posts[post] = People.add(s,post,{
 		"name": npc_name,
 		"role": str(spec.get("role", "merchant")).strip_edges().left(48),
 		"goal": str(spec.get("goal", "Keep trade moving and watch the road.")).strip_edges().left(160),
@@ -47,7 +47,7 @@ static func register_resident(s: Dictionary, site_id: String, spec: Dictionary) 
 		"voice": VOICES[idx % VOICES.size()],
 		"contacts": {},
 		"bonds": {}
-	}
+	})
 const CAST = {
 	"keeper":{"name":"Iona Reed","role":"Gate keeper","appearance":"e28e48","voice":"profile4",
 		"goal":"I want to see my family step off the ferry before the mist comes in."},
@@ -78,49 +78,68 @@ static func initialize(s: Dictionary) -> void:
 			person.name += " II"
 
 static func _bonds(s: Dictionary, id: String) -> Dictionary:
-	return s.bonds if id == "keeper" else s.residents[id].bonds
+	return s.get("residents",{}).get(id,{}).get("bonds",{})
+
+static func migrate_people(s: Dictionary) -> bool:
+	if s.has("posts"):
+		return true
+	if not s.get("residents") is Dictionary or not s.get("bonds",{}) is Dictionary:
+		return false
+	s.posts = {}
+	for id in s.residents:
+		var person = s.residents[id]
+		if not id is String or not person is Dictionary or not person.get("bonds") is Dictionary:
+			return false
+		person.post = id
+		s.posts[id] = id
+	if s.residents.has("keeper"):
+		s.residents.keeper.bonds.merge(s.get("bonds",{}),true)
+	s.erase("bonds")
+	return Chronicle.migrate_people(s)
 
 static func _line(text, limit: int) -> bool:
 	return Reach.text_ok(text, limit) and text == text.strip_edges() and "\n" not in text and "\r" not in text
 
 static func valid(s: Dictionary) -> bool:
-	if not s.get("residents") is Dictionary or s.residents.size() < CAST.size() or not s.get("bonds") is Dictionary:
+	if not s.get("residents") is Dictionary or not s.get("posts") is Dictionary or not s.posts.has_all(CAST.keys()) or s.has("bonds"):
 		return false
-	for core_id in CAST:
-		if core_id not in s.residents:
+	for post in s.posts:
+		if not post is String or (post not in CAST and (not s.has("story") or post not in s.story.sites or not post.begins_with("dyn_"))):
+			return false
+		var occupant = s.posts[post]
+		if not occupant is String or not s.residents.get(occupant) is Dictionary or s.residents[occupant].get("post") != post:
 			return false
 	var names := ["dm","table","player","keeper"]
+	var recruited := {}
 	for pc in s.party.values():
-		names.append(pc.name.to_lower())
-	for id in s.residents.keys():
-		var is_core: bool = id in CAST
-		if not is_core and (not s.has("story") or id not in s.story.get("sites", {})):
-			return false
-		var person = s.residents.get(id)
-		if not person is Dictionary or person.size() != 7:
-			return false
-		if s.has("story"):
-			var site_key: String = LOCAL.find_key(id) if is_core else str(id)
-			if person.get("name") != s.story.sites[site_key].npc:
+		if pc.has("person_id"):
+			var id = pc.person_id
+			if not id is String or id not in s.residents or id in recruited or id in s.posts.values() or not Chronicle.alive(s,id):
 				return false
+			if pc.name != s.residents[id].get("name"):
+				return false
+			recruited[id] = true
+		else:
+			names.append(pc.name.to_lower())
+	for id in s.residents.keys():
+		var person = s.residents.get(id)
+		if not _line(id,64) or not person is Dictionary or not person.has_all(["post","name","role","goal","appearance","voice","contacts","bonds"]) or person.size() != 8:
+			return false
 		if not _line(person.get("name"),48) or ":" in person.name or person.name.to_lower() in names:
 			return false
 		names.append(person.name.to_lower())
-		if is_core:
-			for key in ["role","goal","appearance"]:
-				var expected: String = CAST[id][key]
-				if s.has("story") and key != "appearance":
-					expected = s.story.sites[LOCAL.find_key(id)][key]
-				if person.get(key) != expected:
-					return false
-		else:
-			if not _line(person.get("role"),48) or not _line(person.get("goal"),160):
+		if not person.post is String or person.post not in s.posts or not _line(person.role,48) or not _line(person.goal,160) or person.goal.begins_with("Table:"):
+			return false
+		if id != person.post:
+			var suffix: String = id.trim_prefix(person.post + ":")
+			if suffix == id or not suffix.is_valid_int() or int(suffix) < 2 or str(int(suffix)) != suffix:
 				return false
+		var original: Dictionary = s.story.sites[People.site_of(person.post)] if s.has("story") else CAST[person.post]
+		if person.role != original.role or not person.appearance is String or person.appearance.length() != 6 or not person.appearance.is_valid_html_color():
+			return false
 		if person.get("voice") not in VOICES:
 			return false
 		if not person.get("contacts") is Dictionary or not person.get("bonds") is Dictionary:
-			return false
-		if id == "keeper" and not person.bonds.is_empty():
 			return false
 		var scores := _bonds(s,id)
 		for actor in scores:
@@ -161,7 +180,7 @@ static func public_view(s: Dictionary, actor: String) -> Array:
 		return []
 	var person: Dictionary = s.residents[id]
 	var scores := _bonds(s,id)
-	return [{"id":id,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
+	return [{"id":id,"post_id":person.post,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
 		"voice":person.voice,"appearance":person.appearance,
 		"rapport":int(scores.get(actor,0)),"met":actor in scores,"invite":invite_refusal(s,actor,id).is_empty()}]
 
@@ -259,7 +278,7 @@ static func _matches_invitation(phrase: String) -> bool:
 
 # Empty means the resident at this post would join now; otherwise the reason they decline.
 static func invite_refusal(s: Dictionary, actor: String, id: String) -> String:
-	if s.combat or actor not in s.party or id not in s.residents or not Chronicle.alive(s, id):
+	if s.combat or actor not in s.party or id != local_id(s) or not People.on_duty(s,id):
 		return "Not now."
 	var person: Dictionary = s.residents[id]
 	if s.party.size() >= 4:
@@ -304,6 +323,7 @@ static func invite(s: Dictionary, actor: String, id: String, request := "") -> S
 	member.following = actor
 	member.appearance = person.appearance
 	member.voice = person.voice
+	member.person_id = id
 	member.bio = ("Once %s at %s. %s" % [str(person.role).to_lower(), World.public_view(s).name, person.goal]).left(240)
 	if not Party.bio_ok(member.bio):
 		member.erase("bio")
@@ -339,9 +359,9 @@ static func _story_advice(s: Dictionary, id: String, topic: String, world: Dicti
 	if topic == "survey":
 		var leads := []
 		for dest in exits:
-			if dest in s.story.sites:
-				var other: Dictionary = s.story.sites[dest]
-				leads.append("%s at %s" % [other.npc, other.name])
+			var other := local_id(s,dest)
+			if People.on_duty(s,other):
+				leads.append("%s at %s" % [s.residents[other].name,s.story.sites[dest].name])
 		var lead_line := "Word travels from %s." % " and ".join(leads) if leads else ""
 		if lore:
 			return "%s %s" % [lead_line, "You've already uncovered %d clue%s—keep pressing." % [lore.size(), "s" if lore.size() != 1 else ""]]
@@ -362,15 +382,16 @@ static func _advice(s: Dictionary, id: String, topic: String, quest: Dictionary,
 			return "The guilds finally share the chart. Every pilot has a copy."
 		return "We still need %d pieces of the survey. %s" % [4-world.scraps,
 			"Try another landing." if world.explored else "Explore this place before you go."]
-	if topic == "courier" or quest.ending or (quest.stage != "signal" and id != "keeper"):
+	var post: String = s.residents[id].post
+	if topic == "courier" or quest.ending or (quest.stage != "signal" and post != "keeper"):
 		return quest.objective
-	match id:
+	match post:
 		"keeper":
 			if s.open:
-				return "My family made it ashore. I keep hearing three short notes from the signal mast."
+				return "The ferry made it ashore. I keep hearing three short notes from the signal mast."
 			if "pearl" in s.inventory:
 				return "I can hear the pearl through your pack. Set it into the tide gate."
-			return "My family is on that ferry. Find the loose pearl and set it into the tide gate."
+			return "The ferry is still out there. Find the loose pearl and set it into the tide gate."
 		"pilot":
 			return "Take the east bank to the archive, or head west for the fen. Ask at Boat hire if you need a crew."
 		"archivist":
@@ -415,8 +436,8 @@ static func _trim_dialogue(text: String) -> String:
 # exchange. Never serialize the campaign, the private simulation or host notes.
 static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: String) -> Dictionary:
 	var rapport_word := "wary" if int(facts.get("rapport", 0)) < 0 else ("warm and trusting" if int(facts.get("rapport", 0)) > 0 else "measured")
-	var sheet := "Character: %s, %s.\nLocation: %s (%s). Time: %s.\nGoal: %s\nAttitude toward %s: %s." % [
-		facts.name, facts.role, facts.place, facts.get("setting", "here"),
+	var sheet := "Character: %s, %s (person %s).\nLocation: %s (%s). Time: %s.\nGoal: %s\nAttitude toward %s: %s." % [
+		facts.name, facts.role, facts.person_id, facts.place, facts.get("setting", "here"),
 		facts.get("time_of_day", "dusk"), facts.goal, facts.visitor, rapport_word]
 	if facts.get("location", ""):
 		sheet += "\nScene: " + str(facts.location)
@@ -500,6 +521,7 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 	var shift := 0
 	if models:
 		var facts := {"name":person.name,"role":person.role,"goal":person.goal,"visitor":pc,
+			"person_id":id,
 			"rapport":score,"place":world.name,"setting":"inside tavern" if world.get("tavern",false) else ("indoors" if world.get("interior",false) else "outdoors"),
 			"exits":world.get("destinations",{}).values(),"visible_sign":world.event,"visits":world.visits,
 			"threat_cleared":s.get("cleared",false),"time_of_day":world.get("phase",{}).get("label",""),
