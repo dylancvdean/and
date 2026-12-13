@@ -192,6 +192,9 @@ func _stabilization_and_approval() -> bool:
 	Companions.record_action(s,"p1","promise_kept")
 	assert("trust" in Companions.public_view(s,"p1").p2.choices)
 	assert("earned my trust" in Companions.converse(s,"p1","p2","trust"))
+	assert("p2" not in Companions.public_view(s,"p2"))
+	assert("check_in" in Companions.public_view(s,"p2").p3.choices)
+	assert(Companions.converse(s,"p2","p2","check_in").is_empty())
 	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
 	assert(Companions.valid(loaded) and Companions.public_view(loaded,"p1").p2.score == 4)
 	loaded.party.p2.at = 0

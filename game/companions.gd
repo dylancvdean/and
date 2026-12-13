@@ -51,7 +51,7 @@ static func public_view(s: Dictionary, actor: String) -> Dictionary:
 	var result := {}
 	for id in s.party:
 		var companion: Dictionary = s.party[id]
-		if not companion.ai:
+		if id == actor or not companion.ai:
 			continue
 		var bond: Dictionary = s.get("companion_approval",{}).get(id,{}).get(actor,{})
 		var score := int(bond.get("score",0))
