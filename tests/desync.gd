@@ -6,6 +6,7 @@ const Director = preload("res://game/director.gd")
 const Quests = preload("res://game/quests.gd")
 const Store = preload("res://engine/store.gd")
 const Chronicle = preload("res://game/chronicle.gd")
+const Companions = preload("res://game/companions.gd")
 
 class Model:
 	var draft := "You enter the cellar. Damp stone walls close around you."
@@ -66,6 +67,11 @@ func run():
 	assert(grounded.resident == "" and shared_name.residents.keeper.name in grounded.dead_residents)
 	assert(grounded.company.keys().size() == 2 and grounded.company.host.name == grounded.company.p2.name)
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
+	var witnesses := s.duplicate(true)
+	witnesses.party.p2.hp = 0
+	assert("p2" not in Companions.witnesses(witnesses,"host") and "p3" in Companions.witnesses(witnesses,"host"))
+	Chronicle.record(witnesses,"discovery",{"actors":["host"],"text":"Rowan found a hidden route."})
+	assert(not witnesses.companion_approval.has("p2") and witnesses.companion_approval.p3.host.memories.size() == 1)
 	s.party.p3.following = ""
 	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
 	var named := "enter %s Cellar" % s.scene.name
