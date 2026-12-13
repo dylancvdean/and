@@ -702,7 +702,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 				return await _turn(original,actor,"/"+op,"",dest)
 			return {}
 		s.party[actor].runup = 0
-		if present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
+		if director.models and present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
 			op = "attempt"
 		if present and public.npcs and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
 			return await converse(s,actor,public.npcs[0].id,action)

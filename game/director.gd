@@ -90,7 +90,7 @@ func interpret(s, action, target, choices := [], orders := {}) -> String:
 		if action.to_lower() in choices:
 			return action.to_lower()
 		if speaking:
-			return "talk"
+			return "talk" if Chronicle.intent(action).is_empty() else "attempt"
 		if s.has("story"):
 			return "ask" if action.ends_with("?") else "attempt"
 		return Reach.scripted(action, target)

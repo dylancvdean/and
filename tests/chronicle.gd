@@ -62,6 +62,20 @@ func run():
 	assert(Chronicle.alive(nonlethal,"keeper") and nonlethal.factions.folk.standing == 0)
 	assert(Chronicle.intent("I stab %s without killing them" % keeper) == "harmed")
 	assert(Chronicle.intent("I do not kill %s" % keeper) == "")
+	var at_keeper := s.duplicate(true)
+	at_keeper.at = s.scene.keeper
+	at_keeper.party.host.at = s.scene.keeper
+	var aided := {}
+	for seed in 40:
+		game.rng.seed = seed
+		var tried := await game.turn(at_keeper,"host","I bandage %s without hurting them" % keeper,"",-1)
+		if tried and tried.state.chronicle.facts.any(func(f): return f.kind == "aided" and f.target == "keeper"):
+			aided = tried.state
+			break
+	assert(aided and aided.factions.folk.standing == 1 and "Success" in aided.journal.back(),
+		"Direct physical aid on the resident tile must roll and record aid")
+	var conversation := await game.turn(at_keeper,"host","Can I help you?","",-1)
+	assert(conversation and not "DC " in conversation.state.journal.back() and conversation.state.factions.folk.standing == 0)
 
 	# Save migration: a pre-ledger save gains seeded facts, factions and agenda.
 	var old := s.duplicate(true)
