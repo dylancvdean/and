@@ -11,6 +11,7 @@ const Models = preload("res://inference/models.gd")
 const Director = preload("res://game/director.gd")
 const Expedition = preload("res://game/expedition.gd")
 const Content = preload("res://engine/content.gd")
+const Rulings = preload("res://game/rulings.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -413,4 +414,19 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	var val := Content.validate_xml_string(xml_text)
 	assert(val.ok and "1 exits, 1 entities" in val.summary)
 	assert(not Content.validate_xml_string("<pack><broken></pack>").ok)
+	# 15. Risk-tiered mishap damage on failed stunts & DM anti-repeat guard
+	var stunt_s := _state(["Guardian"])
+	stunt_s.survey = {"history": []}
+	stunt_s.discretion = true
+	stunt_s.journal = ["Rowan: Look down\nDM: Something stirs below the surface."]
+	assert(not Director.is_narration(stunt_s, "Something stirs below the surface."))
+	assert(Director.is_narration(stunt_s, "Cold water splashes across your boots."))
+	var hurt := false
+	for i in 30:
+		stunt_s.party.p1.hp = stunt_s.party.p1.max_hp
+		var dec := await Rulings.adjudicate(stunt_s, "p1", "I jump down the well", null, 0, rng)
+		if not dec.success and "mishap damage" in dec.text and stunt_s.party.p1.hp < stunt_s.party.p1.max_hp:
+			hurt = true
+			break
+	assert(hurt)
 	return true

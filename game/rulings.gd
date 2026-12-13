@@ -4,16 +4,32 @@ const Reach = preload("res://game/reach.gd")
 const Party = preload("res://game/party.gd")
 const Grid = preload("res://game/board.gd")
 
+const Rules = preload("res://rules/fifth.gd")
+
+static func _infer_risk(action: String) -> String:
+	var low := action.to_lower()
+	for word in ["jump", "leap", "dive", "climb", "drop", "fire", "lava", "chasm", "well", "cliff", "pit", "flame"]:
+		if word in low:
+			return "moderate"
+	for word in ["force", "smash", "kick", "pry", "grab", "reach", "swing", "sprint"]:
+		if word in low:
+			return "minor"
+	return "none"
+
 # Only the host may change these bounds. Model replies are proposals.
 static func adjudicate(s, actor, action, models, adjustment: int, rng) -> Dictionary:
 	var skill := "investigation"
 	var dc := 12 + adjustment
+	var risk := _infer_risk(action)
 	var watch: bool = "keep_watch" in s.survey.get("history",[])
 	if watch:
 		dc -= 1
 	var reason := ""
 	if models:
-		var proposal = await models.structured("""Choose the most applicable skill for this uncertain action. A resourceful plan that uses a specific established detail of the scene can receive one modest exception. Return {"skill":"one skill","exception":"brief justification, or empty string"}. No results.
+		var proposal = await models.structured("""Choose the most applicable skill and physical risk for this uncertain action.
+risk: "none" (safe/social/observation), "minor" (bruise/slip, 1d4 on failure), or "moderate" (dangerous stunt like jumping down a well, leaping a gap, touching fire, 1d6 on failure).
+A resourceful plan that uses a specific established detail of the scene can receive one modest exception.
+Return {"skill":"one skill","risk":"none|minor|moderate","exception":"brief justification, or empty string"}. No results.
 Skills: %s
 Location: %s
 Character: %s
@@ -21,6 +37,8 @@ Recent events: %s
 Player: %s""" % [Party.SKILLS.keys(),s.scene.name,JSON.stringify(s.party[actor]),s.journal.slice(-3),action])
 		if proposal.get("skill") in Party.SKILLS:
 			skill = proposal.skill
+		if proposal.get("risk") in ["none", "minor", "moderate"]:
+			risk = proposal.risk
 		if s.discretion and Reach.text_ok(proposal.get("exception"),120) and "\n" not in proposal.exception:
 			reason = proposal.exception
 			dc -= 2
@@ -36,8 +54,21 @@ Player: %s""" % [Party.SKILLS.keys(),s.scene.name,JSON.stringify(s.party[actor])
 		if "Blessed" not in s.party[actor].conditions:
 			s.party[actor].conditions.append("Blessed")
 			verdict += " Inspired (Blessed)."
-	elif roll.get("fumble", false) and not roll.success:
-		verdict = " · Critical Failure! (Natural 1)"
+	elif not roll.success:
+		var fumble: bool = roll.get("fumble", false)
+		if fumble:
+			verdict = " · Critical Failure! (Natural 1)"
+		if risk != "none" or fumble:
+			var pc: Dictionary = s.party[actor]
+			var dmg := 0
+			if risk == "moderate":
+				dmg = Rules.roll(rng, 2 if fumble else 1, 6)
+			elif risk == "minor" or fumble:
+				dmg = Rules.roll(rng, 1, 4)
+			if dmg > 0 and int(pc.hp) > 1:
+				var taken := mini(dmg, int(pc.hp) - 1)
+				pc.hp = int(pc.hp) - taken
+				verdict += " %s takes %d mishap damage (%d/%d HP)." % [pc.name, taken, pc.hp, pc.max_hp]
 	return {"text":report + verdict,"success":roll.success,"critical":roll.get("critical",false),"fumble":roll.get("fumble",false)}
 
 static func _reserved(s,site,scene) -> Array:

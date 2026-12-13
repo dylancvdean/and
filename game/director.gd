@@ -89,6 +89,14 @@ static func is_narration(s: Dictionary, prose: String) -> bool:
 		for pc in s.get("party",{}).values():
 			if speaker == pc.name.to_lower():
 				return false
+	# Break base-model induction-head copy loops by rejecting verbatim repeats of recent DM lines.
+	var norm := prose.strip_edges().to_lower()
+	var recent: Array = s.get("journal", []).slice(-8)
+	for entry in recent:
+		for line in str(entry).split("\n"):
+			if line.begins_with("DM: "):
+				if line.substr(4).strip_edges().to_lower() == norm:
+					return false
 	return true
 
 const STORY_EXAMPLES = """
@@ -136,10 +144,17 @@ func narrate(s, action, result) -> String:
 	for pc in s.get("party",{}).values():
 		var bg: String = " (%s)" % pc.get("background","") if pc.get("background","") else ""
 		var cond: String = " [%s]" % ", ".join(pc.conditions) if pc.get("conditions",[]) else ""
+		var hp_str := "%d/%d HP" % [int(pc.get("hp",1)), int(pc.get("max_hp",1))]
+		var pack_str := ", pack: %s" % ", ".join(pc.inventory) if pc.get("inventory",[]) else ""
 		var bio: String = " — " + pc.get("bio","") if pc.get("bio","") else ""
-		roster.append("%s, %s%s%s%s" % [pc.name, pc.role, bg, cond, bio])
+		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, pc.role, bg, hp_str, pack_str, cond, bio])
 	if roster.size():
 		facts += "\nCompany: " + "; ".join(roster) + "."
+	if s.has("world"):
+		for prop in Sites.props(s):
+			if int(prop.at) == int(s.get("at", -1)):
+				facts += "\nStanding right at: %s." % prop.label
+				break
 	if s.scene.has("shore"):
 		facts += "\nRope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore] + "."
 	if s.has("world"):
@@ -185,8 +200,9 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 	if models and "config" in models and models.config is Dictionary:
 		guard_on = bool(models.config.get("review_guard", true))
 	for attempt in 2:
-		var raw_prose = await Memory.request(s,models,false,prompt,suffix)
-		var prose := _clean_prose(raw_prose)
+		var try_suffix := suffix if attempt == 0 else suffix + "In response, "
+		var raw_prose = await Memory.request(s,models,false,prompt,try_suffix)
+		var prose := _clean_prose(("In response, " + raw_prose) if attempt > 0 and raw_prose else raw_prose)
 		if not is_narration(s,prose):
 			continue
 		if not guard_on:
