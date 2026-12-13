@@ -19,15 +19,22 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	var early: Dictionary = await game.turn(s,"host","/invite " + id,"",-1)
 	assert("trust" in early.state.journal.back() and early.state.party.size() == size)
 	assert(not Residents.is_invitation("I would never ask you to join us"))
+	assert(not Residents.is_invitation("Who did you invite to the feast?"))
+	assert(not Residents.is_invitation("If things go badly, will you join us?"))
+	assert(Residents.is_invitation("Come with us") and Residents.is_invitation("I'd like to recruit you"))
 	for line in ["Thank you for the help","I appreciate your watch"]:
 		s = (await game.turn(s,"host",line,id,-1)).state
 	assert(Campaign.snapshot(s,"host").npcs[0].invite)
+	var other: String = s.residents.keys().filter(func(r): return r != id)[0]
+	var misaddressed: Dictionary = await game.turn(s,"host","Will you join us, " + s.residents[other].name + "?",id,-1)
+	assert(misaddressed.state.party.size() == size and "not here" in misaddressed.state.journal.back())
 	var joined: Dictionary = await game.turn(s,"host","Will you join us, " + name + "?",id,-1)
 	s = joined.state
 	assert(Campaign.valid(s))
 	assert(s.party.size() == size + 1)
 	var key: String = s.party.keys().filter(func(k): return s.party[k].name == name)[0]
 	var member: Dictionary = s.party[key]
+	assert(key in s.customized and not Campaign.can_create(s,key))
 	assert(member.ai and member.following == "host" and member.role == Residents.recruit_class(role))
 	assert(member.at == s.party.host.at and member.site == s.party.host.get("site",s.world.id))
 	assert(s.residents[id].name != name and Residents.public_view(s,"host")[0].name == s.residents[id].name)

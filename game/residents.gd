@@ -167,8 +167,10 @@ static func public_view(s: Dictionary, actor: String) -> Array:
 
 const RECRUIT_RAPPORT = 2
 const INVITATIONS = ["join us","join me","join the party","join our","join my","join the company","join the expedition",
-	"come with us","come with me","travel with us","travel with me","ride with us","fight with us","fight alongside us","recruit","invite"]
+	"come with us","come with me","travel with us","travel with me","ride with us","fight with us","fight alongside us",
+	"recruit you","invite you to join"]
 const NEGATIONS = ["not","don't","dont","never","no","won't","wont"]
+const NOT_INVITING = ["who","what","where","when","why","how","which","whom","whose","if","unless","did","has","have","had"]
 const CLASS_HINTS = [["priest","Paladin"],["templar","Paladin"],["apothec","Healer"],["heal","Healer"],["herb","Healer"],
 	["archiv","Mage"],["scholar","Mage"],["chart","Mage"],["sage","Mage"],["pilot","Ranger"],["tender","Ranger"],
 	["hunt","Ranger"],["scout","Ranger"],["smith","Guardian"],["keep","Guardian"],["guard","Guardian"],["soldier","Guardian"],
@@ -184,6 +186,9 @@ static func recruit_class(role: String) -> String:
 static func is_invitation(action: String) -> bool:
 	var lower := " " + action.to_lower().replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ") + " "
 	if NEGATIONS.any(func(word): return " " + word + " " in lower):
+		return false
+	var words := lower.split(" ", false)
+	if words.is_empty() or words[0] in NOT_INVITING:
 		return false
 	return INVITATIONS.any(func(phrase): return " " + phrase + " " in lower)
 
@@ -202,9 +207,20 @@ static func invite_refusal(s: Dictionary, actor: String, id: String) -> String:
 		return "%s has no one to take over as %s." % [person.name, str(person.role).to_lower()]
 	return ""
 
-static func invite(s: Dictionary, actor: String, id: String) -> String:
+# Someone other than the resident at this post is named, so the invitation is not addressed to them.
+static func names_other(s: Dictionary, id: String, text: String) -> String:
+	var lower := text.to_lower()
+	for other in s.residents:
+		if other != id and str(s.residents[other].name).to_lower() in lower:
+			return str(s.residents[other].name)
+	return ""
+
+static func invite(s: Dictionary, actor: String, id: String, request := "") -> String:
 	if s.combat or actor not in s.party or id != local_id(s) or id not in s.residents or s.party[actor].at != s.scene.keeper:
 		return ""
+	var named := names_other(s, id, request)
+	if named:
+		return "%s is not here to answer." % named
 	var refusal := invite_refusal(s, actor, id)
 	if refusal:
 		return refusal
@@ -227,6 +243,8 @@ static func invite(s: Dictionary, actor: String, id: String) -> String:
 	if not Party.bio_ok(member.bio):
 		member.erase("bio")
 	s.party[key] = member
+	if s.get("customized") is Array:
+		s.customized.append(key)
 	var text := "%s leaves the post of %s to join %s." % [person.name, str(person.role).to_lower(), s.party[actor].name]
 	var fact := Chronicle.record(s, "recruited", {"site":site, "actors":[actor, key], "target":id,
 		"faction":Factions.of_resident(s, id), "text":text})

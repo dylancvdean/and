@@ -874,7 +874,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		if op in tools:
 			return await _turn(original,actor,action,target,tools[op])
 		elif op == "invite" and present and public.npcs:
-			outcome = await command(s,actor,"/invite " + public.npcs[0].id)
+			outcome = Residents.invite(s,actor,public.npcs[0].id,action)
 		elif op in orders:
 			group = await group_action(s,actor,orders[op])
 			if group:
