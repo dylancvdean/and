@@ -38,7 +38,8 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	for line in ["Thank you for the help","I appreciate your watch"]:
 		s = (await game.turn(s,"host",line,id,-1)).state
 	assert(Campaign.snapshot(s,"host").npcs[0].invite)
-	for phrase in ["How about you join us?","Would you join us?","Want to come with us?","Recruit her","Recruit him","Recruit them"]:
+	for phrase in ["How about you join us?","Would you join us?","Want to come with us?","Recruit her","Recruit him","Recruit them",
+		"Join us. Don't worry, you can ride with us."]:
 		assert(Residents.is_invitation(phrase),phrase)
 		var result: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(result and result.state.party.size() == size + 1,phrase)
@@ -76,6 +77,8 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	model.sentence = "How about you sign on as our guide?"
 	var cited := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
 	assert(cited and cited.state.party.size() == size + 1)
+	var reassured := await live.turn(s,"host",model.sentence + " Don't worry, you can ride with us.","",-1)
+	assert(reassured and reassured.state.party.size() == size + 1)
 	var withdrawn_citation := await live.turn(s,"host",model.sentence + " Never mind.","",-1)
 	assert(withdrawn_citation and withdrawn_citation.state.party.size() == size)
 	model.sentence = "Don't sign on as our guide."

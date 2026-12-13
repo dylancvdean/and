@@ -200,8 +200,12 @@ static func _withdraws_invitation(words: PackedStringArray) -> bool:
 	var phrase := " ".join(words).trim_prefix("actually ").trim_prefix("please ")
 	if phrase in ["never mind","nevermind","forget it"]:
 		return true
-	return _negated_invitation(words) and (_matches_invitation(phrase) or words[-1] == "join"
-		or PRONOUN_INVITATIONS.any(func(invite): return " " + invite + " " in " " + phrase + " "))
+	for i in words.size():
+		if words[i] in NEGATIONS:
+			var following := " ".join(words.slice(i+1)) + " "
+			if (INVITATIONS + PRONOUN_INVITATIONS + ["join"]).any(func(invite): return following.begins_with(invite + " ")):
+				return true
+	return false
 
 static func _deferred_invitation(words: PackedStringArray) -> bool:
 	for i in words.size():
