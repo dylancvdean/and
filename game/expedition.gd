@@ -686,7 +686,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		next.clarifications[seat] = item
 		return {"state":next,"path":[]}
 	if result:
-		clear_clarification(result.state,seat)
+		if not result.get("keep_clarification",false):
+			clear_clarification(result.state,seat)
 		result.actor = actor
 		result.origin = local.world.id
 		if local.has("chronicle"):
@@ -731,6 +732,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var outcome := ""
 	var prose := ""
 	var motion := ""
+	var keep_clarification := false
 	var group := {"motions":[],"left":[]}
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
@@ -840,8 +842,12 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		s.party[actor].runup = 0
 		if director.models and present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
 			op = "attempt"
+		keep_clarification = not context.is_empty() and op in ["talk","ask"]
 		if present and public.npcs and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
-			return await converse(s,actor,public.npcs[0].id,action)
+			var reply := await converse(s,actor,public.npcs[0].id,action)
+			if reply and keep_clarification:
+				reply.keep_clarification = true
+			return reply
 		var success := true
 		if op in interactions:
 			return await use_object(s,actor,interactions[op],action)
@@ -891,7 +897,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
 	if not push_entry(s,entry):
 		return {}
-	return {"state":s,"path":path,"motion":motion,"motions":group.get("motions",[])}
+	return {"state":s,"path":path,"motion":motion,"motions":group.get("motions",[]),"keep_clarification":keep_clarification}
 
 func converse(s: Dictionary, actor: String, id: String, action: String) -> Dictionary:
 	var reply := await Residents.talk(s,actor,id,action,director.models)

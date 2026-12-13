@@ -80,6 +80,13 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(knockout and "knock her out" in knockout.state.journal.back() and "DC " in knockout.state.journal.back())
 	var missing := await game.turn(start,"host","I attack","",-1)
 	var reply_prefix: String = "/clarify_reply %s " % missing.state.clarifications.host.id
+	var question := "What does the pearl do?"
+	var ordinary := await game.turn(start,"host",question,"",-1)
+	var side_question := await game.turn(missing.state,"host",reply_prefix + question,"",-1)
+	assert(side_question and side_question.state.turn == start.turn + 1 and side_question.state.journal == ordinary.state.journal)
+	assert(side_question.state.residents.keeper.contacts.host.ask == question)
+	assert(side_question.state.clarifications == missing.state.clarifications)
+	assert(await game.turn(side_question.state,"host",reply_prefix + "The second one?","",-1))
 	var named := await game.turn(missing.state,"host",reply_prefix + "Iona Reed","",-1)
 	assert(named and "Attack Iona Reed" in named.state.journal.back() and "DC " in named.state.journal.back())
 	var specified := await game.turn(missing.state,"host",reply_prefix + "I mean the keeper","",-1)

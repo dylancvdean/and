@@ -381,7 +381,7 @@ func request(action: String, target: String, tile: int, revision: int):
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	actor = result.get("actor",actor)
 	var candidate: Dictionary = result.state
-	if candidate.turn > state.turn:
+	if candidate.turn > state.turn and not result.get("keep_clarification",false):
 		Campaign.clear_clarification(candidate,seat)
 	var moves: Array = result.get("motions",[])
 	var origin: String = result.get("origin",state.party[actor].site)

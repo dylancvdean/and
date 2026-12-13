@@ -85,6 +85,8 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		if op in choices and words and (words[0] == op or (words.size() > 1 and words[0] == "i" and words[1] == op)):
 			return op
 	var speaking: bool = not s.get("combat") and s.at == s.scene.keeper and s.has("residents")
+	if clarification_context and _dialogue_reply(action,words):
+		return "talk" if speaking else "ask"
 	if speaking and not clarification_context and action.strip_edges().ends_with("?"):
 		return "talk"
 	if not models:
@@ -141,6 +143,16 @@ Other legal operations if explicitly requested: """ + str(choices) + contract + 
 			return ""
 		return proposal.op
 	return ""
+
+static func _dialogue_reply(action: String, words: PackedStringArray) -> bool:
+	if words.is_empty():
+		return false
+	var first := words[0]
+	var verb := words[1] if first in ["i","we"] and words.size() > 1 else first
+	if verb in ["ask","say","tell","greet","thank"] or first in ["hello","hi","greetings","thanks"]:
+		return true
+	return action.strip_edges().ends_with("?") and first in [
+		"what","where","why","when","who","how","which","can","could","would","did","do","does","is","are","will"]
 
 static func traversal_target(scene: Dictionary, origin: int, text: String, options: Array) -> int:
 	var words := _words(text.to_lower())
