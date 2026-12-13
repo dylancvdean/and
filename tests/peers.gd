@@ -18,6 +18,9 @@ func check(ok: bool, message: String):
 
 func test():
 	var args := OS.get_cmdline_user_args()
+	if "--state-loom" in args:
+		await state_loom("--host" in args)
+		return
 	if "--split-disconnect" in args:
 		await split_disconnect("--server" in args)
 		return
@@ -89,6 +92,54 @@ func test():
 			app.view.walk(positions[s.turn+1][0 if expected == "host" else 1])
 	push_error("Timeout waiting for "+expected+" after "+app.view.hint.text)
 	quit(1)
+
+func state_loom(host: bool):
+	var barrier: String = app.option("--barrier","")
+	var deadline := Time.get_ticks_msec() + 10000
+	if host:
+		print("SERVER READY")
+		while not FileAccess.file_exists(barrier) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(app.state.party.size() == 2 and FileAccess.file_exists(barrier),"Guest did not test host-only Loom access")
+		var start: int = app.state.party.host.at
+		await app.request("Walk to tile 48","",48,app.request_revision)
+		check(app.state.turn == 1 and app.state.party.host.at == 48,"Host movement not committed")
+		while not FileAccess.file_exists(barrier + "_moved") and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(FileAccess.file_exists(barrier + "_moved"),"Guest did not see host's original outcome")
+		await app.request("/loom_history","",-1,app.request_revision)
+		var choices: Array = app.view.loom.branches
+		check(choices.size() == 1 and choices[0].turn == 0,"Host did not receive a history choice")
+		var earlier_revision: int = app.request_revision
+		await app.request("/loom_pick " + choices[0].id,"",-1,earlier_revision)
+		check(app.state.turn == 0 and app.state.party.host.at == start and app.store.read().turn == 0,"Rewind was not saved")
+		await app.request("Walk to tile 48","",48,earlier_revision)
+		check(app.state.turn == 0,"Old transport revision accepted after rewind")
+		print("PASS host committed Loom rewind and rejected an expired action")
+		return
+	var asked := false
+	var saw_forward := false
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		var snap: Dictionary = app.view.snapshot
+		if not snap or snap.party.size() != 2:
+			continue
+		check(not snap.can_loom and not snap.has("loom_history"),"Guest received host Loom data")
+		if not asked:
+			asked = true
+			app.view.send("/loom_history")
+		elif "Only the host can use Loom." in app.view.hint.text and not FileAccess.file_exists(barrier):
+			FileAccess.open(barrier,FileAccess.WRITE).close()
+		if snap.turn == 1 and not saw_forward:
+			check(snap.party.host.at == 48 and snap.at == 56,"Host movement mis-projected")
+			saw_forward = true
+			FileAccess.open(barrier + "_moved",FileAccess.WRITE).close()
+		elif snap.turn == 0 and saw_forward:
+			check(snap.party.host.at == 56 and snap.at == 56,"Guest did not receive the rewound state")
+			print("PASS guest denied Loom access and refreshed after host rewind")
+			quit()
+			return
+	check(false,"Timed out waiting for Loom rewind")
 
 func split_disconnect(server: bool):
 	var deadline := Time.get_ticks_msec() + 10000

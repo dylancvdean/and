@@ -9,6 +9,7 @@ const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
 const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
+const Loom = preload("res://engine/loom.gd")
 const Grid = preload("res://game/board.gd")
 const Director = preload("res://game/director.gd")
 const Rules = preload("res://rules/fifth.gd")
@@ -168,6 +169,8 @@ static func valid(s, migrating := false) -> bool:
 		return false
 	if "timeline" in s and (not s.timeline is String or s.timeline.length() != 32 or not s.timeline.is_valid_hex_number(false)):
 		return false
+	if not Reach.Store.valid_checkpoint_lineage(s):
+		return false
 	if not s.get("party") is Dictionary or not s.party.has("host") or s.party.size() > 4:
 		return false
 	if s.get("difficulty") not in PRESETS or not s.get("claims") is Dictionary or not s.get("customized") is Array:
@@ -201,7 +204,10 @@ static func valid(s, migrating := false) -> bool:
 				return false
 			visited.append(leader)
 			leader = s.party[leader].following
-	return migrating or (Survey.valid(s) and Residents.valid(s) and Chronicle.valid(s))
+	if migrating:
+		return true
+	return Survey.valid(s) and Residents.valid(s) and Chronicle.valid(s) \
+		and (not s.has("loom_history") or Loom.valid(s.loom_history,func(node): return valid(node)))
 
 static func scope(s: Dictionary, actor: String) -> Dictionary:
 	var site: String = s.party[actor].get("site",s.world.id)
@@ -444,7 +450,7 @@ func report_travel(s: Dictionary, actor: String, destination: String) -> Diction
 		if motion.path.size() > 1:
 			report.motions.append(motion)
 	var returning: bool = destination in s.world.places
-	report.outcome = await World.travel(s,destination,director.models,travelers,actor)
+	report.outcome = await World.travel(s,destination,director.models,travelers,actor,rng)
 	if not report.outcome:
 		return {}
 	Survey.initialize(s)
@@ -1156,35 +1162,100 @@ func revise(original: Dictionary, request: String) -> Dictionary:
 	s.journal[-1] = revised
 	return {"state":s,"path":[]}
 
+static func delegated_companion(s: Dictionary, scoped: Dictionary, controlled: Array) -> String:
+	var current := Party.current(s)
+	if current and current not in controlled:
+		return current
+	return "" if scoped.combat else companion(scoped,controlled)
+
+func run_table_turn(s: Dictionary, form: Dictionary) -> Dictionary:
+	var actor: String = form.actor
+	var result: Dictionary
+	if form.action == "/ai" and form.tile == -1:
+		var scoped := scope(s,actor)
+		var key := delegated_companion(s,scoped,form.controlled)
+		if key.is_empty():
+			return {}
+		var source := s if key == Party.current(s) else scoped
+		var copy := source.duplicate(true)
+		var motions := []
+		if not await ai_turn(copy,key,motions):
+			return {}
+		resume_encounter(copy,s)
+		result = {"state":copy,"path":[],"motions":motions,"origin":source.world.id}
+	else:
+		result = await turn(s,actor,form.action,form.target,form.tile,form.seat)
+	if not result:
+		return {}
+	var candidate: Dictionary = result.state
+	if candidate.turn > s.turn and not result.get("keep_clarification",false):
+		clear_clarification(candidate,form.seat)
+	var moves: Array = result.get("motions",[])
+	var origin: String = result.get("origin",s.party[result.get("actor",actor)].site)
+	for step in range(8 if candidate.turn > s.turn else 0):
+		if s.combat and origin != s.world.id:
+			break
+		var key := Party.current(candidate)
+		if not key or not candidate.party[key].ai or key in form.controlled:
+			break
+		if not await ai_turn(candidate,key,moves):
+			break
+	result.motions = moves
+	result.origin = origin
+	return result
+
 func weave_loom(s: Dictionary, count: int) -> Array:
 	_loom_candidates.clear()
-	_loom_revision = JSON.stringify(s).sha256_text()
+	if not Loom.safe(s) or not s.has("loom_history"):
+		return []
+	var tree: Dictionary = s.loom_history
+	var fingerprint := Loom.fingerprint(s)
+	_loom_revision = tree.head + fingerprint
 	var branches := []
-	for prose in await director.loom(s,count):
-		var id := Crypto.new().generate_random_bytes(16).hex_encode()
-		_loom_candidates[id] = prose
-		branches.append({"id":id,"prose":prose})
+	var source := Loom.replay_source(s)
+	if source and count > 0:
+		var before: Dictionary = source.state.duplicate(true)
+		Loom.carry_guide(s,before)
+		for i in clampi(count,2,5):
+			var branch = get_script().new(director.models)
+			branch.rng.seed = ("%s/%d" % [source.parent,i]).sha256_text().left(8).hex_to_int()
+			var result: Dictionary = await branch.run_table_turn(before.duplicate(true),source.request)
+			if not result or result.state.turn <= source.state.turn or not Loom.safe(result.state) or not valid(result.state):
+				continue
+			var id := Reach.Store.timeline_id()
+			_loom_candidates[id] = {"state":result.state,"parent":source.parent,"request":source.request}
+			branches.append({"id":id,"kind":"replay","prose":"\n\n".join(result.state.journal.slice(source.state.journal.size())),"turn":result.state.turn})
+	for node_id in tree.order:
+		var node: Dictionary = tree.nodes[node_id]
+		if not Loom.compatible(s,node) or (node_id == tree.head and Loom.fingerprint(node.state,true) == Loom.fingerprint(s,true)):
+			continue
+		var id := Reach.Store.timeline_id()
+		_loom_candidates[id] = {"node":node_id}
+		branches.append({"id":id,"kind":"history","prose":node.state.journal.back(),"turn":node.state.turn})
 	return branches
 
 func apply_loom(original: Dictionary, id: String) -> Dictionary:
-	if id not in _loom_candidates or _loom_revision != JSON.stringify(original).sha256_text():
+	var tree: Dictionary = original.get("loom_history",{})
+	if id not in _loom_candidates or not Loom.safe(original) or not tree or _loom_revision != tree.head + Loom.fingerprint(original):
 		return {}
-	var replacement: String = _loom_candidates[id]
-	var entry: String = original.journal.back()
-	var index := entry.rfind("\nDM: ")
-	if index == -1:
-		index = entry.rfind("\nKeeper: ")
-	var revised := ""
-	if index >= 0:
-		var end := entry.find("\n", index + 1)
-		if end == -1:
-			end = entry.length()
-		revised = entry.left(entry.find(": ", index) + 2) + replacement + entry.substr(end)
+	var pick: Dictionary = _loom_candidates[id]
+	var s: Dictionary
+	if pick.has("node"):
+		if pick.node not in tree.get("nodes",{}):
+			return {}
+		s = tree.nodes[pick.node].state.duplicate(true)
+		s.loom_history = tree.duplicate()
+		s.loom_history.head = pick.node
+		if s.has("timeline"):
+			Reach.Store.split_checkpoints(s,s,s.turn)
+		Loom.carry_guide(original,s)
 	else:
-		revised = entry + "\nDM: " + replacement
-	if not Reach.text_ok(revised, 3000):
-		return {}
-	var s := original.duplicate(true)
-	s.journal[-1] = revised
+		if pick.parent not in tree.get("nodes",{}):
+			return {}
+		s = pick.state.duplicate(true)
+		Loom.carry_guide(original,s)
+		if s.has("timeline"):
+			Reach.Store.split_checkpoints(s,original,tree.nodes[pick.parent].state.turn+1)
+		Loom.record(original,s,pick.request,pick.parent)
 	_loom_candidates.clear()
 	return {"state": s, "path": []}

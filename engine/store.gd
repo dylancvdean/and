@@ -16,8 +16,35 @@ static func checkpoint_path(id: String, turn: int) -> String:
 		return ""
 	return ProjectSettings.globalize_path("user://timelines/%s/%d.json" % [id,turn])
 
+static func checkpoint_owner(s: Dictionary, turn: int) -> String:
+	var owner: String = s.timeline
+	for segment in s.get("checkpoint_lineage",[]):
+		if segment.turn > turn:
+			break
+		owner = segment.id
+	return owner
+
+static func split_checkpoints(s: Dictionary, prefix: Dictionary, turn: int) -> void:
+	var lineage: Array = prefix.get("checkpoint_lineage",[]).filter(func(segment): return segment.turn < turn)
+	lineage.append({"turn":turn,"id":timeline_id()})
+	s.checkpoint_lineage = lineage
+
+static func valid_checkpoint_lineage(s: Dictionary) -> bool:
+	if not s.has("checkpoint_lineage"):
+		return true
+	if not s.has("timeline") or not s.checkpoint_lineage is Array:
+		return false
+	var last := -1
+	for segment in s.checkpoint_lineage:
+		if not segment is Dictionary or not segment.get("turn") is int or segment.turn <= last or segment.turn > s.turn:
+			return false
+		if not segment.get("id") is String or checkpoint_path(segment.id,segment.turn).is_empty():
+			return false
+		last = segment.turn
+	return true
+
 static func checkpoint(s: Dictionary) -> bool:
-	var target := checkpoint_path(s.timeline,s.turn)
+	var target := checkpoint_path(checkpoint_owner(s,s.turn),s.turn)
 	if target.is_empty() or DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK:
 		return false
 	return replace(target,JSON.stringify(s))
@@ -27,7 +54,8 @@ static func previous(id: String, turn: int):
 	if target.is_empty() or not FileAccess.file_exists(target):
 		return null
 	var saved = read_path(target)
-	if saved is Dictionary and saved.get("timeline") == id and saved.get("turn") == turn:
+	if saved is Dictionary and saved.get("turn") == turn and saved.get("timeline") is String \
+	and valid_checkpoint_lineage(saved) and checkpoint_owner(saved,turn) == id:
 		return saved
 	return null
 
@@ -36,13 +64,29 @@ func read():
 
 static func read_path(source: String):
 	var value = normalized(JSON.parse_string(FileAccess.get_file_as_string(source)))
-	if value is Dictionary and value.has("pages"):
-		if not value.pages is Array:
+	if value is Dictionary:
+		var checked := {}
+		if not _pages_ok(value,checked):
 			return null
-		for digest in value.pages:
-			if page(digest).is_empty():
-				return null
+		var tree = value.get("loom_history",{})
+		if tree is Dictionary and tree.get("nodes") is Dictionary:
+			for node in tree.nodes.values():
+				if node is Dictionary and node.get("state") is Dictionary and not _pages_ok(node.state,checked):
+					return null
 	return value
+
+static func _pages_ok(state: Dictionary, checked: Dictionary) -> bool:
+	var pages = state.get("pages",[])
+	if not pages is Array:
+		return false
+	for digest in pages:
+		if not digest is String:
+			return false
+		if digest not in checked:
+			if page(digest).is_empty():
+				return false
+			checked[digest] = true
+	return true
 
 static func page(digest) -> Array:
 	if not digest is String or digest.length() != 64 or not digest.is_valid_hex_number(false):

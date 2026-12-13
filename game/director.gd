@@ -550,33 +550,3 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 	# Both candidates are defect-free: ultra-fast 4-token Instruct picker.
 	var pick := await _judge_pair(facts, action, result, ca, cb)
 	return cb if pick == 2 else ca
-
-func loom(s: Dictionary, count := 3) -> Array:
-	var n := clampi(count, 2, 5)
-	if not s.get("journal") is Array or s.journal.is_empty():
-		return []
-	var entry: String = s.journal.back()
-	var action := entry.get_slice("\n",0) if not entry.begins_with("Table: ") else ""
-	var rulings := PackedStringArray()
-	for line in entry.split("\n",false):
-		if line.begins_with("Table: "):
-			rulings.append(line.trim_prefix("Table: "))
-	var ruling := " ".join(rulings) if rulings else "No recorded mechanical change."
-	if not models:
-		var place: String = s.get("scene", {}).get("name", "the hall")
-		var tones := [
-			"Candlelight gutters across %s as the silence settles—every shadow seems to lean a fraction closer." % place,
-			"Steel, damp stone, and old smoke hang heavy in %s; whatever comes next will not wait long." % place,
-			"A distant timber creaks in %s, and for a heartbeat your company feels the weight of unseen eyes." % place,
-			"Dust drifts down through the gloom of %s while the aftermath of the turn echoes off the walls." % place,
-			"The air in %s cools noticeably, carrying a faint tang of iron and rain from beyond the threshold." % place
-		]
-		return tones.filter(func(prose): return narration_defect(s,prose,action).is_empty()).slice(0, n)
-	var prior := s.duplicate(true)
-	prior.journal.pop_back()
-	var branches := []
-	for i in n:
-		var prose := await narrate(prior, action, ruling)
-		if prose and prose not in branches:
-			branches.append(prose)
-	return branches
