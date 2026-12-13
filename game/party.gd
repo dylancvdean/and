@@ -716,7 +716,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 		var dest: int = path[i]
 		var source: int = path[i-1]
 		if s.combat and rng and _opportunity(s,actor,dest,rng,log):
-			return {"path":completed,"outcome":" ".join(log),"ended":true}
+			return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
 		if not jump_plan:
 			member.runup = mini(2,int(member.get("runup",0))+1) if Grid.elevation(s.scene,source) == Grid.elevation(s.scene,dest) else 0
 		completed.append(dest)
@@ -730,7 +730,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 			if s.combat and member.hp <= 0:
 				s.combat.guards.erase(actor)
 				_advance(s,rng,log)
-				return {"path":completed,"outcome":" ".join(log),"ended":true}
+				return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
 	if jump_plan:
 		log.append("%s jumps to hex %d." % [member.name,tile])
 	if not s.combat:
@@ -925,9 +925,12 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			return "The party retreats." if s.has("story") else "The party escapes into the mist."
 		"advance":
 			var step := move(s,actor,_approach(s,actor),rng)
-			if step.get("ended",false):
+			if step.get("ended_turn",false):
 				return step.outcome
-			log.append(step.outcome)
+			if step:
+				if step.outcome:
+					log.append(step.outcome)
+				log.append("%s advances to tile %d." % [member.name,step.path.back()])
 		"disengage":
 			if "Disengaged" not in member.conditions:
 				member.conditions.append("Disengaged")
@@ -936,7 +939,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				log.append("%s disengages." % member.name)
 				var step := move(s,actor,retreat,rng)
 				log.append(step.outcome)
-				if step.get("ended",false):
+				if step.get("ended_turn",false):
 					return " ".join(log)
 			else:
 				log.append("%s disengages, guarding every step against opportunity attacks." % member.name)
@@ -1462,7 +1465,8 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var unit := _unit(s,foe_id)
 	var foe_stats := _foe(s, foe_id)
 	var foe_range: int = int(foe_stats.get("range", 1))
-	var foe_speed: int = int(foe_stats.get("speed", 4))
+	var full_speed: int = int(foe_stats.get("speed", 4))
+	var foe_speed := full_speed
 	if "Burning" in foe_effects(s, foe_id):
 		var burn := Rules.roll(rng, 1, 4)
 		unit.hp = maxi(0, int(unit.hp) - burn)
@@ -1482,22 +1486,46 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var id := ""
 	var route := []
 	var best_cost := 2147483647
+	var elevated: bool = s.scene.has("elevation")
+	var blocked: Array = s.party.values().map(func(p): return int(p.at))
+	blocked.append_array(_foe_tiles(s,foe_id))
+	var previous := {}
+	var distances := {}
+	if elevated:
+		distances = Grid.geometry(s.scene).flood(unit.at,s.scene.rocks + blocked,s.scene.get("rooms",[]),
+			-1,-1,previous,func(a,b):
+				var weight := Grid.step_cost(s.scene,a,b)
+				return weight if weight <= full_speed else -1)
 	# A reachable guard draws attention. Otherwise pursue the closest
 	# conscious adventurer, breaking ties in initiative order.
 	for target in guards + s.combat.order:
 		if target not in s.party or s.party[target].hp <= 0:
 			continue
-		var blocked := _foe_tiles(s,foe_id)
 		var tile: int = s.party[target].at
-		for p in s.party.values():
-			if p.at != tile:
-				blocked.append(int(p.at))
-		var path := Grid.path(s.scene,unit.at,tile,blocked)
-		var cost := Grid.path_cost(s.scene,path) if path else 2147483647
-		if foe_range > 1:
-			var shot := range_to(s.scene,unit.at,tile)
-			if shot > 0 and shot <= foe_range:
-				cost = 0
+		var path := []
+		var cost := 2147483647
+		if elevated:
+			var goal := -1
+			for cell in distances:
+				if distances[cell] >= cost:
+					continue
+				var reach := range_to(s.scene,cell,tile)
+				if reach > 0 and reach <= foe_range:
+					goal = cell
+					cost = distances[cell]
+			if goal >= 0:
+				path = [goal]
+				while goal != int(unit.at):
+					goal = previous[goal]
+					path.push_front(goal)
+		else:
+			path = Grid.path(s.scene,unit.at,tile,blocked.filter(func(cell): return cell != tile))
+			if path:
+				cost = Grid.path_cost(s.scene,path)
+			if foe_range > 1:
+				var shot := range_to(s.scene,unit.at,tile)
+				if shot > 0 and shot <= foe_range:
+					cost = 0
 		if cost < best_cost:
 			id = target
 			route = path
@@ -1511,7 +1539,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var dest: int = s.party[id].at
 	var dist := range_to(s.scene,unit.at,dest)
 	var steps := 0
-	while steps < route.size()-2 and (dist < 0 or dist > foe_range):
+	while steps < route.size()-(1 if elevated else 2) and (dist < 0 or dist > foe_range):
 		var weight := Grid.step_cost(s.scene,route[steps],route[steps+1])
 		if weight > foe_speed:
 			break

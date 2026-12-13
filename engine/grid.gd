@@ -62,8 +62,7 @@ func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, pre
 	if start in walls or end in walls:
 		return {}
 	var steps := {start:0}
-	if end >= 0:
-		previous[start] = start
+	previous[start] = start
 	var buckets := [[start]]
 	var depth := 0
 	while depth < buckets.size():
@@ -87,8 +86,7 @@ func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, pre
 			var total := depth + weight
 			if weight < 1 or (budget >= 0 and total > budget) or total >= steps.get(neighbor, 2147483647):
 				continue
-			if end >= 0:
-				previous[neighbor] = here
+			previous[neighbor] = here
 			steps[neighbor] = total
 			while buckets.size() <= total:
 				buckets.append([])
