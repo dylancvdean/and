@@ -31,7 +31,10 @@ const HARM = ["attack","strike","punch","hit","stab","beat","rob","threaten","sh
 const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","save","assist"]
 # A dead resident's post is taken up by the first free name.
 const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
-const PRONOUNS = ["him","her","them","the keeper","the owner"]
+const PRONOUNS = ["him","her","them"]
+const ACTION_PREFIXES = ["i","we","do","please"]
+const OBJECT_BOUNDARIES = ["and","but","then","with","using","at","in","on","to","for","from",
+	"beside","near","by","behind","before","after","next","while","without","who","that"]
 static var _pending := PackedStringArray()
 
 const DEATH = ["dead","death","died","slain","grave","corpse","body","buried","killed","murdered","late","mourn","remains","memory","ghost"]
@@ -245,32 +248,51 @@ static func intent(action: String) -> String:
 		return "aided"
 	return ""
 
-static func _named(s: Dictionary, resident: String, text: String, shared := []) -> bool:
-	var words := _words(text)
-	var person: Dictionary = s.residents[resident]
-	for token in _words(str(person.name)) + _words(str(person.role)):
-		if token.length() >= 3 and token in words and token not in shared:
-			return true
-	return false
+static func _predicate(action: String) -> PackedStringArray:
+	var words := _words(action)
+	while words and words[0] in ACTION_PREFIXES:
+		words = words.slice(1)
+	if words.size() > 2 and words[0] in ["try","attempt"] and words[1] == "to":
+		words = words.slice(2)
+	return words
+
+static func _verb_kind(word: String) -> String:
+	for kind in PROPOSALS:
+		var stems: Array = {"killed":LETHAL,"harmed":HARM,"aided":HELP}[kind]
+		if _has_stem(PackedStringArray([word]),stems):
+			return kind
+	return ""
 
 static func _guess(s: Dictionary, action: String) -> String:
-	# Naming someone dead never resolves to a living resident, and a word a
-	# living name shares with the dead is not enough to pick them.
-	var phrase := " %s " % " ".join(_words(action))
+	var words := _predicate(action)
+	if words.is_empty() or _verb_kind(words[0]).is_empty():
+		return ""
+	var object := PackedStringArray()
+	for word in words.slice(1):
+		if word in OBJECT_BOUNDARIES:
+			break
+		if object.is_empty() and word in ["the","a","an"]:
+			continue
+		object.append(word)
+	if object.is_empty():
+		return ""
+	var phrase := " ".join(object)
 	var shared := []
 	for name in dead_names(s):
 		var parts := _words(str(name))
-		if parts and " %s " % " ".join(parts) in phrase:
+		if parts and (phrase + " ").begins_with(" ".join(parts) + " "):
 			return ""
 		shared.append_array(parts)
 	var here := present(s)
-	var named := here.filter(func(id): return _named(s, id, action, shared))
-	if named.size() > 1:
-		return ""
-	if named:
+	var named := here.filter(func(id):
+		var person: Dictionary = s.residents[id]
+		var name := _words(person.name)
+		var role := _words(person.role)
+		return object == name or object == role or (object.size() == 1 and object[0].length() >= 3
+			and object[0] not in shared and object[0] in name))
+	if named.size() == 1:
 		return named[0]
-	var lower := " " + action.to_lower() + " "
-	if here.size() == 1 and PRONOUNS.any(func(p): return " " + p + " " in lower or " " + p + "." in lower):
+	if here.size() == 1 and phrase in PRONOUNS:
 		return here[0]
 	return ""
 

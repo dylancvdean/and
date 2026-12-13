@@ -48,6 +48,12 @@ func run():
 	assert(Campaign.valid(s) and s.chronicle.version == 1 and Factions.valid(s))
 	var keeper: String = s.residents.keeper.name
 	var pilot: String = s.residents.pilot.name
+	var bystander := s.duplicate(true)
+	assert(await Chronicle.propose(bystander,"host","I stab the bandit beside " + keeper,"",null) == "",
+		"A resident named only in a location phrase must not be harmed")
+	assert(Chronicle.alive(bystander,"keeper") and bystander.factions.folk.standing == 0 and Quests.blood_owed(bystander,"court").is_empty())
+	assert(Chronicle._guess(s,"I stab " + keeper + " beside the bandit") == "keeper")
+	assert(Chronicle._guess(s,"I stab the bandit and help " + keeper) == "")
 
 	# Save migration: a pre-ledger save gains seeded facts, factions and agenda.
 	var old := s.duplicate(true)
