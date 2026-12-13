@@ -17,9 +17,9 @@ const BUDGET = 3
 const SPREAD = 3
 const COMBAT = ["combat_kill","combat_down","combat_fallen","ledge_shove","fall_death","foe_fled","retreat","aid"]
 const FORMATION = ["separated","regrouped","formation"]
-const KINDS = ["visit","explore","victory","quest","discovery","standing","agenda","mark","rapport","amends","killed","harmed","aided","succession"] + COMBAT + FORMATION
+const KINDS = ["visit","explore","victory","quest","discovery","standing","agenda","mark","rapport","amends","killed","harmed","aided","succession","recruited"] + COMBAT + FORMATION
 const PROPOSALS = ["killed","harmed","aided"]
-const RUMORS = ["killed","harmed","aided","victory","amends","standing","succession"] + COMBAT
+const RUMORS = ["killed","harmed","aided","victory","amends","standing","succession","recruited"] + COMBAT
 const NOTABLE = RUMORS + ["discovery","quest"] + FORMATION
 const SOURCES = ["engine","model","world","migration"]
 const PRESSURES = {"unrest":"silence","aid":"shelter","watch":"lanterns"}
@@ -752,8 +752,7 @@ static func _simulate(s: Dictionary, site: String) -> void:
 	record(s, "agenda", {"site":site, "faction":holder, "source":"world",
 		"text":"%s move at %s (%s): %s" % [f.name, site_name(s, site), pressure, f.goal]})
 
-static func _succeed(s: Dictionary, id: String) -> void:
-	var person: Dictionary = s.residents[id]
+static func heir(s: Dictionary) -> String:
 	var taken := dead_names(s).map(func(n): return str(n).to_lower())
 	for other in s.residents.values():
 		taken.append(str(other.name).to_lower())
@@ -762,27 +761,30 @@ static func _succeed(s: Dictionary, id: String) -> void:
 	if s.has("story"):
 		for entry in s.story.sites.values():
 			taken.append(str(entry.npc).to_lower())
-	var heir := ""
 	for name in SUCCESSORS:
 		if name.to_lower() not in taken:
-			heir = name
-			break
-	if heir.is_empty():
+			return name
+	return ""
+
+static func _succeed(s: Dictionary, id: String, cause := -1) -> void:
+	var person: Dictionary = s.residents[id]
+	var heir_name := heir(s)
+	if heir_name.is_empty():
 		return
 	var fallen: String = person.name
-	person.name = heir
+	person.name = heir_name
 	person.contacts = {}
 	person.bonds = {}
 	if id == "keeper":
 		s.bonds = {}
 	if s.has("story"):
-		s.story.sites[home(s, id)].npc = heir
-	var killing := -1
-	for fact in s.chronicle.facts:
-		if fact.kind == "killed" and fact.target == id:
-			killing = int(fact.id)
-	record(s, "succession", {"site":home(s, id), "target":id, "faction":Factions.of_resident(s, id), "cause":killing,
-		"source":"world", "text":"%s has taken up %s's post as %s." % [heir, fallen, str(person.role).to_lower()]})
+		s.story.sites[home(s, id)].npc = heir_name
+	if cause < 0:
+		for fact in s.chronicle.facts:
+			if fact.kind == "killed" and fact.target == id:
+				cause = int(fact.id)
+	record(s, "succession", {"site":home(s, id), "target":id, "faction":Factions.of_resident(s, id), "cause":cause,
+		"source":"world", "text":"%s has taken up %s's post as %s." % [heir_name, fallen, str(person.role).to_lower()]})
 
 static func _cleared(s: Dictionary, site: String) -> bool:
 	if site == str(s.world.id):

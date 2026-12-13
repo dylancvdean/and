@@ -87,6 +87,8 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 	var speaking: bool = not s.get("combat") and s.at == s.scene.keeper and s.has("residents")
 	if clarification_context and _dialogue_reply(action,words):
 		return "talk" if speaking else "ask"
+	if speaking and not clarification_context and Residents.is_invitation(action):
+		return "invite"
 	if speaking and not clarification_context and action.strip_edges().ends_with("?"):
 		return "talk"
 	if not models:
