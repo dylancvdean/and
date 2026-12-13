@@ -42,7 +42,7 @@ func run():
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
 	s.party.p3.following = ""
 	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
-	var named := "enter " + s.scene.name + " Cellar"
+	var named := "enter %s Cellar" % s.scene.name
 	var locked := Campaign.World.entry_options(s,Director.entry_query(named))
 	assert(not hatch.used and locked.size() == 1 and locked[0].target == "hatch_" + str(hatch.at))
 	Quests.on_site(s,"fallen",s.party.host)
