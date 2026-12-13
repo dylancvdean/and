@@ -1,15 +1,18 @@
 extends RefCounted
 
+const Board = preload("res://game/board.gd")
+
 # Declarative content v1. No scripts, external entities or resource evaluation.
 const FIELDS = {
 	"pack":["version","name","intro","width","height","spawn"],
 	"asset":["id","src"], "class":["id","extends","asset"],
 	"room":["id","x","y","width","height"], "wall":["at"],
+	"elevation":["at","feet"], "edge":["from","to","kind"],
 	"door":["id","at","room"], "link":["from","to"],
 	"entity":["id","class","role","at","asset"],
 	"property":["id","value"], "interaction":["id","text","property","requires","set"]
 }
-const NUMBERS = ["version","width","height","spawn","x","y","at"]
+const NUMBERS = ["version","width","height","spawn","x","y","at","feet"]
 
 static func _id(value) -> bool:
 	return value is String and value.length() <= 48 and value.is_valid_ascii_identifier()
@@ -48,6 +51,12 @@ static func export_xml(snapshot: Dictionary) -> String:
 	for r in rocks:
 		rock_strs.append(str(int(r)))
 	lines.append("  <obstacles tiles=\"%s\"/>" % ",".join(rock_strs))
+	var elevation: Array = scene.get("elevation",[])
+	for tile in elevation.size():
+		if elevation[tile]:
+			lines.append("  <elevation at=\"%d\" feet=\"%d\"/>" % [tile,elevation[tile]])
+	for edge in scene.get("edges",[]):
+		lines.append("  <edge from=\"%d\" to=\"%d\" kind=\"%s\"/>" % [edge[0],edge[1],edge[2]])
 	lines.append("  <exits>")
 	var exits: Dictionary = world.get("exits", {})
 	var dests: Dictionary = world.get("destinations", {})
@@ -117,6 +126,8 @@ static func parse(bytes: PackedByteArray) -> Dictionary:
 	var pack := {}
 	var stack := []
 	var current := {}
+	var heights := {}
+	var terrain_edges := []
 	var err := reader.read()
 	while err == OK:
 		match reader.get_node_type():
@@ -130,7 +141,7 @@ static func parse(bytes: PackedByteArray) -> Dictionary:
 					var value := reader.get_attribute_value(i)
 					if key not in FIELDS[tag] or key in a or not _text(value,1200):
 						return {}
-					if key in NUMBERS:
+					if key in NUMBERS or (tag == "edge" and key in ["from","to"]):
 						if not value.is_valid_int() or value.length() > 5:
 							return {}
 						a[key] = int(value)
@@ -158,7 +169,16 @@ static func parse(bytes: PackedByteArray) -> Dictionary:
 				else:
 					if stack != ["pack"]:
 						return {}
-					if tag in ["wall","link"]:
+					if tag in ["elevation","edge"]:
+						if not reader.is_empty() or not a.has_all(FIELDS[tag]):
+							return {}
+						if tag == "elevation":
+							if a.at in heights or not Board.cell(a.at) or not Board.cell(a.feet,61):
+								return {}
+							heights[a.at] = a.feet
+						else:
+							terrain_edges.append([a.from,a.to,a.kind])
+					elif tag in ["wall","link"]:
 						if not a.has_all(FIELDS[tag]):
 							return {}
 						if tag == "wall":
@@ -200,6 +220,13 @@ static func parse(bytes: PackedByteArray) -> Dictionary:
 	if err != ERR_FILE_EOF or stack or pack.is_empty():
 		return {}
 	pack.scene.rocks = pack.walls.duplicate()
+	if heights or terrain_edges:
+		pack.scene.elevation = []
+		pack.scene.elevation.resize(Board.CORE)
+		pack.scene.elevation.fill(0)
+		for tile in heights:
+			pack.scene.elevation[tile] = heights[tile]
+		pack.scene.edges = terrain_edges
 	var classes := _resolve_classes(pack.classes,pack.assets)
 	for entity in pack.entities.values():
 		if not entity.get("class") in classes or not _id(entity.get("role")) or not "at" in entity:
@@ -348,6 +375,13 @@ static func _accessible(pack: Dictionary) -> Dictionary:
 		occupied[tile] = true
 	return rooms
 
+static func terrain(scene: Dictionary) -> Dictionary:
+	var fields := {}
+	for key in ["elevation","edges"]:
+		if scene.has(key) and not Board.cell(scene[key],4225):
+			fields[key] = scene[key]
+	return fields
+
 static func valid(pack) -> bool:
 	if not pack is Dictionary or pack.get("version") != 1 or not _text(pack.get("intro"),1200):
 		return false
@@ -358,8 +392,12 @@ static func valid(pack) -> bool:
 			return false
 	if not pack.get("walls") is Array or not pack.get("links") is Array or not _text(pack.scene.get("name"),48):
 		return false
-	if pack.scene.get("rocks") != pack.walls or pack.entities.is_empty() or pack.scene.size() != pack.entities.size()+2:
+	var relief := terrain(pack.scene)
+	if pack.scene.get("rocks") != pack.walls or pack.entities.is_empty() or pack.scene.size() != pack.entities.size()+2+relief.size():
 		return false
+	if relief:
+		if pack.width != 8 or pack.height != 8 or pack.scene.has("shape") or pack.scene.has("shore") or not Board.terrain_valid(relief):
+			return false
 	for key in pack.assets:
 		var src = pack.assets[key]
 		if not _id(key) or not _text(src,256) or not src.begins_with("res://") or src.simplify_path() != src:
@@ -372,7 +410,7 @@ static func valid(pack) -> bool:
 		var entity = pack.entities[entity_id]
 		if not _id(entity_id) or not entity is Dictionary or entity.get("class") not in classes:
 			return false
-		if not _id(entity.get("role")) or entity.role in roles or entity.role in ["rocks","name"] or pack.scene.get(entity.role) != entity.get("at"):
+		if not _id(entity.get("role")) or entity.role in roles or entity.role in ["rocks","name"] or entity.role in relief or pack.scene.get(entity.role) != entity.get("at"):
 			return false
 		roles[entity.role] = true
 		var base: Dictionary = classes[entity["class"]]

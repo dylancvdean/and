@@ -33,6 +33,8 @@ const HELP = {
 	"potion":"Consume a tonic to restore health.",
 	"attack":"Attempt to damage your foe.",
 	"advance":"Approach the foe automatically and end your turn.",
+	"jump":"Choose a landing hex. Amber requires Athletics; take two level steps first for a running jump.",
+	"climb":"Choose an adjacent climbable edge. Climbing costs extra movement.",
 	"guard":"Defend yourself this round.",
 	"mend":"Spend focus to heal.",
 	"burst":"Cast a burst of magic.",
@@ -111,6 +113,7 @@ var textures := {}
 var reachable := []
 var in_range := []
 var preview := []
+var traversal := ""
 var labels := []
 var occupied := []
 var hits := []
@@ -199,7 +202,7 @@ func pick(cell: int) -> bool:
 	if not group.get_child_count():
 		group.free()
 		return false
-	if cell != snapshot.at:
+	if can_walk(cell):
 		push_button(group,"Walk here",choose.bind("",cell))
 	for child in context.get_children():
 		context.remove_child(child)
@@ -416,6 +419,16 @@ func send(action):
 		status("Weaving branches…" if action == "/loom" else "Waiting for the table…", keep_loom)
 		command.emit(action,"" if action.begins_with("/") else selected,-1,snapshot.turn)
 
+func select_traversal(op: String):
+	traversal = "" if traversal == op else op
+	cancel_preview()
+	hint.text = HELP[op] if traversal else "Choose an action."
+
+func traversal_tiles() -> Array:
+	if traversal == "jump":
+		return snapshot.get("jumps",{}).keys()
+	return snapshot.get("climbs",[]) if traversal == "climb" else []
+
 func center_on(cell: int):
 	var scale_to := maxf(map_scale,1.1)
 	set_camera(scale_to,-centers[cell]*scale_to)
@@ -541,7 +554,8 @@ func refresh_actions():
 		var index := ops.get_child_count()
 		var key := str((index+1)%10) if index < 10 else ""
 		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
-		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),send.bind("/ai" if op == "ai" else "/op "+op))
+		var callback := select_traversal.bind(op) if op in ["jump","climb"] else send.bind("/ai" if op == "ai" else "/op "+op)
+		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),callback)
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	var multi_party := party.size() > 1 and combat.is_empty()
 	var tool_w := 48.0 if multi_party else 65.0
@@ -645,12 +659,19 @@ func refresh(data: Dictionary, path: Array, notice: String):
 		mover = moving
 		if path.any(func(cell): return not MAP_RECT.grow(-30).has_point(pos(cell))):
 			fit_map()
-		status("Walking…" if mover == actor else party[mover].name + " is moving…")
+		var jumping: bool = data.get("motion","") == "jump"
+		status(("Jumping…" if jumping else "Walking…") if mover == actor else party[mover].name + " is moving…")
 		pawn = pos(path.front())
 		tween = create_tween()
-		for cell in path.slice(1):
+		if jumping:
+			var start := pos(path.front())
+			var end := pos(path.back())
+			tween.tween_method(func(t: float): pawn = jump_arc(start,end,t,26.0),0.0,1.0,0.32)
 			tween.tween_callback(ambience.play_step)
-			tween.tween_property(self,"pawn",pos(cell),0.105)
+		else:
+			for cell in path.slice(1):
+				tween.tween_callback(ambience.play_step)
+				tween.tween_property(self,"pawn",pos(cell),0.105)
 		# Hold the contact frame before replacing the object under the pawn.
 		tween.tween_interval(0.12)
 		tween.finished.connect(arrive.bind(data,notice))
@@ -680,6 +701,7 @@ func present(data: Dictionary, notice: String):
 	var prev_foes := foes.duplicate(true)
 	var changed: bool = world.get("id","") != data.get("world",{}).get("id","") or centers.size() != Grid.count(data.scene) or snapshot.get("scene",{}).get("shape") != data.scene.get("shape")
 	snapshot = data
+	traversal = ""
 	party = data.get("party",{})
 	world = data.get("world",{})
 	story = data.get("story",{})
@@ -750,8 +772,8 @@ func present(data: Dictionary, notice: String):
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
 	in_range.clear()
 	for cell in reachable:
-		var path_to_foe := Grid.path(snapshot.scene,cell,combat.at)
-		if path_to_foe.size() > 0 and path_to_foe.size()-1 <= data.get("attack_range",1):
+		var gap := PartyRules.range_to(snapshot.scene,cell,combat.at)
+		if gap > 0 and gap <= data.get("attack_range",1):
 			in_range.append(cell)
 	cancel_preview()
 	pawn = pos(data.at)
@@ -831,10 +853,10 @@ func prepare_map():
 	var bounds := Rect2()
 	for i in terrain:
 		var point := Grid.point(i,snapshot.scene)
-		var center := Vector2((point.x+(point.y&1)*0.5)*half_width*2,point.y*radius*1.5)
+		var center := Vector2((point.x+(point.y&1)*0.5)*half_width*2,point.y*radius*1.5-height_offset(i))
 		centers.append(center)
 		bounds = bounds.expand(center)
-	terrain.sort_custom(func(a,b): return centers[a].y < centers[b].y)
+	terrain.sort_custom(func(a,b): return centers[a].y + height_offset(a) < centers[b].y + height_offset(b))
 	for i in terrain:
 		centers[i] -= bounds.get_center()
 	fit_scale = minf(1.0,minf(822.0/(bounds.size.x+2*half_width),542.0/(bounds.size.y+2*radius)))
@@ -842,6 +864,12 @@ func prepare_map():
 
 func pos(cell: int) -> Vector2:
 	return project(centers[cell])
+
+func height_offset(cell: int) -> float:
+	return Grid.elevation(snapshot.scene,cell)*2.4
+
+func jump_arc(a: Vector2, b: Vector2, t: float, height: float) -> Vector2:
+	return a.lerp(b,t)-Vector2(0,4.0*height*t*(1.0-t))
 
 func map_pos(cell: int) -> Vector2:
 	return centers[cell]
@@ -902,7 +930,8 @@ func hit_cell(mouse: Vector2) -> int:
 	for hit in hits:
 		if hit.rect.has_point(mouse) and (not combat or hit.cell in foes):
 			return hit.cell
-	for i in terrain:
+	for index in range(terrain.size()-1,-1,-1):
+		var i: int = terrain[index]
 		var delta := (here-centers[i]).abs()
 		if delta.x <= half_width and delta.y/radius + delta.x/(2*half_width) <= 1:
 			return i
@@ -911,9 +940,11 @@ func hit_cell(mouse: Vector2) -> int:
 func can_walk(cell: int) -> bool:
 	if cell < 0 or cell in snapshot.scene.rocks or cell == snapshot.at:
 		return false
-	return combat.is_empty() or cell in reachable
+	return not Grid.path(snapshot.scene,snapshot.at,cell).is_empty() if combat.is_empty() else cell in reachable
 
 func path_to(cell: int) -> Array:
+	if traversal:
+		return [snapshot.at,cell] if cell in traversal_tiles() else []
 	if not can_walk(cell):
 		return []
 	return Grid.path(snapshot.scene,snapshot.at,cell,foes.keys())
@@ -924,6 +955,9 @@ func change_target(foe: Dictionary):
 
 func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel"):
+		if traversal:
+			select_traversal(traversal)
+			return
 		if prologue.visible:
 			prologue.hide()
 			ambience.play_page()
@@ -997,6 +1031,14 @@ func _unhandled_input(event):
 		preview = path_to(cell)
 		queue_redraw()
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if traversal:
+			if hover in traversal_tiles():
+				var op := traversal
+				var tile := hover
+				traversal = ""
+				status("Resolving %s…" % op)
+				command.emit("/"+op,"",tile,snapshot.turn)
+			return
 		if not combat and pick(hover):
 			return
 		if hover in foes:
@@ -1299,6 +1341,7 @@ func draw_scene():
 			"ember": palette = ["613c33","6b4439","58352e","734b3d"]
 		if is_tavern:
 			palette = ["5c402c","664731","523827","6c4c34"]
+	var targets := traversal_tiles()
 	for i in terrain:
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
@@ -1307,6 +1350,7 @@ func draw_scene():
 			hex(p, Color("0d0a09"), 0.99, Color("1c1612"))
 			continue
 		var color := Color(palette[(i*17+i/7)%4])
+		draw_terrain_faces(i,p,color)
 		hex(p+Vector2(0,12),color.darkened(0.54))
 		hex(p+Vector2(0,5),color.darkened(0.29))
 		var coordinate := Grid.point(i,snapshot.scene)
@@ -1357,7 +1401,11 @@ func draw_scene():
 						draw_circle(tip,2,GOLD if i%2 else Color("ffab83"))
 		if target_at(i):
 			hex(p,color.darkened(0.16),0.86)
-		if i in reachable:
+		if i in targets:
+			var risky: bool = traversal == "jump" and snapshot.jumps[i].dc > 0
+			hex(p,Color("e8ab53") if risky else Color("87d0e4"),0.94)
+			hex(p,Color("594833") if risky else Color("345f70"),0.80)
+		elif i in reachable and not traversal:
 			hex(p,Color("ffc454") if i in in_range else SEA,0.93)
 			hex(p,Color("326963"),0.8 if i in in_range else 0.86)
 			hex(p,Color("458e7d"),0.75)
@@ -1405,6 +1453,33 @@ func draw_scene():
 			for x in [-8,0,8]:
 				draw_line(p+Vector2(x,-20),p+Vector2(x*1.5,-34+x),Color("a6bc78"),3)
 
+func draw_terrain_faces(tile: int, p: Vector2, color: Color):
+	if height_offset(tile) <= 0:
+		return
+	var scene: Dictionary = snapshot.scene
+	var corners := [Vector2(0,-1),Vector2(1,-0.5),Vector2(1,0.5),Vector2(0,1),Vector2(-1,0.5),Vector2(-1,-0.5)]
+	var size := Vector2(half_width,radius)
+	var base := p+Vector2(0,height_offset(tile))
+	for j in range(1,5):
+		var left: Vector2 = corners[j]*size
+		var right: Vector2 = corners[(j+1)%6]*size
+		var neighbor := -1
+		var across := left+right
+		for n in Grid.neighbors(scene,tile):
+			var at := map_pos(n)+Vector2(0,height_offset(n))
+			if (at-base).distance_to(across) < 0.1:
+				neighbor = n
+				break
+		var drop := height_offset(tile)-(height_offset(neighbor) if neighbor >= 0 else 0.0)
+		if drop <= 0:
+			continue
+		var down := Vector2(0,drop)
+		var feature := Grid.edge_kind(scene,tile,neighbor)
+		draw_colored_polygon([p+left,p+right,p+right+down,p+left+down],color.darkened(0.5))
+		if feature in ["climb","stairs"]:
+			for y in range(3,ceili(drop),4):
+				draw_line(p+left+Vector2(0,y),p+right+Vector2(0,y),SEA if feature == "climb" else GOLD,1.0)
+
 func draw_path():
 	if context.visible or preview.size() < 2:
 		return
@@ -1415,8 +1490,12 @@ func draw_path():
 				var ally_pt := map_pos(int(party[id].at))
 				draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
 	var points := PackedVector2Array()
-	for cell in preview:
-		points.append(map_pos(cell))
+	if traversal == "jump":
+		for i in range(17):
+			points.append(jump_arc(map_pos(preview.front()),map_pos(preview.back()),i/16.0,26.0))
+	else:
+		for cell in preview:
+			points.append(map_pos(cell))
 	draw_polyline(points,Color("153335"),6,true)
 	draw_polyline(points,WHITE,2,true)
 	for point in points:
@@ -1426,7 +1505,13 @@ func draw_path():
 	if hover in in_range:
 		draw_circle(end,15,GOLD)
 	draw_circle(end,12,INK)
-	var steps := str(preview.size()-1)
+	var steps := str(snapshot.jumps[hover].cost if traversal == "jump" else Grid.path_cost(snapshot.scene,preview))
+	var fall := Grid.fall_dice(snapshot.scene,preview.front(),preview.back(),true) if traversal == "jump" else 0
+	if traversal != "jump":
+		for i in range(1,preview.size()):
+			fall += Grid.fall_dice(snapshot.scene,preview[i-1],preview[i])
+	if fall:
+		label(end+Vector2(-24,24),"%dd6 fall" % fall,12,Color("ff7a7a"))
 	label(end+Vector2(-4*steps.length(),5),steps,14,WHITE)
 	if combat and snapshot.get("current","") == actor:
 		var oa := PartyRules.provokes_oa(snapshot, actor, hover)

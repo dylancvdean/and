@@ -1,3 +1,13 @@
+# Optional terrain
+
+On a playable 8×8 pack, add top-level `<elevation at="57" feet="10"/>` elements
+to set individual hex heights (0–60 feet; omitted hexes are flat). Add
+`<edge from="56" to="57" kind="climb"/>` for a climbable edge. Endpoints must
+be adjacent and at different heights. Edges are bidirectional: `stairs` are
+safe at normal movement cost, `climb` costs extra, and `ledge` blocks uphill
+walking. Unmarked rises over 5 feet also block uphill walking; an uncontrolled
+drop deals 1d6 per 10 feet. Keep a walkable route to required landmarks and exits.
+
 # XML content packs v1
 
 [Harbor of Moths](../content/harbor.xml) is an original playable court with a lamp. Walk to tile 18 and use Light. The lamp stays lit through save, travel and reload. Dim reverses it. Inspect leaves state untouched.

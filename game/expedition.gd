@@ -79,6 +79,7 @@ static func pack_layout(pack: Dictionary) -> Dictionary:
 	var scene := {"name":pack.scene.name,"rocks":pack.scene.rocks}
 	for role in Reach.TARGETS:
 		scene[role] = pack.scene.get(role)
+	scene.merge(Content.terrain(pack.scene))
 	var rooms := Content._rooms(pack)
 	var names: Array = pack.rooms.keys()
 	names.sort()
@@ -105,7 +106,7 @@ func initialize(s: Dictionary, dedicated: bool, difficulty: String) -> bool:
 	return upgrade(s)
 
 static func upgrade(s: Dictionary) -> bool:
-	if not Reach.valid(s) or s.version != 2:
+	if not Reach.valid(s) or s.version not in [2,3]:
 		return false
 	if not s.has("summary_turn"):
 		# Older saves counted summarized entries relative to the unpaged tail.
@@ -120,6 +121,7 @@ static func upgrade(s: Dictionary) -> bool:
 	if not s.has("linked"):
 		s.linked = true
 	Party.upgrade(s)
+	s.version = 3
 	if not World.valid(s):
 		return false
 	var court = s.scene if s.world.id == "court" else s.world.places.court.away.scene
@@ -133,6 +135,9 @@ static func upgrade(s: Dictionary) -> bool:
 			court.rooms = layout.rooms
 	elif not court.has("shore") and not s.has("story"):
 		court.shore = "wreck"
+	if s.has("story"):
+		for site in s.world.places:
+			Architect.restore_return_routes(World.scene_at(s,site))
 	if not s.has("survey") or not s.has("residents"):
 		if not valid(s,true):
 			return false
@@ -142,7 +147,7 @@ static func upgrade(s: Dictionary) -> bool:
 	return valid(s)
 
 static func valid(s, migrating := false) -> bool:
-	if not Reach.valid(s) or s.version != 2 or not Memory.valid(s):
+	if not Reach.valid(s) or s.version != 3 or not Memory.valid(s):
 		return false
 	if "guide" in s and not Reach.text_ok(s.guide,2000):
 		return false
@@ -168,7 +173,7 @@ static func valid(s, migrating := false) -> bool:
 		if key not in s.party or s.party[key].ai or not Reach.text_ok(s.claims[key],64):
 			return false
 	for key in s.party:
-		if Grid.path(s.scene,56,s.party[key].at).is_empty():
+		if not Grid.occupiable(s.scene,s.party[key].at):
 			return false
 	return migrating or (Survey.valid(s) and Residents.valid(s))
 
@@ -190,6 +195,12 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.attack_range = Party.attack_range(s,actor)
 	data.distance = Party.distance(s,actor)
 	data.actions = Party.actions(s,actor)
+	data.jumps = Party.jump_options(s,actor)
+	data.climbs = Party.climb_options(s,actor)
+	if data.jumps:
+		data.actions.append("jump")
+	if data.climbs:
+		data.actions.append("climb")
 	data.world = World.public_view(s)
 	data.props = s.marks.get(data.world.id,[]).duplicate(true)
 	data.survey = Survey.public_view(s)
@@ -356,8 +367,7 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 		var path := Grid.path(s.scene,s.at,item.at)
 		if not path:
 			return {}
-		s.at = item.at
-		s.party[actor].at = s.at
+		var moved := Party.walk(s,actor,path,rng)
 		if s.get("linked", true):
 			Party.follow(s, actor, path)
 		if s.scene.has("shape"):
@@ -369,6 +379,8 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 			outcome = result.outcome
 		else:
 			outcome = Objects.resolve(s,item,op,actor,rng)
+		if outcome and moved.outcome:
+			outcome = moved.outcome + " " + outcome
 		var line := "%s: %s · %s\nTable: %s" % [s.party[actor].name,op.capitalize(),item.label,outcome]
 		if outcome and request:
 			line = "%s: %s\nTable: %s" % [s.party[actor].name,request,outcome]
@@ -384,8 +396,11 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var path := []
 	var outcome := ""
 	var prose := ""
+	var motion := ""
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
+	if tile == -1 and action.begins_with("/"):
+		s.party[actor].runup = 0
 	if tile == -1 and not s.combat and not action.begins_with("/"):
 		var interaction := Objects.intent(s,action)
 		if interaction:
@@ -393,19 +408,35 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	if tile == -1 and action.begins_with("/use "):
 		return await use_object(s,actor,action)
 	if tile != -1:
-		var move := Party.move(s,actor,tile,rng) if s.combat else game.resolve(s,"move",1,tile)
+		var move := {}
+		var fighting: bool = not s.combat.is_empty()
+		if action == "/jump":
+			move = Party.jump(s,actor,tile,rng)
+			motion = "jump"
+		elif action == "/climb":
+			if tile in Party.climb_options(s,actor):
+				move = Party.walk(s,actor,[int(s.at),tile],rng)
+				action = "Climb to hex %d" % tile
+		elif s.combat:
+			move = Party.move(s,actor,tile,rng)
+		else:
+			var route := Grid.path(s.scene,s.at,tile)
+			if route:
+				move = Party.walk(s,actor,route,rng)
 		if move.is_empty():
 			return {}
-		if not s.combat:
-			s = move.state
-		s.party[actor].at = s.at
-		if not s.combat and s.get("linked", true):
-			Party.follow(s, actor, move.path)
+		if not fighting and s.get("linked", true) and move.path.size() > 1:
+			Party.follow(s, actor, [] if motion == "jump" else move.path)
 		if s.scene.has("shape"):
 			World.reveal(s)
 		path = move.path
 		outcome = move.outcome
-		action = "Walk to tile " + str(tile)
+		if action == "/jump":
+			action = "Jump to hex %d" % tile
+		elif not action.begins_with("Climb to hex "):
+			action = "Walk to tile " + str(tile)
+		if not outcome:
+			outcome = action + "."
 	elif action.begins_with("/talk "):
 		return await converse(s,actor,action.trim_prefix("/talk "),"Hello")
 	elif action.begins_with("/"):
@@ -436,6 +467,13 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			choices.append_array(tools.keys())
 		var present: bool = not s.combat and s.at == s.scene.keeper
 		var op: String = await director.interpret(s,action,target,choices)
+		if op in ["jump","climb"]:
+			var options: Array = public.jumps.keys() if op == "jump" else public.climbs
+			var dest := Director.traversal_target(s.scene,s.at,action,options)
+			if dest >= 0:
+				return await turn(original,actor,"/"+op,"",dest)
+			return {}
+		s.party[actor].runup = 0
 		if present and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
 			return await converse(s,actor,public.npcs[0].id,action)
 		var success := true
@@ -479,7 +517,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
 	if not push_entry(s,entry):
 		return {}
-	return {"state":s,"path":path}
+	return {"state":s,"path":path,"motion":motion}
 
 func converse(s: Dictionary, actor: String, id: String, action: String) -> Dictionary:
 	var reply := await Residents.talk(s,actor,id,action,director.models)
@@ -511,6 +549,8 @@ func ai_turn(s, actor: String) -> bool:
 		if plan.move >= 0:
 			var moved := Party.move(s, actor, plan.move, rng)
 			if moved:
+				if moved.get("ended_turn",false):
+					return push_entry(s,"Table: " + moved.outcome)
 				move_note = moved.outcome + " "
 	var choices := Party.actions(s,actor)
 	if not s.combat:

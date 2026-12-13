@@ -48,6 +48,10 @@ func options(tiles: Array, count := 3) -> Array:
 func interpret(s, action, target, choices := []) -> String:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
+	var words := _words(action)
+	for op in ["jump","climb"]:
+		if op in choices and words and (words[0] == op or (words.size() > 1 and words[0] == "i" and words[1] == op)):
+			return op
 	var speaking: bool = not s.get("combat") and s.at == s.scene.keeper and s.has("residents")
 	if speaking and action.strip_edges().ends_with("?"):
 		return "talk"
@@ -77,6 +81,27 @@ Other legal operations if explicitly requested: """ + str(choices) + "\nContext:
 	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""
+
+static func traversal_target(scene: Dictionary, origin: int, text: String, options: Array) -> int:
+	var words := _words(text.to_lower())
+	for i in range(words.size()-1):
+		if words[i] in ["hex","tile"] and words[i+1].is_valid_int():
+			var dest := words[i+1].to_int()
+			return dest if dest in options else -1
+	var rise := "up" in words or "onto" in words
+	var drop := "down" in words
+	var edge := "ledge" in words or "cliff" in words or "plateau" in words
+	var best := -1
+	var cost := 2147483647
+	for tile in options:
+		var delta := Reach.Grid.elevation(scene,tile)-Reach.Grid.elevation(scene,origin)
+		if (rise and delta <= 0) or (drop and delta >= 0) or (edge and delta == 0):
+			continue
+		var gap := Reach.Grid.hex_distance(scene,origin,tile)
+		if gap < cost or (gap == cost and tile < best):
+			best = tile
+			cost = gap
+	return best if rise or drop or edge or options.size() == 1 else -1
 
 static func is_narration(s: Dictionary, prose: String) -> bool:
 	if prose.is_empty() or prose.begins_with("Walk to tile ") or prose.begins_with("DM notes:"):

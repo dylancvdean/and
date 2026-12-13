@@ -101,7 +101,7 @@ static func valid(s) -> bool:
 		for mark in s.marks[site]:
 			if not mark is Dictionary or not Grid.cell(mark.get("at"),Grid.count(scene)) or mark.at in occupied:
 				return false
-			if Grid.path(scene,56,mark.at).is_empty():
+			if not Grid.occupiable(scene,mark.at):
 				return false
 			if not Reach.text_ok(mark.get("label"),20) or not Reach.text_ok(mark.get("id"),32) or mark.get("asset") != "":
 				return false
