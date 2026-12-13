@@ -1247,7 +1247,7 @@ func apply_loom(original: Dictionary, id: String) -> Dictionary:
 		s.loom_history = tree.duplicate()
 		s.loom_history.head = pick.node
 		if s.has("timeline"):
-			Reach.Store.split_checkpoints(s,s.turn)
+			Reach.Store.split_checkpoints(s,s,s.turn)
 		Loom.carry_guide(original,s)
 	else:
 		if pick.parent not in tree.get("nodes",{}):
@@ -1255,7 +1255,7 @@ func apply_loom(original: Dictionary, id: String) -> Dictionary:
 		s = pick.state.duplicate(true)
 		Loom.carry_guide(original,s)
 		if s.has("timeline"):
-			Reach.Store.split_checkpoints(s,tree.nodes[pick.parent].state.turn+1)
+			Reach.Store.split_checkpoints(s,original,tree.nodes[pick.parent].state.turn+1)
 		Loom.record(original,s,pick.request,pick.parent)
 	_loom_candidates.clear()
 	return {"state": s, "path": []}

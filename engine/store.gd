@@ -24,8 +24,8 @@ static func checkpoint_owner(s: Dictionary, turn: int) -> String:
 		owner = segment.id
 	return owner
 
-static func split_checkpoints(s: Dictionary, turn: int) -> void:
-	var lineage: Array = s.get("checkpoint_lineage",[]).filter(func(segment): return segment.turn < turn)
+static func split_checkpoints(s: Dictionary, prefix: Dictionary, turn: int) -> void:
+	var lineage: Array = prefix.get("checkpoint_lineage",[]).filter(func(segment): return segment.turn < turn)
 	lineage.append({"turn":turn,"id":timeline_id()})
 	s.checkpoint_lineage = lineage
 

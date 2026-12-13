@@ -67,6 +67,14 @@ func loom_checkpoints(slot: String):
 	var earlier: Dictionary = candidates.filter(func(row): return row.turn == 1)[0]
 	await app.request("/loom_pick " + earlier.id,"",-1,app.request_revision)
 	await app.request("Walk to tile 56","",56,app.request_revision)
+	var restored_owner := Store.checkpoint_owner(app.state,1)
+	assert(Store.previous(restored_owner,1).at == app.state.scene.relic)
+	await app.request("/loom","",-1,app.request_revision)
+	candidates = app.view.loom.branches
+	var replay: Dictionary = candidates.filter(func(row): return row.kind == "replay")[0]
+	await app.request("/loom_pick " + replay.id,"",-1,app.request_revision)
+	assert(Store.checkpoint_owner(app.state,1) == restored_owner)
+	assert(Store.previous(Store.checkpoint_owner(app.store.read(),1),1).at == app.state.scene.relic)
 	await app.request("What do I see?","",-1,app.request_revision)
 	assert(app.state.turn == 3)
 	var new_owner := Store.checkpoint_owner(app.state,2)
@@ -78,6 +86,6 @@ func loom_checkpoints(slot: String):
 	await app.request("/loom_pick " + old.id,"",-1,app.request_revision)
 	assert(Store.checkpoint_owner(app.state,2) == old_owner)
 	assert("Continuing" in app.fork_campaign(slot + " 2") and app.state.at == app.state.scene.gate)
-	for path in [app.store.path,Store.checkpoint_path(old_owner,2),Store.checkpoint_path(new_owner,1),Store.checkpoint_path(new_owner,2)]:
+	for path in [app.store.path,Store.checkpoint_path(old_owner,2),Store.checkpoint_path(restored_owner,1),Store.checkpoint_path(new_owner,2)]:
 		DirAccess.remove_absolute(path)
 	print("PASS Creative forks use the restored Loom outcome's checkpoint")
