@@ -12,8 +12,11 @@ class Model:
 	var reviewed := []
 	var malformed := false
 	var approve := false
+	var discovered_name := "The Unmentioned Armory"
 
 	func structured(prompt: String):
+		if prompt.begins_with("Did the Response affirm"):
+			return {"found":true,"name":discovered_name,"description":"A brick vault.","npc":"Bryn","role":"merchant"}
 		if prompt.begins_with("Check a draft"):
 			var facts: Dictionary = JSON.parse_string(prompt.substr(prompt.find("\n") + 1))
 			reviewed.append(facts)
@@ -39,6 +42,15 @@ func run():
 	var game := Campaign.new(null)
 	var s := await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(s,false,"standard"))
+	var discovery := s.duplicate(true)
+	var discoverer := Model.new()
+	for model in [null,discoverer]:
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"There is no Old Apothecary nearby.","An apothecary?",model))
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"If there were an Old Apothecary, it would help.","An apothecary?",model))
+		assert(not await Campaign.World.discover_mentioned_place(discovery,"I heard nothing.","An apothecary?",model))
+	assert(not await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
+	discoverer.discovered_name = "Old Apothecary"
+	assert(await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
 	var serial := s.duplicate(true)
 	for i in range(Chronicle.SUCCESSORS.size() + 1):
 		var occupant: String = serial.residents.keeper.name

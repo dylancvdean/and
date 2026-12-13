@@ -437,25 +437,46 @@ static func _mentions_place(text: String) -> bool:
 			return true
 	return false
 
+static func _affirmed_places(response: String) -> Array[String]:
+	var supported: Array[String] = []
+	var sentences := response.replace("?","?\n").replace(".","\n").replace("!","\n").replace(";","\n").split("\n",false)
+	for sentence in sentences:
+		if sentence.strip_edges().ends_with("?") or not _mentions_place(sentence):
+			continue
+		var words := Chronicle._words(sentence.replace("’","'"))
+		if Array(words).any(func(word): return word in ["no","not","never","without","neither","nor","maybe","perhaps","might","could","would","imagine"] or word.ends_with("n't")):
+			continue
+		var hypothetical := false
+		for i in words.size():
+			if Chronicle.is_subordinator(words,i):
+				hypothetical = true
+				break
+		if not hypothetical:
+			supported.append(" " + " ".join(words) + " ")
+	return supported
+
 static func discover_mentioned_place(s: Dictionary, spoken: String, player_text: String, models) -> Dictionary:
 	if not s.has("story") or not s.has("world"):
 		return {}
-	if not _mentions_place(spoken) and not _mentions_place(player_text):
+	var affirmed := _affirmed_places(spoken)
+	if affirmed.is_empty():
 		return {}
 	var existing := PackedStringArray()
 	for entry in s.story.sites.values():
 		existing.append(str(entry.name))
 	var spec := {}
 	if models:
-		var proposal = await models.structured("""Did this tabletop exchange mention a specific nearby shop, building, or visitable place NOT already in [%s]?
+		var proposal = await models.structured("""Did the Response affirm that a specific nearby shop, building, or visitable place NOT already in [%s] exists? Questions, negations, hypotheticals, and a mention by the player alone do not count.
 If NO specific new place was mentioned, return {"found":false}.
-If YES, return {"found":true,"name":"short evocative place name (max 40 chars)","description":"1 sensory sentence","npc":"short proprietor name (max 24 chars)","role":"apothecary/blacksmith/chandler/merchant/priest/etc","goal":"1 sentence motive","foe":"local threat"}.
+If YES, return {"found":true,"name":"the exact place name present in the Response (max 40 chars)","description":"1 sensory sentence","npc":"short proprietor name (max 24 chars)","role":"apothecary/blacksmith/chandler/merchant/priest/etc","goal":"1 sentence motive","foe":"local threat"}.
 Player: %s
 Response: %s""" % [", ".join(existing), player_text, spoken])
-		if proposal is Dictionary and proposal.get("found") == true:
-			spec = proposal
+		if proposal is Dictionary and proposal.get("found") == true and proposal.get("name") is String:
+			var name := " ".join(Chronicle._words(proposal.name.replace("’","'")))
+			if name and affirmed.any(func(sentence): return (" " + name + " ") in sentence):
+				spec = proposal
 	else:
-		var low := (spoken + " " + player_text).to_lower()
+		var low := " ".join(affirmed)
 		if "apothecary" in low or "herbalist" in low:
 			spec = {"name":"Old Apothecary","description":"Shelves of stoppered glass phials and dried bitterthorn line the slate-floored shop.","npc":"Ysolde","role":"apothecary","goal":"Trade rare tonics for swamp roots.","foe":"Thief"}
 		elif "smith" in low or "forge" in low or "armorer" in low:
