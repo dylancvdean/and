@@ -232,25 +232,26 @@ static func intent(action: String) -> String:
 		return "aided"
 	return ""
 
-static func _named(s: Dictionary, resident: String, text: String) -> bool:
+static func _named(s: Dictionary, resident: String, text: String, shared := []) -> bool:
 	var words := _words(text)
 	var person: Dictionary = s.residents[resident]
 	for token in _words(str(person.name)) + _words(str(person.role)):
-		if token.length() >= 3 and token in words:
+		if token.length() >= 3 and token in words and token not in shared:
 			return true
 	return false
 
 static func _guess(s: Dictionary, action: String) -> String:
-	var words := _words(action)
-	var living := []
-	for person in s.get("residents", {}).values():
-		living.append_array(_words(str(person.name)))
+	# Naming someone dead never resolves to a living resident, and a word a
+	# living name shares with the dead is not enough to pick them.
+	var phrase := " %s " % " ".join(_words(action))
+	var shared := []
 	for name in dead_names(s):
-		for token in _words(str(name)):
-			if token.length() >= 3 and token in words and token not in living:
-				return ""
+		var parts := _words(str(name))
+		if parts and " %s " % " ".join(parts) in phrase:
+			return ""
+		shared.append_array(parts)
 	var here := present(s)
-	var named := here.filter(func(id): return _named(s, id, action))
+	var named := here.filter(func(id): return _named(s, id, action, shared))
 	if named.size() > 1:
 		return ""
 	if named:

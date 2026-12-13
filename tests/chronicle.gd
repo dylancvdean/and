@@ -112,6 +112,7 @@ func run():
 	var fallen_name: String = s.chronicle.fates.keeper[0]
 	s.chronicle.fates.keeper[0] = heir.split(" ")[0] + " Coal-Eye"
 	assert(Chronicle._guess(s, "I stab %s" % heir) == "keeper" and Chronicle._guess(s, "I stab %s Coal-Eye" % heir.split(" ")[0]) == "")
+	assert(Chronicle._guess(s, "I stab %s the delver" % heir.split(" ")[0]) == "" and Chronicle._guess(s, "I stab him in the eye") == "keeper")
 	s.chronicle.fates.keeper[0] = fallen_name
 	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == "keeper" and f.cause == fact.id and heir in f.text))
 	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
