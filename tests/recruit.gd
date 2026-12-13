@@ -5,6 +5,18 @@ const Residents = preload("res://game/residents.gd")
 const Stories = preload("res://game/stories.gd")
 const Store = preload("res://engine/store.gd")
 
+class InvitationModel:
+	var classified := []
+
+	func structured(prompt: String):
+		if "Classify the final player's intention" in prompt:
+			classified.append(prompt)
+			return {"op":"invite"}
+		return {}
+
+	func generate(_chat, _prompt):
+		return ""
+
 func _initialize():
 	run.call_deferred()
 
@@ -25,6 +37,23 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	for line in ["Thank you for the help","I appreciate your watch"]:
 		s = (await game.turn(s,"host",line,id,-1)).state
 	assert(Campaign.snapshot(s,"host").npcs[0].invite)
+	for phrase in ["How about you join us?","Would you join us?","Want to come with us?","Recruit her","Recruit him","Recruit them"]:
+		assert(Residents.is_invitation(phrase),phrase)
+		var result: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(result and result.state.party.size() == size + 1,phrase)
+	for phrase in ["Don't join us","How about you don’t join us?","How about you ask her to join us?",
+		"Why would you join us?","Who did you recruit?","If things go badly, will you join us?"]:
+		assert(not Residents.is_invitation(phrase),phrase)
+	var model := InvitationModel.new()
+	var live := Campaign.new(model)
+	var rephrased := "Would you consider signing on as our guide?"
+	assert(not Residents.is_invitation(rephrased))
+	var interpreted := await live.turn(s,"host",rephrased,id,-1)
+	assert(model.classified.size() == 1 and model.classified[0].ends_with("Player: " + rephrased))
+	assert(interpreted and interpreted.state.party.size() == size + 1 and Campaign.valid(interpreted.state))
+	for phrase in ["Why would you join us?","Would you please not join us?"]:
+		var rejected := await live.turn(s,"host",phrase,id,-1)
+		assert(model.classified.back().ends_with("Player: " + phrase) and rejected and rejected.state.party.size() == size,phrase)
 	var other: String = s.residents.keys().filter(func(r): return r != id)[0]
 	var misaddressed: Dictionary = await game.turn(s,"host","Will you join us, " + s.residents[other].name + "?",id,-1)
 	assert(misaddressed.state.party.size() == size and "not here" in misaddressed.state.journal.back())
@@ -57,5 +86,6 @@ func run():
 	var story: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(story,false,"standard"))
 	await invite_flow(game, story)
+	print("PASS offline invitations and model-classified questions preserve recruitment guards")
 	print("PASS resident invitations, rapport gate, succession, ledger fact and reload")
 	quit()

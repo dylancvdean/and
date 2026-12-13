@@ -115,7 +115,7 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		return "talk" if speaking else "ask"
 	if speaking and not clarification_context and Residents.is_invitation(action):
 		return "invite"
-	if speaking and not clarification_context and action.strip_edges().ends_with("?"):
+	if not models and speaking and not clarification_context and action.strip_edges().ends_with("?"):
 		return "talk"
 	if not models:
 		if action.to_lower() in choices:
@@ -167,6 +167,8 @@ Other legal operations if explicitly requested: """ + str(choices) + contract + 
 			return ""
 		return "talk" if speaking else "ask"
 	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
+		if proposal.op == "invite" and not Residents.can_propose_invitation(action):
+			return "" if clarification_context else "talk"
 		if clarification_context and proposal.op in ["talk","ask"]:
 			return ""
 		return proposal.op

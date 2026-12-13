@@ -183,14 +183,26 @@ static func recruit_class(role: String) -> String:
 			return hint[1]
 	return "Rogue"
 
+static func _invitation_words(action: String) -> PackedStringArray:
+	return action.to_lower().replace("’","'").replace(","," ").replace("."," ").replace("!"," ").replace("?"," ").split(" ",false)
+
+static func _invitation_blocked(words: PackedStringArray) -> bool:
+	return words.is_empty() or words[0] in NOT_INVITING or NEGATIONS.any(func(word): return word in words)
+
+static func can_propose_invitation(action: String) -> bool:
+	return not _invitation_blocked(_invitation_words(action))
+
 static func is_invitation(action: String) -> bool:
-	var lower := " " + action.to_lower().replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ") + " "
-	if NEGATIONS.any(func(word): return " " + word + " " in lower):
+	var words := _invitation_words(action)
+	var phrase := " ".join(words)
+	if phrase.begins_with("how about you "):
+		var proposal := phrase.trim_prefix("how about you ")
+		return not _invitation_blocked(words.slice(3)) and INVITATIONS.any(func(invite): return (proposal + " ").begins_with(invite + " "))
+	if _invitation_blocked(words):
 		return false
-	var words := lower.split(" ", false)
-	if words.is_empty() or words[0] in NOT_INVITING:
-		return false
-	return INVITATIONS.any(func(phrase): return " " + phrase + " " in lower)
+	if phrase.trim_prefix("please ").trim_suffix(" please") in ["recruit her","recruit him","recruit them"]:
+		return true
+	return INVITATIONS.any(func(invite): return " " + invite + " " in " " + phrase + " ")
 
 # Empty means the resident at this post would join now; otherwise the reason they decline.
 static func invite_refusal(s: Dictionary, actor: String, id: String) -> String:
