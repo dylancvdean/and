@@ -77,7 +77,7 @@ static func entry_query(action: String) -> String:
 	var phrase := " ".join(_words(line)).trim_prefix("i ")
 	if phrase == "go upstairs" or phrase == "head upstairs":
 		return "upstairs"
-	if phrase in ["go up","climb up","go up the stairs","climb up the stairs","take the stairs up"]:
+	if phrase in ["go up the stairs","climb up the stairs","take the stairs up"]:
 		return "stairs up"
 	for prefix in ["enter ","leave through ","go through ","go into ","go inside ","go to ","walk into ","walk to ","climb down into ","climb up into ","head into ","head to ","step into "]:
 		if not phrase.begins_with(prefix):

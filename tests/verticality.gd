@@ -46,6 +46,14 @@ func run():
 	assert(not Grid.jump_plan(scene,56,57,16,0,[]))
 	assert(not Grid.jump_plan(scene,56,57,16,1,[57]))
 
+	for direction in ["Climb up","Go up","Go down"]:
+		assert(Campaign.Director.entry_query(direction).is_empty(),direction)
+	var below := s.duplicate(true)
+	below.at = 57
+	below.party.host.at = 57
+	var climbed := await game.turn(below,"host","Climb up","",-1)
+	assert(climbed and climbed.state.world.id == below.world.id and climbed.state.party.host.at == 58)
+
 	game.rng.seed = 91
 	var typed := await game.turn(s,"host","jump onto the ledge","",-1)
 	assert(typed.motion == "jump" and typed.state.turn == s.turn+1)

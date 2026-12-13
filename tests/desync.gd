@@ -67,7 +67,7 @@ func run():
 		assert(Campaign.valid(reloaded))
 		var back := await game.turn(reloaded,"host","I head to " + s.scene.name,"",-1)
 		assert(back and back.state.world.id == "court" and back.state.party.host.at == hatch.at and Campaign.valid(back.state))
-		for exit_request in ["Enter the trapdoor","Leave through the hatch","Go up","Go upstairs","Go through the stairs up"]:
+		for exit_request in ["Enter the trapdoor","Leave through the hatch","Go up the stairs","Go upstairs","Go through the stairs up"]:
 			var upstairs := await game.turn(reloaded,"host",exit_request,"",-1)
 			assert(upstairs and upstairs.state.world.id == "court" and upstairs.state.party.host.at == hatch.at,exit_request)
 			assert(upstairs.state.world.places.size() == 2 and Campaign.valid(upstairs.state),exit_request)
