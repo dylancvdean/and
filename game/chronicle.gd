@@ -233,9 +233,11 @@ static func _named(s: Dictionary, resident: String, text: String) -> bool:
 
 static func _guess(s: Dictionary, action: String) -> String:
 	var here := present(s)
-	for id in here:
-		if _named(s, id, action):
-			return id
+	var named := here.filter(func(id): return _named(s, id, action))
+	if named.size() > 1:
+		return ""
+	if named:
+		return named[0]
 	var lower := " " + action.to_lower() + " "
 	if here.size() == 1 and PRONOUNS.any(func(p): return " " + p + " " in lower or " " + p + "." in lower):
 		return here[0]
