@@ -5,6 +5,7 @@ const Stories = preload("res://game/stories.gd")
 const Director = preload("res://game/director.gd")
 const Quests = preload("res://game/quests.gd")
 const Store = preload("res://engine/store.gd")
+const Chronicle = preload("res://game/chronicle.gd")
 
 class Model:
 	var draft := "You enter the cellar. Damp stone walls close around you."
@@ -38,6 +39,13 @@ func run():
 	var game := Campaign.new(null)
 	var s := await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(s,false,"standard"))
+	var serial := s.duplicate(true)
+	for i in range(Chronicle.SUCCESSORS.size() + 1):
+		var occupant: String = serial.residents.keeper.name
+		assert(Chronicle.record(serial,"killed",{"target":"keeper","actors":["host"],"text":occupant + " was killed."}))
+		Chronicle._succeed(serial,"keeper")
+		assert(Campaign.valid(serial))
+	assert(not Chronicle.alive(serial,"keeper") and serial.chronicle.fates.keeper.size() == Chronicle.SUCCESSORS.size() + 1)
 	assert(Campaign.add_member(s,"p2","Follower","Guardian",true))
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
 	s.party.p3.following = ""
