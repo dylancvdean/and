@@ -596,7 +596,7 @@ static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 	var choices := actions(sim, actor)
 	if choices.is_empty():
 		return {"move": move_tile, "op": "", "say": "Holding position."}
-	var hurt_ally: bool = sim.party.values().any(func(p): return p.hp * 2 <= p.max_hp)
+	var hurt_ally: bool = local(sim).values().any(func(p): return p.hp * 2 <= p.max_hp)
 	var frightened_party: bool = sim.party.values().any(func(p): return "Frightened" in p.conditions)
 	var healthy_foe: bool = int(sim.combat.hp) * 2 > int(sim.combat.max_hp)
 	if "stabilize" in choices:
