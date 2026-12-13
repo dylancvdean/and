@@ -347,6 +347,8 @@ func region():
 			note("%s   •   %s   •   %s" % [npc.name,npc.role.capitalize(),status],Color.from_string(npc.appearance,SEA).lightened(0.35),16,line)
 			if snapshot.at == npc.at:
 				action(line,"Talk",submit.bind("/talk " + npc.id)).disabled = not snapshot.combat.is_empty()
+				if npc.get("invite",false):
+					action(line,"Invite to party",submit.bind("/invite " + npc.id))
 			else:
 				action(line,"Approach",approach.bind(npc.at)).disabled = not snapshot.combat.is_empty()
 	elif not story and snapshot.has("rapport"):

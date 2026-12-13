@@ -524,6 +524,9 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		"/target":
 			if parts.size() == 2 and parts[1] != Party.focus(s) and Party.target(s,actor,parts[1]):
 				return "%s focuses on %s." % [s.party[actor].name,s.combat.name]
+		"/invite":
+			if parts.size() == 2:
+				return Residents.invite(s,actor,parts[1])
 		"/create", "/recruit":
 			var recruit := parts[0] == "/recruit"
 			if parts.size() != 3 or s.combat or (recruit and s.party.size() >= 4):
@@ -894,6 +897,8 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 				if not s.open and not s.inventory:
 					tools.walk_to_pearl = s.scene.relic
 			choices.append_array(tools.keys())
+			if s.at == s.scene.keeper and public.npcs:
+				choices.append("invite")
 		var present: bool = not s.combat and s.at == s.scene.keeper
 		var legal := Rulings.clarification_actions(s,actor) if director.models or ambiguity else []
 		if ambiguity.get("unmatched",false):
@@ -933,6 +938,8 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			return await use_object(s,actor,interactions[op],action)
 		if op in tools:
 			return await _turn(original,actor,action,target,tools[op])
+		elif op == "invite" and present and public.npcs:
+			outcome = Residents.invite(s,actor,public.npcs[0].id,action)
 		elif op in orders:
 			group = await group_action(s,actor,orders[op])
 			if group:
