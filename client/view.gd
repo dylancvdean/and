@@ -40,8 +40,9 @@ const HELP = {
 	"burst":"Cast a burst of magic.",
 	"rally":"Spend focus to rally the party and clear fear.",
 	"shove":"Athletics check to knock an adjacent foe prone (melee advantage).",
+	"push":"Athletics check to push an adjacent foe one hex away, including off ledges.",
 	"disengage":"Slip away safely without provoking opportunity attacks.",
-	"stabilize":"Steady a fallen adjacent ally and restore 1 HP.",
+	"stabilize":"Stop an adjacent ally's death saves. Healers also restore 1 HP.",
 	"bless":"Spend a spell slot to grant allies +1d4 to attacks and saves.",
 	"frostbite":"Spend a spell slot for 2d6 cold damage and chill the foe.",
 	"mark":"Spend focus to mark a foe for +1d6 bonus weapon damage.",
@@ -64,6 +65,7 @@ var snapshot := {}
 var selected := ""
 var hover := -1
 var pawn := Vector2.ZERO
+var moving_pawns := {}
 var tween: Tween
 var mover := ""
 var pending := []
@@ -456,12 +458,13 @@ func refresh_roster():
 		var tile := Glyph.new()
 		tile.member = m
 		tile.active = id == (snapshot.current if combat else actor)
-		var switchable: bool = snapshot.get("can_switch",false) and id != actor and m.hp > 0
-		tile.tooltip_text = "%s  ·  %s %d%s\n%s" % [m.name,m.role,m.level,"  ·  AI" if m.ai else "","Switch leader  [Tab]" if switchable else "Center camera"]
+		var switchable: bool = snapshot.get("can_switch",false) and id != actor and id in snapshot.switchable
+		var site: String = m.get("site",world.id)
+		tile.tooltip_text = "%s  ·  %s %d%s\n%s • Hex %d\n%s" % [m.name,m.role,m.level,"  ·  AI" if m.ai else "",snapshot.get("sites",{}).get(site,site),m.at,"Take control  [Tab]" if switchable else ("Center camera" if site == world.id else "At another site")]
 		tile.custom_minimum_size = Vector2(62,80)
 		if switchable:
 			tile.pressed.connect(send.bind("/switch " + id))
-		else:
+		elif site == world.id:
 			tile.pressed.connect(center_on.bind(m.at))
 		rail.add_child(tile)
 	initiative.visible = not combat.is_empty()
@@ -546,6 +549,7 @@ func refresh_actions():
 	submit.disabled = false
 	refresh_roster()
 	var actions: Array = snapshot.get("actions",[]).duplicate()
+	actions = actions.filter(func(op): return op not in snapshot.get("party_orders",{}))
 	if snapshot.get("can_ai",false):
 		actions.append("ai")
 	ops.columns = maxi(1,actions.size())
@@ -555,7 +559,7 @@ func refresh_actions():
 		var key := str((index+1)%10) if index < 10 else ""
 		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
 		var callback := select_traversal.bind(op) if op in ["jump","climb"] else send.bind("/ai" if op == "ai" else "/op "+op)
-		var tile = glyph_button(ops,op,caption,key,HELP.get(op,"Ask a companion to act." if op == "ai" else caption),callback)
+		var tile = glyph_button(ops,op,caption,key,HELP.get(op,PartyRules.SPELLS.get(op,"Ask a companion to act." if op == "ai" else caption)),callback)
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	var multi_party := party.size() > 1 and combat.is_empty()
 	var tool_w := 48.0 if multi_party else 65.0
@@ -563,9 +567,7 @@ func refresh_actions():
 	var b_labels = glyph_button(tools,"labels","Labels","X","Toggle landmark labels.",toggle_labels)
 	b_labels.active = show_labels
 	if multi_party:
-		var linked: bool = snapshot.get("linked",true)
-		var b_link = glyph_button(tools,"link" if linked else "split","Linked" if linked else "Solo","L","Party follows together. Press L to detach/re-link, G to regroup." if linked else "Scouting solo. Press L or G to regroup the company.",send.bind("/link"))
-		b_link.active = linked
+		var b_link = glyph_button(tools,"link","Regroup","G","Call eligible members back to your position.",send.bind("/regroup"))
 		b_link.custom_minimum_size.x = tool_w
 	var b_pack = glyph_button(tools,"pack","Pack","I","Party and inventory.",toggle_panel.bind("Party"))
 	for tb in [b_center,b_labels,b_pack]:
@@ -653,34 +655,50 @@ func refresh(data: Dictionary, path: Array, notice: String):
 		return
 	context.hide()
 	var moving: String = data.get("mover",actor)
-	if path.size() > 1 and moving in party and moving in data.get("party",{}) \
-			and party[moving].at == path.front() and data.party[moving].at == path.back() \
-			and world.get("id") == data.get("world",{}).get("id"):
-		mover = moving
-		if path.any(func(cell): return not MAP_RECT.grow(-30).has_point(pos(cell))):
+	var site: String = world.get("id","")
+	var tracks: Array = data.get("motions",[]).duplicate()
+	if path.size() > 1:
+		tracks.push_front({"id":moving,"site":data.get("motion_site",site),"path":path,
+			"jumps":[0] if data.get("motion","") == "jump" else []})
+	tracks = tracks.filter(func(track):
+		return track.site == site and track.id in party \
+			and party[track.id].get("site",site) == site and track.path.front() == party[track.id].at)
+	if tracks:
+		mover = tracks[0].id
+		if tracks.any(func(track): return track.path.any(func(cell): return not MAP_RECT.grow(-30).has_point(pos(cell)))):
 			fit_map()
-		var jumping: bool = data.get("motion","") == "jump"
+		var jumping: bool = not tracks[0].jumps.is_empty()
 		status(("Jumping…" if jumping else "Walking…") if mover == actor else party[mover].name + " is moving…")
-		pawn = pos(path.front())
+		pawn = pos(tracks[0].path.front())
 		tween = create_tween()
-		if jumping:
-			var start := pos(path.front())
-			var end := pos(path.back())
-			tween.tween_method(func(t: float): pawn = jump_arc(start,end,t,26.0),0.0,1.0,0.32)
-			tween.tween_callback(ambience.play_step)
-		else:
-			for cell in path.slice(1):
-				tween.tween_callback(ambience.play_step)
-				tween.tween_property(self,"pawn",pos(cell),0.105)
+		for track in tracks:
+			var route: Array = track.path
+			var id: String = track.id
+			moving_pawns[id] = pos(route.front())
+			var elapsed := 0.0 if id == mover else 0.08
+			for i in range(route.size()-1):
+				var jump: bool = i in track.jumps
+				var length := 0.32 if jump else 0.105
+				tween.parallel().tween_method(move_pawn.bind(id,pos(route[i]),pos(route[i+1]),jump),0.0,1.0,length).set_delay(elapsed)
+				if id == mover:
+					tween.parallel().tween_callback(ambience.play_step).set_delay(elapsed)
+				elapsed += length
 		# Hold the contact frame before replacing the object under the pawn.
-		tween.tween_interval(0.12)
+		tween.chain().tween_interval(0.12)
 		tween.finished.connect(arrive.bind(data,notice))
 		return
 	present(data,notice)
 
+func move_pawn(progress: float, id: String, start: Vector2, end: Vector2, jump: bool):
+	var point := jump_arc(start,end,progress,26.0) if jump else start.lerp(end,progress)
+	moving_pawns[id] = point
+	if id == mover:
+		pawn = point
+
 func arrive(data: Dictionary, notice: String):
 	tween = null
 	mover = ""
+	moving_pawns.clear()
 	present(data,notice)
 	while pending and not tween:
 		var update: Array = pending.pop_front()
@@ -725,7 +743,7 @@ func present(data: Dictionary, notice: String):
 				foes[foe.at] = foe
 	if not changed and not prev_party.is_empty():
 		for id in party:
-			if id in prev_party:
+			if id in prev_party and party[id].get("site",world.id) == world.id:
 				var delta := int(party[id].hp) - int(prev_party[id].hp)
 				if delta < 0:
 					spawn_floater(int(party[id].at), str(delta), Color("ff7a7a"))
@@ -986,12 +1004,10 @@ func _unhandled_input(event):
 				center_on(snapshot.at)
 			elif key == KEY_X:
 				toggle_labels()
-			elif key == KEY_L and combat.is_empty() and party.size() > 1:
-				send("/link")
 			elif key == KEY_G and combat.is_empty() and party.size() > 1:
 				send("/regroup")
 			elif key == KEY_TAB and snapshot.get("can_switch",false):
-				var ids := party.keys()
+				var ids: Array = snapshot.switchable
 				var pos_idx := ids.find(actor)
 				for step in range(1, ids.size()):
 					var nxt: String = ids[(pos_idx + step) % ids.size()]
@@ -1485,10 +1501,9 @@ func draw_path():
 		return
 	if combat.is_empty() and snapshot.get("linked",true) and party.size() > 1 and actor in party:
 		var lead_pt := map_pos(int(party[actor].at))
-		for id in party:
-			if id != actor and party[id].hp > 0 and party[id].ai:
-				var ally_pt := map_pos(int(party[id].at))
-				draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
+		for id in snapshot.get("followers",[]):
+			var ally_pt := map_pos(int(party[id].at))
+			draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
 	var points := PackedVector2Array()
 	if traversal == "jump":
 		for i in range(17):
@@ -1514,7 +1529,7 @@ func draw_path():
 		label(end+Vector2(-24,24),"%dd6 fall" % fall,12,Color("ff7a7a"))
 	label(end+Vector2(-4*steps.length(),5),steps,14,WHITE)
 	if combat and snapshot.get("current","") == actor:
-		var oa := PartyRules.provokes_oa(snapshot, actor, hover)
+		var oa := PartyRules.path_opportunities(snapshot, actor, preview)
 		for threat in oa:
 			var fp := map_pos(int(threat.at))
 			draw_line(fp, map_pos(int(snapshot.at)), Color("ff6b6b"), 3.0, true)
@@ -1524,8 +1539,9 @@ func draw_path():
 			tags.append(["OPPORTUNITY ATTACK!", Color("ff7a7a")])
 		if PartyRules.flanking(snapshot, actor, hover):
 			tags.append(["FLANKING · ADV", GOLD])
-		if PartyRules.has_cover(snapshot, hover):
-			tags.append(["HALF COVER +2 AC", SEA])
+		var cover := Grid.cover(snapshot.scene,combat.at,hover)
+		if cover > 0:
+			tags.append(["COVER +%d AC" % cover, SEA])
 		var ty := -34.0
 		for tag in tags:
 			var tw: float = ThemeDB.fallback_font.get_string_size(tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12
@@ -1719,7 +1735,7 @@ func draw_people():
 			continue
 		var p := map_pos(npc.at)
 		var coat := Color.from_string(npc.appearance,GOLD)
-		if party.values().any(func(member): return member.at == npc.at):
+		if party.values().any(func(member): return member.get("site",world.id) == world.id and member.at == npc.at):
 			p += Vector2(-7,-6)
 		person(p,coat,{"role":"Local"})
 		match npc.id:
@@ -1778,6 +1794,8 @@ func draw_party():
 		return
 	var stacks := {}
 	for id in party:
+		if party[id].get("site",world.id) != world.id:
+			continue
 		var cell = party[id].at
 		if not stacks.has(cell):
 			stacks[cell] = []
@@ -1788,8 +1806,8 @@ func draw_party():
 			var id = group[index]
 			var m = party[id]
 			var point := map_pos(cell)
-			if id == mover:
-				point = (pawn-MAP_CENTER-pan)/map_scale
+			if id in moving_pawns:
+				point = (moving_pawns[id]-MAP_CENTER-pan)/map_scale
 			elif group.size() == 1:
 				var shared = target_at(cell) or cell == local_npc.get("at",-1) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
 				point += Vector2(19,8) if shared else Vector2.ZERO
@@ -1807,7 +1825,10 @@ func draw_party():
 			person(point,coat if m.hp > 0 else Color("6a6a6a"),m)
 			if combat and m.hp <= 0:
 				var ds: Dictionary = combat.get("death_saves",{}).get(id,{"s":0,"f":0})
-				if "Stabilized" in m.get("conditions",[]):
+				if "Fallen" in m.get("conditions",[]):
+					draw_rect(Rect2(point+Vector2(-24,4),Vector2(48,14)),Color("16110ee6"))
+					label(point+Vector2(-20,15),"FALLEN",10,Color("ff6b6b"))
+				elif "Stabilized" in m.get("conditions",[]):
 					draw_rect(Rect2(point+Vector2(-24,4),Vector2(48,14)),Color("16110ee6"))
 					label(point+Vector2(-20,15),"STABLE",10,SEA)
 				else:
@@ -1858,7 +1879,7 @@ func draw_hud():
 		meter(761,"Focus",me.focus,me.max_focus,Color("3b5d5e"))
 		var resources := "Hit dice  %d" % me.get("hit_dice",0)
 		if me.get("max_slots",0):
-			resources += "    ·    Slots  %d/%d" % [me.slots,me.max_slots]
+			resources += "    ·    Slots  " + PartyRules.slot_summary(me)
 		var conds: Array = me.get("conditions",[])
 		if conds:
 			resources += "  ·  " + ", ".join(conds)

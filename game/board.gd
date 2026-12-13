@@ -152,6 +152,10 @@ static func neighbors(scene: Dictionary, tile: int) -> Array:
 static func path(scene: Dictionary, start: int, end: int, extra := []) -> Array:
 	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]),_terrain_cost(scene))
 
+static func safe_path(scene: Dictionary, start: int, end: int) -> Array:
+	return geometry(scene).shortest(start,end,scene.rocks,scene.get("rooms",[]),
+		func(a,b): return step_cost(scene,a,b) if fall_dice(scene,a,b) == 0 else -1)
+
 static func distances(scene: Dictionary, start: int, extra := [], budget := -1) -> Dictionary:
 	return geometry(scene).flood(start,scene.rocks + extra,scene.get("rooms",[]),budget,-1,{},_terrain_cost(scene))
 
@@ -244,11 +248,12 @@ static func melee_reach(scene: Dictionary, a: int, b: int) -> bool:
 		return false
 	return step_cost(scene,a,b) >= 0 and step_cost(scene,b,a) >= 0 and _clear_ray(scene,a,b,5.0)
 
-static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0) -> bool:
+static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0, target_eye := -1.0) -> bool:
 	var start := _cube(point(a,scene))
 	var end := _cube(point(b,scene))
 	var samples := hex_distance(scene,a,b) * 4
 	var rooms: Array = scene.get("rooms",[])
+	var geo = geometry(scene)
 	var previous := a
 	for i in range(1,samples+1):
 		var t := float(i) / samples
@@ -257,22 +262,26 @@ static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0
 			if rooms:
 				return false
 			continue
-		if rooms and tile != previous and rooms[tile] != rooms[previous]:
-			var pa := point(previous,scene)
-			var pb := point(tile,scene)
-			if pa.x != pb.x and pa.y != pb.y:
-				return false
+		if not geo.allows_room_edge(previous,tile,rooms):
+			return false
 		previous = tile
 		if tile == a or tile == b:
 			continue
 		var top := elevation(scene,tile) + (FEET_PER_HEX if tile in scene.rocks else 0)
-		var height := lerpf(elevation(scene,a),elevation(scene,b),t) + eye + 4.0 * arc * t * (1.0-t)
+		var height := lerpf(elevation(scene,a)+eye,elevation(scene,b)+(eye if target_eye < 0 else target_eye),t) + 4.0 * arc * t * (1.0-t)
 		if top > height or (tile in scene.rocks and is_equal_approx(top,height)):
 			return false
 	return true
 
 static func line_of_sight(scene: Dictionary, a: int, b: int) -> bool:
 	return occupiable(scene,a) and occupiable(scene,b) and _clear_ray(scene,a,b,5.0)
+
+static func cover(scene: Dictionary, a: int, b: int) -> int:
+	if not line_of_sight(scene,a,b):
+		return -1
+	if not _clear_ray(scene,a,b,5.0,0.0,3.0):
+		return 5
+	return 0 if _clear_ray(scene,a,b,5.0,0.0,1.0) else 2
 
 static func high_ground(scene: Dictionary, a: int, b: int) -> int:
 	return HIGH_GROUND_BONUS if elevation(scene,a)-elevation(scene,b) >= FEET_PER_HEX else 0

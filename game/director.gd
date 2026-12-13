@@ -8,6 +8,7 @@ const Residents = preload("res://game/residents.gd")
 const World = preload("res://game/world.gd")
 const Party = preload("res://game/party.gd")
 const Quests = preload("res://game/quests.gd")
+const Chronicle = preload("res://game/chronicle.gd")
 var models
 
 func _init(provider):
@@ -45,10 +46,40 @@ func options(tiles: Array, count := 3) -> Array:
 	tiles.shuffle()
 	return tiles.slice(0,count)
 
-func interpret(s, action, target, choices := []) -> String:
+static func party_locations(s) -> Dictionary:
+	var locations := {}
+	var here: String = s.get("world",{}).get("id","")
+	for id in s.get("party",{}):
+		var pc: Dictionary = s.party[id]
+		var site: String = pc.get("site",here)
+		var scene: Dictionary = s.scene if site == here else World.scene_at(s,site)
+		locations[id] = {"name":pc.name,"site":site,"present":site == here,
+			"hex":pc.at,"elevation_ft":Reach.Grid.elevation(scene,pc.at),"following":pc.get("following","")}
+	return locations
+
+static func terrain_facts(s: Dictionary) -> Dictionary:
+	var scene: Dictionary = s.scene
+	var origin: int = s.get("at",56)
+	var height := Reach.Grid.elevation(scene,origin)
+	var nearby := {}
+	for tile in Reach.Grid.neighbors(scene,origin):
+		nearby[tile] = {"elevation_ft":Reach.Grid.elevation(scene,tile),"edge":Reach.Grid.edge_kind(scene,origin,tile),
+			"walk_cost":Reach.Grid.step_cost(scene,origin,tile)}
+	return {"hex":origin,"elevation_ft":height,"adjacent":nearby}
+
+func interpret(s, action, target, choices := [], orders := {}) -> String:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
 	var words := _words(action)
+	var phrase := " ".join(words)
+	if "regroup_party" in orders and phrase in ["everyone follow me","party follow me","regroup","everyone regroup"]:
+		return "regroup_party"
+	for id in s.get("party",{}):
+		var name := " ".join(_words(s.party[id].name))
+		if "wait_" + id in orders and phrase in [name + " wait here",name + " stay here"]:
+			return "wait_" + id
+		if "follow_" + id in orders and phrase in [name + " follow me",name + " regroup"]:
+			return "follow_" + id
 	for op in ["jump","climb"]:
 		if op in choices and words and (words[0] == op or (words.size() > 1 and words[0] == "i" and words[1] == op)):
 			return op
@@ -58,13 +89,19 @@ func interpret(s, action, target, choices := []) -> String:
 	if not models:
 		if action.to_lower() in choices:
 			return action.to_lower()
+		var parsed := Chronicle.read_action(s,action)
+		if parsed.has("blocked"):
+			return "talk" if speaking else "ask"
 		if speaking:
-			return "talk"
+			return "attempt" if parsed.has("kind") else "talk"
 		if s.has("story"):
 			return "ask" if action.ends_with("?") else "attempt"
 		return Reach.scripted(action, target)
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
+	context.party = party_locations(s)
+	context.party_orders = orders
+	context.terrain = terrain_facts(s)
 	if s.has("story"):
 		context.setting = s.story.premise
 		context.place = s.story.sites[s.world.id].description
@@ -75,10 +112,13 @@ func interpret(s, action, target, choices := []) -> String:
 		if lid in s.residents:
 			context.speaker = s.residents[lid].name
 	context.erase("journal")
+	var ledger := Chronicle.brief(s)
+	if ledger:
+		context.ledger = ledger
 	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
-	if proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
+	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""
 
@@ -225,6 +265,8 @@ static func narration_defect(s: Dictionary, prose: String, action := "") -> Stri
 		return "short"
 	if _has_ghost_npc(s, prose, action):
 		return "ghost"
+	if Chronicle.contradiction(s, prose, action):
+		return "dead"
 	if _is_ramble(prose):
 		return "ramble"
 	if _has_mech_leak(prose):
@@ -299,8 +341,12 @@ func narrate(s, action, result) -> String:
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("story"):
 		var site_info: Dictionary = s.story.sites[s.world.id]
+		var here_id := Residents.local_id(s)
 		facts = "Place: %s. %s Present here: %s (%s)." % [
 			site_info.name, site_info.description, site_info.npc, site_info.role]
+		if not Chronicle.alive(s, here_id):
+			facts = "Place: %s. %s %s (%s) is dead; nobody tends this place." % [
+				site_info.name, site_info.description, site_info.npc, site_info.role]
 		var qbrief := Quests.brief(s)
 		if qbrief:
 			facts += "\nQuest & leads: " + qbrief
@@ -314,6 +360,9 @@ func narrate(s, action, result) -> String:
 		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, pc.role, bg, hp_str, pack_str, cond, bio])
 	if roster.size():
 		facts += "\nCompany: " + "; ".join(roster) + "."
+		facts += "\nCurrent site: %s. Party locations (only members at this site are present; hexes are local to each site): %s." % [
+			s.get("world",{}).get("id",""),JSON.stringify(party_locations(s))]
+	facts += "\nEngine terrain (elevations in feet, negative walk cost means blocked): " + JSON.stringify(terrain_facts(s))
 	if s.has("world"):
 		for prop in Sites.props(s):
 			if int(prop.at) == int(s.get("at", -1)):
@@ -344,6 +393,9 @@ func narrate(s, action, result) -> String:
 		facts += "\nCourier objective: " + courier.objective
 		if courier.alliance:
 			facts += " Crew: " + courier.alliance
+	var ledger := Chronicle.brief(s)
+	if ledger:
+		facts += "\n" + ledger
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""

@@ -22,7 +22,7 @@ func run():
 	s.version = 2
 	s.scene.erase("elevation")
 	s.scene.erase("edges")
-	assert(Campaign.upgrade(s) and s.version == 3 and Grid.elevation(s.scene,56) == 0)
+	assert(Campaign.upgrade(s) and s.version == 4 and Grid.elevation(s.scene,56) == 0)
 
 	var scene: Dictionary = s.scene
 	scene.elevation = []

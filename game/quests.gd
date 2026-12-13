@@ -152,19 +152,19 @@ static func on_talk(s: Dictionary, site_id: String, pc: Dictionary) -> String:
 		return " [Quest Completed: Presented %s! Earned 25 gold crowns and 60 XP.]" % q.evidence_item
 	return ""
 
-static func barter(s: Dictionary, actor: String, item_id: String) -> String:
+static func barter(s: Dictionary, actor: String, item_id: String, discount := 0) -> String:
 	var q := ensure(s)
 	if q.is_empty() or item_id not in SHOP_ITEMS:
 		return ""
 	var item: Dictionary = SHOP_ITEMS[item_id]
-	var cost: int = int(item.cost)
+	var cost: int = maxi(1, int(item.cost) - discount)
 	if int(q.gold) < cost:
 		return "Not enough gold crowns (%d/%d gold)." % [int(q.gold), cost]
 	q.gold = int(q.gold) - cost
 	var pc: Dictionary = s.party[actor] if actor in s.party else {}
 	match item_id:
 		"ale":
-			for member in s.party.values():
+			for member in Party.local(s).values():
 				member.hp = mini(member.max_hp, member.hp + 4)
 				if "Poisoned" in member.conditions:
 					member.conditions.erase("Poisoned")
@@ -189,6 +189,65 @@ static func barter(s: Dictionary, actor: String, item_id: String) -> String:
 				return "A round of ale loosens tongues (%d gold left). A dockhand slips you the %s and nods toward the Cellar Trapdoor." % [int(q.gold), q.key_item]
 			return "A round of ale loosens tongues (%d gold left). Patrons mutter that the real trail leads out past the tavern door toward the Crossroads." % int(q.gold)
 	return ""
+
+static func _lead(q: Dictionary, id: String) -> Dictionary:
+	for lead in q.leads:
+		if lead.id == id:
+			return lead
+	return {}
+
+# Ledger consumer: durable world facts open, close or redirect leads.
+static func on_fact(s: Dictionary, fact: Dictionary, ctx: Dictionary) -> String:
+	var q := ensure(s)
+	if q.is_empty():
+		return ""
+	match fact.kind:
+		"killed":
+			var blood := "blood_" + str(fact.faction)
+			if fact.faction and _lead_status(q, blood) != "active":
+				var lead := _lead(q, blood)
+				if lead.is_empty():
+					if not _make_room(q):
+						return ""
+					lead = {"id":blood, "trigger":"amends"}
+					q.leads.append(lead)
+				lead.merge({"title":"Answer for %s" % ctx.target_name, "status":"active", "site":fact.site,
+					"note":"%s want blood-price for %s. Pay amends (/amends) where they gather, or expect hostility." % [ctx.faction_name, ctx.target_name]}, true)
+				return "[Quest Updated: %s demand answers for %s.]" % [ctx.faction_name, ctx.target_name]
+		"amends":
+			if _lead_status(q, "blood_" + str(fact.faction)) == "active":
+				_set_lead(q, "blood_" + str(fact.faction), "done")
+				return "[Quest Updated: Blood-price paid.]"
+		"agenda":
+			if fact.faction == "threat" and _lead_status(q, "threat_" + str(fact.site)) == "" and _make_room(q):
+				q.leads.append({"id":"threat_" + str(fact.site), "title":"Break the threat at %s" % ctx.site_name,
+					"status":"active", "site":fact.site, "trigger":"victory",
+					"note":"Travelers say %s gather at %s while it stands unguarded." % [ctx.faction_name, ctx.site_name]})
+		"victory":
+			if _lead_status(q, "threat_" + str(fact.site)) == "active":
+				_set_lead(q, "threat_" + str(fact.site), "done")
+				q.gold = int(q.gold) + 10
+				return "[Quest Updated: The threat at %s is broken (+10 gold crowns).]" % ctx.site_name
+	return ""
+
+# Ledger leads may retire the oldest finished ledger lead when the log is full.
+static func _make_room(q: Dictionary) -> bool:
+	if q.leads.size() < 16:
+		return true
+	for i in q.leads.size():
+		var old: Dictionary = q.leads[i]
+		if old.status == "done" and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_")):
+			q.leads.remove_at(i)
+			return true
+	return false
+
+static func blood_owed(s: Dictionary, site: String) -> Array:
+	var q := ensure(s)
+	var out := []
+	for lead in q.get("leads", []):
+		if str(lead.id).begins_with("blood_") and lead.status == "active" and lead.site == site:
+			out.append(str(lead.id).trim_prefix("blood_"))
+	return out
 
 static func brief(s: Dictionary) -> String:
 	var q := ensure(s)

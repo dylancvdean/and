@@ -439,7 +439,7 @@ func update_roster():
 		for j in m.spells.size():
 			var control: Button = m.spells[j]
 			var spell: String = Party.SPELLS.keys()[j]
-			control.visible = caster
+			control.visible = caster and spell not in Party.SPELL_TIERS
 			control.text = ("✓  " if spell in m.prepared else "") + spell.capitalize()
 			control.disabled = spell not in m.prepared and m.prepared.size() == 2
 			control.add_theme_color_override("font_color",MINT if spell in m.prepared else GOLD)

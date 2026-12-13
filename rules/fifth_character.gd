@@ -47,7 +47,8 @@ static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberG
 	if skill not in SKILLS:
 		return {}
 	var dis: bool = disadvantage or "Poisoned" in member.conditions or "Frightened" in member.conditions
-	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, dis, advantage, 0, house_crits)
+	var expertise := proficiency(member.level) if member.role == "Rogue" and member.level >= 6 and skill in ["stealth","sleight of hand"] and skill in member.skills else 0
+	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, dis, advantage, expertise, house_crits)
 	result.report = "%s · %s" % [skill.capitalize(), result.report]
 	return result
 
@@ -60,14 +61,32 @@ static func save(member: Dictionary, ability: String, dc: int, rng: RandomNumber
 	result.report = "%s save · %s%s" % [ability.to_upper(), result.report, suffix]
 	return result
 
-# Only first-level spells are available in this adventure.
 static func slots(level: int, caster: bool) -> int:
 	return mini(4, level + 1) if caster else 0
 
-static func spend_slot(member: Dictionary) -> bool:
-	if member.slots <= 0:
+static func higher_capacity(level: int, role: String) -> Array:
+	if role == "Paladin":
+		return [mini(3,maxi(0,level-4)),0,0]
+	if role not in ["Mage","Healer"]:
+		return [0,0,0]
+	return [mini(3,maxi(0,level-1)) if level >= 3 else 0, mini(3,maxi(0,level-3)) if level >= 5 else 0, mini(2,maxi(0,level-6))]
+
+static func slot_count(member: Dictionary, tier: int) -> int:
+	if tier == 1:
+		return int(member.slots)
+	return int(member.get("higher_slots",[0,0,0])[tier-2])
+
+static func refill(member: Dictionary):
+	member.slots = member.max_slots
+	member.higher_slots = higher_capacity(member.level,member.role)
+
+static func spend_slot(member: Dictionary, tier := 1) -> bool:
+	if slot_count(member,tier) <= 0:
 		return false
-	member.slots -= 1
+	if tier == 1:
+		member.slots -= 1
+	else:
+		member.higher_slots[tier-2] -= 1
 	return true
 
 static func short_rest(member: Dictionary, hit_die: int, rng: RandomNumberGenerator) -> int:
@@ -81,7 +100,7 @@ static func short_rest(member: Dictionary, hit_die: int, rng: RandomNumberGenera
 
 static func long_rest(member: Dictionary):
 	member.hp = member.max_hp
-	member.slots = member.max_slots
+	refill(member)
 	member.hit_dice = mini(member.level, member.hit_dice + maxi(1, floori(member.level / 2.0)))
 	member.conditions.clear()
 

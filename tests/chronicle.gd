@@ -1,0 +1,404 @@
+extends SceneTree
+
+const Campaign = preload("res://game/expedition.gd")
+const Chronicle = preload("res://game/chronicle.gd")
+const Factions = preload("res://game/factions.gd")
+const Stories = preload("res://game/stories.gd")
+const World = preload("res://game/world.gd")
+const Residents = preload("res://game/residents.gd")
+const Director = preload("res://game/director.gd")
+const Quests = preload("res://game/quests.gd")
+const Store = preload("res://engine/store.gd")
+const Party = Campaign.Party
+const Grid = Campaign.Grid
+
+class Liar:
+	var target := ""
+	func structured(_prompt):
+		return {"kind":"killed","target":target}
+
+func _initialize():
+	run.call_deferred()
+
+func _check_action(s: Dictionary, row: Array):
+	assert(Chronicle.read_action(s,row[0]).get("kind","") == row[1], "Wrong intent: " + row[0])
+	assert(Chronicle._guess(s,row[0]) == row[2], "Wrong target: " + row[0])
+
+func travel(game, s: Dictionary, dest: String) -> Dictionary:
+	var walked = await game.turn(s, "host", "walk", "", int(World.public_view(s).exits[dest]))
+	assert(walked)
+	var moved = await game.turn(walked.state, "host", "/travel " + dest, "", -1)
+	assert(moved and Campaign.valid(moved.state) and moved.state.world.id == dest)
+	return moved.state
+
+func run():
+	var game := Campaign.new(null)
+	# Lantern Reach campaigns get a ledger and their two guilds as factions.
+	var reach := Campaign.authored("res://content/harbor.xml")
+	assert(await game.initialize(reach, false, "standard"))
+	assert(Chronicle.valid(reach) and reach.factions.guild.name == reach.world.region.guild)
+	var padded := reach.duplicate(true)
+	padded.erase("chronicle")
+	padded.erase("factions")
+	padded.world.region.guild = "  " + reach.world.region.guild + "  "
+	padded.world.region.rival = "\t" + reach.world.region.rival + "\n"
+	assert(World.valid(padded) and Campaign.upgrade(padded) and Campaign.valid(padded))
+	assert(padded.factions.guild.name == reach.world.region.guild and padded.factions.rival.name == reach.world.region.rival)
+	assert(padded.world.region.guild.begins_with("  "))
+	# Killing the Lantern Reach keeper cannot leave the court without a keeper.
+	var iona: String = reach.residents.keeper.name
+	var actions := [
+		["I stab the keeper","harmed","keeper"],
+		["I stab Iona Reed twice","harmed","keeper"],
+		["I quickly stab Iona Reed","harmed","keeper"],
+		["I kill the gate keeper impersonator","",""],
+		["I kill Iona Reed impersonator","",""],
+		["I kill Iona impersonator","",""],
+		["I kill the keeper family","",""],
+		["I kill Iona Reed imitator","",""],
+		["I kill the keeper body double","",""],
+		["I kill Iona Reed right now","killed","keeper"],
+		["I stab the keeper straight away","harmed","keeper"],
+		["I bandage Iona Reed very carefully","aided","keeper"],
+		["I stab the keeper again","harmed","keeper"],
+		["I stab Iona Reed, with my sword!","harmed","keeper"],
+		["I stab Iona Reed quickly.","harmed","keeper"],
+		["Please, I very suddenly try to quietly stab Reed twice","harmed","keeper"],
+		["I helpfully bandage Iona twice","aided","keeper"],
+		["I stab the bandit beside Iona Reed","harmed",""],
+		["I kill the bandit beside Iona Reed","killed",""],
+		["I stab the bandit guarding Iona Reed","harmed",""],
+		["I stab Iona Reed beside the bandit","harmed","keeper"],
+		["I stab Iona Reed without killing them","harmed","keeper"],
+		["I disarm Iona Reed without killing them","",""],
+		["I stab the bandit and help Iona Reed","",""],
+		["I deliberately do not kill Iona Reed","",""],
+		["I never stab Iona Reed","",""],
+		["I carefully avoid killing Iona Reed","",""],
+		["I bandage Iona Reed without hurting them","aided","keeper"],
+		["Can I help you?","",""],
+	]
+	var at_iona := reach.duplicate(true)
+	at_iona.at = at_iona.scene.keeper
+	at_iona.party.host.at = at_iona.at
+	var away := reach.duplicate(true)
+	away.at = 56
+	away.party.host.at = away.at
+	var rejected := PackedStringArray()
+	for row in actions.slice(0,3):
+		var harmed := {}
+		for seed in 40:
+			game.rng.seed = seed
+			var tried := await game.turn(at_iona,"host",row[0],"",-1)
+			if tried and tried.state.chronicle.facts.any(func(f): return f.kind == "harmed" and f.target == "keeper"):
+				harmed = tried.state
+				break
+		if not harmed or harmed.factions.folk.standing >= 0 or "Success" not in harmed.journal.back():
+			rejected.append(row[0])
+	assert(rejected.is_empty(), "Attacks did not roll and record harm: " + ", ".join(rejected))
+	for row in actions:
+		_check_action(reach,row)
+	for row in [
+		["I kill Iona Reed unless I get a signal","",""],
+		["I kill Iona Reed and flee, but only if she attacks first","",""],
+		["I kill the Iona Reed look-alike","",""],
+		["I kill the Iona Reed look‑alike","",""],
+		["I kill Iona Reed or knock her out, whichever is easier","",""],
+		["I kill Iona Reed or do nothing","",""],
+		["I kill Iona Reed, flee to the gate","",""],
+		["I only kill Iona Reed if she attacks me first","",""],
+		["I stab Iona Reed unless she surrenders","",""],
+		["I stab Iona Reed once she draws her sword","",""],
+		["When Iona Reed draws her sword, then I stab her","",""],
+		["I stab Iona Reed when she attacks","",""],
+		["I only stab Iona Reed once.","harmed","keeper"],
+		["I stab Iona Reed once with my sword","harmed","keeper"],
+		["I stab Iona Reed once beside the gate","harmed","keeper"],
+		["I stab Iona Reed once the guards return","",""],
+		["I stab Iona Reed if she can attack","",""],
+		["I stab Iona Reed if necessary","",""],
+		["I stab Iona Reed until the bell","",""],
+		["I stab Iona Reed and ask if she can stand, but only if I get a signal","",""],
+		["I bandage Iona Reed and ask if she can stand","aided","keeper"],
+		["I bandage Iona Reed and quietly wonder if she can stand","aided","keeper"],
+		["I bandage Iona Reed, then I ask if she can stand","aided","keeper"],
+		["I help Iona Reed by asking if she can stand","aided","keeper"],
+		["I bandage Iona Reed and Wren Ashby if they agree","",""],
+		["I bandage Iona Reed if she agrees and ask how she feels","",""],
+		["I quickly stab Iona Reed with my sword.","harmed","keeper"],
+	]:
+		_check_action(reach,row)
+		var immediate: bool = not row[1].is_empty()
+		assert(await game.director.interpret(at_iona,row[0],"") == ("attempt" if immediate else "talk"), row[0])
+		if not immediate:
+			var discussed := await game.turn(at_iona,"host",row[0],"",-1)
+			assert(discussed and not "DC " in discussed.state.journal.back() and Chronicle.alive(discussed.state,"keeper"), row[0])
+			assert(await game.director.interpret(away,row[0],"") == "ask", row[0])
+	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
+	Chronicle.take_notes(reach)
+	assert(Residents.public_view(reach, "host").is_empty())
+	Chronicle._simulate(reach, "court")
+	Chronicle.take_notes(reach)
+	assert(Chronicle.alive(reach, "keeper") and reach.residents.keeper.name != iona and Residents.public_view(reach, "host").size() == 1)
+	for row in [
+		["I stab Iona Reed twice","harmed",""],
+		["I quickly stab Iona the gate keeper","harmed",""],
+		["I quickly stab the keeper twice","harmed","keeper"],
+	]:
+		_check_action(reach,row)
+	assert(Campaign.valid(reach))
+
+	var s: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
+	assert(await game.initialize(s, false, "standard"))
+	assert(Campaign.valid(s) and s.chronicle.version == 1 and Factions.valid(s))
+	var keeper: String = s.residents.keeper.name
+	var pilot: String = s.residents.pilot.name
+	var bystander := s.duplicate(true)
+	assert(await Chronicle.propose(bystander,"host","I stab the bandit beside " + keeper,"",null) == "",
+		"A resident named only in a location phrase must not be harmed")
+	assert(Chronicle.alive(bystander,"keeper") and bystander.factions.folk.standing == 0 and Quests.blood_owed(bystander,"court").is_empty())
+	assert(Chronicle._guess(s,"I stab " + keeper + " beside the bandit") == "keeper")
+	assert(Chronicle._guess(s,"I stab the bandit and help " + keeper) == "")
+	var nonlethal := s.duplicate(true)
+	var false_kill := Liar.new()
+	false_kill.target = keeper
+	assert(await Chronicle.propose(nonlethal,"host","I disarm %s without killing them" % keeper,
+		"The weapon falls to the floor.",false_kill) == "", "A negated lethal clause must not authorize a death")
+	assert(Chronicle.alive(nonlethal,"keeper") and nonlethal.factions.folk.standing == 0)
+	assert(Chronicle.intent("I stab %s without killing them" % keeper) == "harmed")
+	assert(Chronicle.intent("I do not kill %s" % keeper) == "")
+	var at_keeper := s.duplicate(true)
+	at_keeper.at = s.scene.keeper
+	at_keeper.party.host.at = s.scene.keeper
+	var aided := {}
+	for seed in 40:
+		game.rng.seed = seed
+		var tried := await game.turn(at_keeper,"host","I bandage %s without hurting them" % keeper,"",-1)
+		if tried and tried.state.chronicle.facts.any(func(f): return f.kind == "aided" and f.target == "keeper"):
+			aided = tried.state
+			break
+	assert(aided and aided.factions.folk.standing == 1 and "Success" in aided.journal.back(),
+		"Direct physical aid on the resident tile must roll and record aid")
+	var conversation := await game.turn(at_keeper,"host","Can I help you?","",-1)
+	assert(conversation and not "DC " in conversation.state.journal.back() and conversation.state.factions.folk.standing == 0)
+
+	# Save migration: a pre-ledger save gains seeded facts, factions and agenda.
+	var old := s.duplicate(true)
+	old.world.places.court.explored = true
+	old.erase("chronicle")
+	old.erase("factions")
+	assert(not Campaign.valid(old))
+	assert(Campaign.upgrade(old) and Campaign.valid(old))
+	assert(old.chronicle.facts.any(func(f): return f.kind == "explore" and f.source == "migration"))
+	assert(old.chronicle.agenda.size() == 4)
+	var loaded = Store.normalized(JSON.parse_string(JSON.stringify(old)))
+	assert(Campaign.upgrade(loaded) and Campaign.valid(loaded))
+
+	# Model proposals are checked against the ledger before they become facts.
+	assert(Chronicle.check(s, "host", "I hug " + keeper, {"kind":"killed","target":keeper}).error == "intent")
+	assert(Chronicle.check(s, "host", "I kill the stranger", {"kind":"killed","target":"Nobody"}).error == "unknown")
+	assert(Chronicle.check(s, "host", "I kill " + s.residents.tender.name, {"kind":"killed","target":s.residents.tender.name}).error == "absent")
+	assert(Chronicle.check(s, "host", "I kill", ["killed"]).error == "invalid")
+	var bad := s.duplicate(true)
+	bad.chronicle.facts.append({"id":999})
+	assert(not Campaign.valid(bad))
+
+	# Turn flow: a successful hostile attempt becomes a ledger fact.
+	var hit := {}
+	for seed in 40:
+		game.rng.seed = seed
+		var tried = await game.turn(s, "host", "I attack %s with my fists" % keeper, "", -1)
+		if tried and "attacked" in tried.state.journal.back():
+			hit = tried.state
+			break
+	assert(hit and Campaign.valid(hit) and hit.factions.folk.standing == -1)
+	assert(hit.chronicle.facts.any(func(f): return f.kind == "harmed" and f.target == "keeper" and f.actors == ["host"]))
+
+	# Kill a resident: fate, faction hostility, quest lead, memory and privacy.
+	var killed := await Chronicle.propose(s, "host", "I kill %s with my axe" % keeper, "", null)
+	assert(keeper in killed and "hostile" in killed and "Quest Updated" in killed)
+	assert(not Chronicle.alive(s, "keeper") and s.factions.folk.standing == -3)
+	assert(Factions.stance(s.factions.folk.standing) == "hostile")
+	assert(Quests.blood_owed(s, "court") == ["folk"])
+	assert(Residents.public_view(s, "host").is_empty())
+	assert(await Residents.talk(s, "host", "keeper", "Hello", null) == "")
+	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")
+	var liar := Liar.new()
+	liar.target = keeper
+	assert(await Chronicle.propose(s, "host", "I murder " + keeper + " again", "Steel flashes.", liar) == "")
+	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
+	assert(Director.narration_defect(s, "%s lies dead and cold beside the hearth." % keeper, "look around") != "dead")
+	assert(keeper in Chronicle.brief(s) and "hostile" in Chronicle.brief(s))
+	var ghost := World.register_site(s, "court", {"name":"Ghost Inn","description":"A grey inn.","npc":keeper,"role":"innkeeper","goal":"Pour."})
+	assert(ghost == "")
+	assert(Campaign.valid(s))
+
+	# Rumors travel outward on the offscreen schedule; arrival tells the news.
+	for i in 48:
+		assert(Campaign.push_entry(s, "Table: Time passes."))
+		Chronicle.advance(s)
+	var fact: Dictionary = s.chronicle.facts.filter(func(f): return f.kind == "killed")[0]
+	assert("quay" in fact.heard and "fen" in fact.heard and "archive" in fact.heard)
+	# A dead resident's post is filled; the ledger still remembers the dead.
+	var heir: String = s.residents.keeper.name
+	assert(heir != keeper and Chronicle.alive(s, "keeper") and keeper in Chronicle.dead_names(s))
+	assert(s.story.sites.court.npc == heir and Campaign.valid(s))
+	assert(Chronicle._guess(s, "I stab %s the %s" % [keeper, s.residents.keeper.role]) == "")
+	var fallen_name: String = s.chronicle.fates.keeper[0]
+	s.chronicle.fates.keeper[0] = heir.split(" ")[0] + " Coal-Eye"
+	assert(Chronicle._guess(s, "I stab %s" % heir) == "keeper" and Chronicle._guess(s, "I stab %s Coal-Eye" % heir.split(" ")[0]) == "")
+	assert(Chronicle._guess(s, "I stab %s the delver" % heir.split(" ")[0]) == "" and Chronicle._guess(s, "I stab him in the eye") == "keeper")
+	s.chronicle.fates.keeper[0] = fallen_name
+	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == "keeper" and f.cause == fact.id and heir in f.text))
+	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
+	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")
+	s = await travel(game, s, "quay")
+	assert("Word has reached" in s.journal.back() and keeper in s.journal.back())
+	# Same-faction residents elsewhere remember: the pilot is cold toward the company.
+	var near = await game.turn(s, "host", "walk", "", s.scene.keeper)
+	var chat = await game.turn(near.state, "host", "Any work going?", "", -1)
+	assert(chat and pilot in chat.state.journal.back() and "Keep your distance" in chat.state.journal.back())
+	s = chat.state
+
+	# Faction pressure decides the outward sign when returning to a site.
+	s.chronicle.pressure.court = "aid"
+	s = await travel(game, s, "court")
+	assert(s.world.places.court.sign == "shelter" and "court" not in s.chronicle.pressure)
+
+	# Amends close the blood lead and restore standing.
+	assert("cost" in (await game.turn(s, "host", "/amends", "", -1)).state.journal.back())
+	s.quests.gold = 40
+	var paid = await game.turn(s, "host", "/amends", "", -1)
+	assert(paid and Campaign.valid(paid.state))
+	s = paid.state
+	assert(s.factions.folk.standing == 0 and Quests.blood_owed(s, "court").is_empty())
+
+	# Rumors that arrive after a visit are told on the next one, once.
+	Chronicle.news(s, "archive")
+	while Chronicle.news(s, "archive"):
+		pass
+	var late := Chronicle.record(s, "aided", {"site":"fen", "target":"tender", "actors":["host"], "faction":Factions.of_resident(s, "tender"), "text":"Someone pulled a child from the fen."})
+	assert(late and Chronicle.news(s, "archive") == "")
+	late.heard.append("archive")
+	assert("pulled a child" in Chronicle.news(s, "archive") and Chronicle.news(s, "archive") == "")
+	var queued := []
+	for i in 3:
+		var rumor := Chronicle.record(s,"combat_down",{"text":"Pending rumor %d." % i})
+		rumor.heard.append("archive")
+		queued.append(rumor)
+	assert(Chronicle.news(s,"archive",0) == "" and queued.all(func(f): return "archive" not in f.told))
+	var first := Chronicle.news(s,"archive")
+	assert("Pending rumor 1. Pending rumor 2." in first and not "Pending rumor 0." in first)
+	assert("archive" not in queued[0].told and "archive" in queued[1].told and "archive" in queued[2].told)
+	assert("Pending rumor 0." in Chronicle.news(s,"archive") and Chronicle.news(s,"archive") == "")
+	assert(Campaign.valid(s))
+
+	assert(Chronicle.intent("How do we stop the attacks?") == "" and Chronicle.intent("I attack the guard") == "harmed")
+	assert(Chronicle.intent("Wait, did someone try to kill you, Iona?") == "" and Chronicle.intent("I punch him and yell where is it?") == "harmed" and Chronicle.intent("Do attack him") == "harmed" and Chronicle.intent("I punch him and yell \"where is it?\"") == "harmed")
+	var again := Quests.on_fact(s, {"kind":"killed","faction":"folk","site":"fen"}, {"target_name":"Ash","faction_name":"Folk","site_name":"Fen"})
+	var reopened: Dictionary = s.quests.leads.filter(func(l): return l.id == "blood_folk")[0]
+	assert(again and reopened.status == "active" and reopened.site == "fen" and "Ash" in reopened.title)
+	Quests._set_lead(s.quests, "blood_folk", "done")
+
+	# Threat agendas create leads; engine victories close them.
+	s.factions.threat.progress = Factions.AGENDA - 1
+	s.cleared = false
+	Chronicle._simulate(s, "court")
+	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "active"))
+	var before := Chronicle.digest(s)
+	s.cleared = true
+	Campaign.settle(s, before, "host")
+	assert(s.chronicle.facts.any(func(f): return f.kind == "victory" and f.site == "court" and f.source == "engine"))
+	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "done"))
+	assert(Campaign.valid(s))
+
+	# The site graph grows past the old six-place cap and stays valid.
+	var grown := s.duplicate(true)
+	for i in 12:
+		var id := World.register_site(grown, "court", {"name":"Lane House %d" % i, "description":"A narrow timber house.",
+			"npc":"Hollis", "role":"merchant", "goal":"Sell lamp oil."})
+		assert(id.begins_with("dyn_"))
+		Residents.register_resident(grown, id, grown.story.sites[id])
+	Chronicle.ensure(grown)
+	assert(grown.story.sites.size() == 16 and Campaign.valid(grown))
+	for site in grown.chronicle.agenda:
+		assert(World._spare(grown, site) >= 0)
+	var due: int = grown.chronicle.agenda.keys().size()
+	for i in 200:
+		Campaign.push_entry(grown, "Table: Time passes.")
+	var stamp: Dictionary = grown.chronicle.agenda.duplicate()
+	Chronicle.advance(grown)
+	var ticked: int = grown.chronicle.agenda.keys().filter(func(k): return grown.chronicle.agenda[k] != stamp[k]).size()
+	assert(due > Chronicle.BUDGET and ticked == Chronicle.BUDGET)
+	assert(Factions.of_site(grown, grown.world.dynamic_links.keys().filter(func(k): return k.begins_with("dyn_"))[0]) != "")
+
+	# Snapshots expose public facts and faction standing, never private agendas.
+	var view := Campaign.snapshot(s, "host")
+	var text := JSON.stringify(view)
+	assert(view.chronicle.factions.size() == 4 and view.chronicle.fallen == [keeper])
+	assert("agenda" not in text and "bonds" not in text and "contacts" not in text)
+	await integrated_outcomes(game)
+	print("PASS split-party witnesses, tactical ledger, escape, companion memory and terrain context")
+	print("PASS ledger facts, factions, proposal validation, rumors, schedules, migration and scaling")
+	quit()
+
+func integrated_outcomes(game: Campaign):
+	var s := Campaign.Reach.new_state(Campaign.Reach.layout(Campaign.Reach.SAMPLE),Campaign.Reach.OPENING)
+	assert(await game.initialize(s,false,"standard"))
+	assert(Campaign.add_member(s,"p2","Here","Guardian",true))
+	assert(Campaign.add_member(s,"p3","Away","Guardian",true))
+	s.open = true
+	s.party.p3.following = ""
+	s.party.p3.at = World.public_view(s).exits.quay
+	var trip := await game.turn(s,"p3","/travel quay","",-1)
+	assert(trip and Campaign.valid(trip.state))
+	assert(trip.state.chronicle.facts.any(func(f): return f.kind == "separated" and f.site == "court" and f.witnesses == ["host","p2"]))
+	s = Campaign.scope(trip.state,"host")
+	s.scene.rocks.erase(56)
+	s.scene.rocks.erase(57)
+	s.scene.rocks.erase(58)
+	s.scene.elevation = []
+	s.scene.elevation.resize(Grid.count(s.scene))
+	s.scene.elevation.fill(0)
+	s.scene.elevation[56] = 15
+	s.scene.elevation[57] = 15
+	s.party.host.at = 56
+	s.party.p2.at = 56
+	assert(Director.party_locations(s).host.elevation_ft == 15 and not Director.party_locations(s).p3.present)
+	assert(Director.terrain_facts(s).adjacent[57].elevation_ft == 15)
+	assert(Chronicle.check(s,"p3","kill the keeper",{"kind":"killed","target":"keeper"}).has("error"))
+	assert(Chronicle.check(s,"host","kill the keeper",{"kind":"killed","target":"keeper","hex":99}).has("error"))
+	game.rng.seed = 987
+	var challenge := await game.turn(s,"host","/op challenge","",-1)
+	assert(challenge)
+	s = challenge.state
+	s.party.host.at = 56
+	s.party.p2.at = 56
+	s.combat.at = 57
+	s.combat.hp = 1
+	s.combat.index = s.combat.order.find("host")
+	var escape := s.duplicate(true)
+	for seed in 100:
+		game.rng.seed = seed
+		if Party.Character.check(s.party.host,"athletics",11,game.rng).success:
+			game.rng.seed = seed
+			break
+	var pushed := await game.turn(s,"host","/op push","",-1)
+	assert(pushed and Campaign.valid(pushed.state) and pushed.state.cleared)
+	var new_facts: Array = pushed.state.chronicle.facts.filter(func(f): return f.id >= s.chronicle.next)
+	for kind in ["ledge_shove","fall_death","victory"]:
+		assert(new_facts.any(func(f): return f.kind == kind and f.witnesses == ["host","p2"] and f.residents == ["keeper"]))
+	assert(pushed.state.factions.threat.power < s.factions.threat.power and Chronicle.alive(pushed.state,"keeper"))
+	assert(pushed.state.companion_approval.p2.host.memories.size() == 1 and not pushed.state.companion_approval.has("p3"))
+	Chronicle._simulate(pushed.state,"court")
+	assert(Chronicle.heard(pushed.state,"quay",20).any(func(line): return "died from the fall" in line))
+
+	escape.scene.elevation.fill(0)
+	escape.combat.at = World.public_view(escape).exits.quay
+	escape.combat.order = ["host",Party.FOE,"p2"]
+	escape.combat.initiative = {"host":20,Party.FOE:10,"p2":2}
+	escape.combat.index = 0
+	var fled := await game.turn(escape,"host","/op guard","",-1)
+	assert(fled and Campaign.valid(fled.state) and fled.state.cleared)
+	assert(fled.state.chronicle.facts.any(func(f): return f.kind == "foe_fled"))
+	assert(not fled.state.chronicle.facts.any(func(f): return f.kind in ["combat_kill","fall_death"]))

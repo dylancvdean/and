@@ -207,6 +207,19 @@ func party():
 		card.add_child(HSeparator.new())
 		var suffix := "  ·  You" if id == actor else ("  ·  AI" if m.ai else "")
 		note(m.name+suffix,Color.from_string(m.appearance,SEA).lightened(0.35),20,card)
+		var site: String = m.get("site",snapshot.world.id)
+		var leader: String = m.get("following","")
+		note("%s · hex %d%s" % [snapshot.get("sites",{}).get(site,site),m.at,
+			" · Following " + snapshot.party[leader].name if leader in snapshot.party else ""],WHITE,15,card)
+		if not snapshot.combat and id in snapshot.get("controllable",[]):
+			var controls := HBoxContainer.new()
+			card.add_child(controls)
+			if leader:
+				action(controls,"Wait here",submit.bind("/detach " + id))
+			if id != actor and m.hp > 0:
+				if leader != actor:
+					action(controls,"Link",submit.bind("/link " + id))
+				action(controls,"Regroup",submit.bind("/regroup " + id))
 		if m.get("background",""):
 			note(m.background,GOLD,14,card)
 		if m.get("bio",""):
@@ -218,7 +231,7 @@ func party():
 				scores.append("%s %d" % [key.to_upper(),m.abilities[key]])
 			note("   ".join(scores),GOLD,14,card)
 			var condition := ", ".join(m.conditions) if m.conditions else "Healthy"
-			var spells := "   •   Spell slots %d/%d" % [m.slots,m.max_slots] if m.max_slots else ""
+			var spells := "   •   Spell slots " + Party.slot_summary(m) if m.max_slots else ""
 			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition],WHITE,14,card)
 			if m.has("skills"):
 				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15,card)
@@ -228,7 +241,7 @@ func party():
 				var spell_row := HFlowContainer.new()
 				card.add_child(spell_row)
 				var active_spells := Party.prepared(m)
-				for sp in Party.SPELLBOOK[m.role]:
+				for sp in Party.available_spells(m):
 					var btn := action(spell_row,("✓ " if sp in active_spells else "+ ") + sp.capitalize(),submit.bind("/prepare " + sp))
 					btn.tooltip_text = Party.SPELLS[sp]
 					if sp in active_spells:
@@ -237,6 +250,14 @@ func party():
 		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
 		var worn := ", ".join(m.equipment) if m.equipment else "None"
 		note("Pack   %s\nEquipped   %s" % [pack,worn],SEA,14,card)
+		var approval: Dictionary = snapshot.get("companions",{}).get(id,{})
+		if approval:
+			note("Approval  %+d" % approval.score,GOLD,14,card)
+			if approval.choices:
+				var dialogue := HFlowContainer.new()
+				card.add_child(dialogue)
+				for choice in approval.choices:
+					action(dialogue,approval.choices[choice],submit.bind("/companion %s %s" % [id,choice]))
 		if id == actor:
 			var controls := HFlowContainer.new()
 			card.add_child(controls)
