@@ -685,7 +685,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			clear_clarification(cleared,seat)
 			return {"state":cleared,"path":[]}
 		actor = pending.actor
-		if not can_direct(original,seat,actor) or pending.site != original.party[actor].site or parts.size() != 3:
+		if not can_direct(original,seat,actor) or parts.size() != 3:
 			return {}
 		if mode == "/clarify_pick":
 			if not parts[2].is_valid_int() or int(parts[2]) not in range(pending.options.size()):
@@ -698,12 +698,14 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			replying = true
 	var local := scope(original,actor)
 	var result: Dictionary
-	if replying:
+	if (replying or chosen) and pending.site != local.world.id:
+		result = clarification_reask(pending,[])
+	elif replying:
 		result = await resolve_reply(local,actor,action,target,pending)
 		if result.is_empty():
 			return {"state":original.duplicate(true),"path":[]}
 	elif chosen:
-		result = await resolve_clarification(local,actor,chosen)
+		result = await resolve_pending_option(local,actor,chosen,pending)
 	else:
 		result = await _turn(local,actor,action,target,tile)
 	if result.has("clarification"):
@@ -732,21 +734,20 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	if reference.has("remaining"):
 		if reference.remaining == options:
 			return {}
-		var legal := Rulings.clarification_actions(s,actor)
-		var remaining: Array = reference.remaining.filter(func(option): return option in legal or (option.op == "enter" and World.can_enter(s,actor,option.target)))
+		var remaining := refreshed_options(s,actor,reference.remaining)
 		if remaining.size() == 1:
 			return await resolve_clarification(s,actor,remaining[0])
 		var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
 		return {"clarification":{"question":question,"options":remaining},"request":pending.request}
 	if reference.has("chosen"):
-		return await resolve_clarification(s,actor,reference.chosen)
+		return await resolve_pending_option(s,actor,reference.chosen,pending)
 	var reply := text.to_lower().strip_edges().rstrip(".!?")
 	if reply in ["wait","ready","hold","do nothing","nothing","pass"]:
 		var legal := Rulings.clarification_actions(s,actor)
 		var op := "pass" if s.combat else "wait"
 		for option in legal:
 			if option.op == op:
-				return await resolve_clarification(s,actor,option)
+				return await resolve_pending_option(s,actor,option,pending)
 		return {}
 	var context := {"question":pending.question,"original_request":pending.request,
 		"options":options.map(func(option): return option.label)}
@@ -754,7 +755,7 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	if result.has("choice"):
 		for option in options:
 			if option.label == result.choice:
-				return await resolve_clarification(s,actor,option)
+				return await resolve_pending_option(s,actor,option,pending)
 		return {}
 	if result:
 		return result
@@ -762,9 +763,49 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 		if reply.begins_with(prefix):
 			var matches := Rulings.matching_options(s,reply.trim_prefix(prefix),options)
 			if matches.size() == 1:
-				return await resolve_clarification(s,actor,matches[0])
+				return await resolve_pending_option(s,actor,matches[0],pending)
 			break
 	return {}
+
+static func refreshed_option(s: Dictionary, actor: String, option: Dictionary, legal: Array) -> Dictionary:
+	if option.op != "enter":
+		return option if option in legal else {}
+	if World.can_enter(s,actor,option.target):
+		return option
+	var query := ""
+	if option.target.begins_with("new:"):
+		query = option.target.trim_prefix("new:")
+	elif option.target.begins_with("hatch_"):
+		var link = s.world.get("entrance_tiles",{}).get(s.world.id,{}).find_key(int(option.target.trim_prefix("hatch_")))
+		if link != null and World.can_enter(s,actor,str(link)):
+			return {"op":"enter","target":str(link),"label":"Enter " + World._name(s.world,str(link))}
+	if query:
+		var options := World.entry_options(s,query).filter(func(entry):
+			return World._name(s.world,entry.target).to_lower() == query and World.can_enter(s,actor,entry.target))
+		if options.size() == 1:
+			return options[0]
+	return {}
+
+static func refreshed_options(s: Dictionary, actor: String, options: Array) -> Array:
+	var legal := Rulings.clarification_actions(s,actor)
+	var remaining := []
+	for option in options:
+		var current := refreshed_option(s,actor,option,legal)
+		if current and current not in remaining:
+			remaining.append(current)
+	return remaining
+
+static func clarification_reask(pending: Dictionary, options: Array) -> Dictionary:
+	var question := "The situation has changed. What would you like to do now?"
+	return {"clarification":{"question":question,"options":options if options.size() >= 2 else []},"request":pending.request}
+
+func resolve_pending_option(s: Dictionary, actor: String, option: Dictionary, pending: Dictionary) -> Dictionary:
+	var current := refreshed_option(s,actor,option,Rulings.clarification_actions(s,actor))
+	if current:
+		var result := await resolve_clarification(s,actor,current)
+		if result:
+			return result
+	return clarification_reask(pending,refreshed_options(s,actor,pending.options))
 
 func resolve_clarification(s: Dictionary, actor: String, chosen: Dictionary) -> Dictionary:
 	if chosen.op == "enter":

@@ -120,7 +120,9 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(not await game.turn(replaced.state,"host",pick,"",-1))
 	var dead := loaded.duplicate(true)
 	assert(Chronicle.commit(dead,"host",{"kind":"killed","target":"keeper"},"engine"))
-	assert(not await game.turn(dead,"host",pick,"",-1))
+	var reasked := await game.turn(dead,"host",pick,"",-1)
+	assert(reasked and reasked.state.turn == dead.turn and reasked.state.clarifications.host.id != token)
+	assert(not reasked.state.clarifications.host.options.any(func(option): return option.target == "keeper"))
 	var model := Clarifier.new()
 	model.proposal = {"question":"What is your approach?","options":[
 		{"op":"kill","target":"keeper"},{"op":"aid","target":"pilot"},{"op":"wait","target":""},
