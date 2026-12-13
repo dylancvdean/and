@@ -5,6 +5,19 @@ const Residents = preload("res://game/residents.gd")
 const Stories = preload("res://game/stories.gd")
 const Store = preload("res://engine/store.gd")
 
+class InvitationModel:
+	var classified := []
+	var sentence := ""
+
+	func structured(prompt: String):
+		if "Classify the final player's intention" in prompt:
+			classified.append(prompt)
+			return {"op":"invite","sentence":sentence} if sentence else {"op":"invite"}
+		return {}
+
+	func generate(_chat, _prompt):
+		return ""
+
 func _initialize():
 	run.call_deferred()
 
@@ -25,6 +38,62 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	for line in ["Thank you for the help","I appreciate your watch"]:
 		s = (await game.turn(s,"host",line,id,-1)).state
 	assert(Campaign.snapshot(s,"host").npcs[0].invite)
+	for phrase in ["How about you join us?","Would you join us?","Want to come with us?","Recruit her","Recruit him","Recruit them",
+		"Join us. Don't worry, you can ride with us."]:
+		assert(Residents.is_invitation(phrase),phrase)
+		var result: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(result and result.state.party.size() == size + 1,phrase)
+	for phrase in ["Don't join us","How about you don’t join us?","How about you ask her to join us?",
+		"Why would you join us?","Who did you recruit?","If things go badly, will you join us?"]:
+		assert(not Residents.is_invitation(phrase),phrase)
+	for phrase in ["How about you join us if we win?","Come with us when the gate opens.",
+		"Join us unless it rains.","Would you join us once the road is clear?",
+		"Join us after the feast.","Come with us tomorrow."]:
+		assert(not Residents.is_invitation(phrase),phrase)
+		var deferred: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(deferred and deferred.state.party.size() == size,phrase)
+	for phrase in ["They fought in the last fight. With us, the inn was safe.",
+		"Will they fight? With us, the inn was safe.","You can fight! With us, the inn is safe.",
+		"They fought in the last fight; with us, the inn was safe."]:
+		assert(not Residents.is_invitation(phrase),phrase)
+		var talked: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(talked and talked.state.party.size() == size,phrase)
+	for phrase in ["Join us. Actually, don't join us.","Come with us. Actually, don't join.",
+		"Join us. Never mind.","Join us. Forget it.","Recruit her. Actually, don't recruit her."]:
+		assert(not Residents.is_invitation(phrase),phrase)
+		var withdrawn: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(withdrawn and withdrawn.state.party.size() == size,phrase)
+	assert(Residents.is_invitation("Join us. I have no map."))
+	var model := InvitationModel.new()
+	var live := Campaign.new(model)
+	for rephrased in ["Would you consider signing on as our guide?","How about you sign on as our guide?",
+		"No. How about you sign on as our guide?","How about you sign on as our guide? No."]:
+		assert(not Residents.is_invitation(rephrased))
+		var interpreted := await live.turn(s,"host",rephrased,id,-1)
+		assert(model.classified.back().ends_with("Player: " + rephrased))
+		assert(interpreted and interpreted.state.party.size() == size + 1 and Campaign.valid(interpreted.state),rephrased)
+	for phrase in ["Would you please not join us?","How about you sign on as our guide if the road clears?"]:
+		var rejected := await live.turn(s,"host",phrase,id,-1)
+		assert(model.classified.back().ends_with("Player: " + phrase) and rejected and rejected.state.party.size() == size,phrase)
+	model.sentence = "How about you sign on as our guide?"
+	var cited := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
+	assert(cited and cited.state.party.size() == size + 1)
+	var reassured := await live.turn(s,"host",model.sentence + " Don't worry, you can ride with us.","",-1)
+	assert(reassured and reassured.state.party.size() == size + 1)
+	var withdrawn_citation := await live.turn(s,"host",model.sentence + " Never mind.","",-1)
+	assert(withdrawn_citation and withdrawn_citation.state.party.size() == size)
+	model.sentence = "The roads are quiet; would you sign on as our guide?"
+	var semicolon := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
+	assert(semicolon and semicolon.state.party.size() == size + 1)
+	model.sentence = "Don't sign on as our guide."
+	var cited_negation := await live.turn(s,"host",model.sentence + " I have a map.","",-1)
+	assert(cited_negation and cited_negation.state.party.size() == size)
+	for citation in ["Sign on as our guide.","I have a","?"]:
+		model.sentence = citation
+		var uncited := "Don't sign on as our guide. I have a map."
+		var rejected_citation := await live.turn(s,"host",uncited,id,-1)
+		assert(model.classified.back().ends_with("Player: " + uncited))
+		assert(rejected_citation and rejected_citation.state.party.size() == size,citation)
 	var other: String = s.residents.keys().filter(func(r): return r != id)[0]
 	var misaddressed: Dictionary = await game.turn(s,"host","Will you join us, " + s.residents[other].name + "?",id,-1)
 	assert(misaddressed.state.party.size() == size and "not here" in misaddressed.state.journal.back())
@@ -57,5 +126,6 @@ func run():
 	var story: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(story,false,"standard"))
 	await invite_flow(game, story)
+	print("PASS offline invitations and model-classified questions preserve recruitment guards")
 	print("PASS resident invitations, rapport gate, succession, ledger fact and reload")
 	quit()
