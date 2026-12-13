@@ -62,10 +62,12 @@ static func clarification_reply(s: Dictionary, text: String, options: Array) -> 
 	for option in options:
 		if reply == option.label.to_lower() or (option.op == "wait" and reply in ["wait","do nothing"]):
 			return option
-	var action := Chronicle.clarification_reply(s,text)
-	if action:
-		var matches := options.filter(func(option):
-			return action.target == option.target and action.get("op",option.op) == option.op)
+	return clarification_target(s,reply,options)
+
+static func clarification_target(s: Dictionary, reply: String, options: Array) -> Dictionary:
+	var target := Chronicle.clarification_reference(s,reply)
+	if target:
+		var matches := options.filter(func(option): return option.op in RESIDENT_ACTIONS and option.target == target)
 		if matches.size() == 1:
 			return matches[0]
 	return {}

@@ -73,12 +73,28 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(answered and Chronicle.alive(answered,"keeper") and "Knock out Iona Reed" in answered.journal.back())
 	var replied := await game.turn(loaded,"host","/clarify_reply %s I bandage Iona Reed" % token,"",-1)
 	assert(replied and "DC " in replied.state.journal.back() and replied.state.turn == start.turn + 1 and not replied.state.has("clarifications"))
-	for answer in ["second","option 2","The second one?","knock her out"]:
+	for answer in ["second","option 2","The second one?"]:
 		var selected := await game.turn(loaded,"host","/clarify_reply %s %s" % [token,answer],"",-1)
 		assert(selected and "Knock out Iona Reed" in selected.state.journal.back() and not selected.state.has("clarifications"),answer)
+	var knockout := await game.turn(loaded,"host","/clarify_reply %s knock her out" % token,"",-1)
+	assert(knockout and "knock her out" in knockout.state.journal.back() and "DC " in knockout.state.journal.back())
 	var missing := await game.turn(start,"host","I attack","",-1)
-	var named := await game.turn(missing.state,"host","/clarify_reply %s Iona Reed" % missing.state.clarifications.host.id,"",-1)
+	var reply_prefix: String = "/clarify_reply %s " % missing.state.clarifications.host.id
+	var named := await game.turn(missing.state,"host",reply_prefix + "Iona Reed","",-1)
 	assert(named and "Attack Iona Reed" in named.state.journal.back() and "DC " in named.state.journal.back())
+	var specified := await game.turn(missing.state,"host",reply_prefix + "I mean the keeper","",-1)
+	assert(specified and "Attack Iona Reed" in specified.state.journal.back())
+	var unresolved := await game.turn(missing.state,"host",reply_prefix + "I'm not sure?","",-1)
+	assert(unresolved.state == missing.state and unresolved.state.turn == start.turn)
+	var risk_preserved := false
+	for seed in 40:
+		game.rng.seed = seed
+		var kicked := await game.turn(missing.state,"host",reply_prefix + "I kick Iona Reed","",-1)
+		assert(kicked and "I kick Iona Reed" in kicked.state.journal.back() and not kicked.state.has("clarifications"))
+		if "mishap damage" in kicked.state.journal.back() and not "Natural 1" in kicked.state.journal.back():
+			risk_preserved = true
+			break
+	assert(risk_preserved,"A kick must retain its injury risk on a noncritical failure")
 	var cancelled := await game.turn(loaded,"host","/clarify_cancel " + token,"",-1)
 	assert(cancelled.state.turn == start.turn and not cancelled.state.has("clarifications"))
 	var replaced := await game.turn(loaded,"host",cases[0][0],"",-1)

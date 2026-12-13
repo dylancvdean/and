@@ -650,6 +650,16 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			if option.label == result.choice:
 				result = await resolve_clarification(local,actor,option)
 				break
+	if not result and context:
+		var reply := action.to_lower()
+		for prefix in ["i meant to target ","i meant ","i mean ","at "]:
+			if reply.begins_with(prefix):
+				var option := Rulings.clarification_target(local,reply.trim_prefix(prefix),pending.options)
+				if option:
+					result = await resolve_clarification(local,actor,option)
+				break
+		if not result:
+			return {"state":original.duplicate(true),"path":[]}
 	if result.has("clarification"):
 		if seat not in original.claims:
 			return {}
@@ -801,6 +811,8 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			var clarification := Rulings.clarification(ambiguity,legal)
 			if clarification:
 				return {"clarification":clarification}
+		if context and op == "":
+			return {}
 		if op in ["jump","climb"]:
 			var options: Array = public.jumps.keys() if op == "jump" else public.climbs
 			var dest := Director.traversal_target(s.scene,s.at,action,options)

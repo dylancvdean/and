@@ -338,23 +338,18 @@ static func _verb_kind(word: String) -> String:
 static func _guess(s: Dictionary, action: String) -> String:
 	return str(read_action(s,action).get("target",""))
 
-static func clarification_reply(s: Dictionary, text: String) -> Dictionary:
+static func clarification_reference(s: Dictionary, text: String) -> String:
 	var words := _words(text,true)
 	while words and words[-1] in PUNCTUATION:
 		words.resize(words.size()-1)
-	if words.is_empty():
-		return {}
+	if words.is_empty() or words[0] in ["i","we"]:
+		return ""
 	var parsed := read_action(s,text)
-	if parsed.has("target"):
-		var op: String = {"killed":"kill","harmed":"harm","aided":"aid"}[parsed.kind]
-		return {"op":"knock_out" if _knock_out(_predicate(text)) else op,"target":parsed.target}
-	if words[0] == "the":
-		words = words.slice(1)
+	if parsed.has("kind") or parsed.has("blocked"):
+		return ""
 	if words and not Array(words).any(func(word): return _object_boundary(word)):
-		var reference := _read_target(s,PackedStringArray(["name"]) + words)
-		if reference.has("target"):
-			return {"target":reference.target}
-	return {}
+		return str(_read_target(s,PackedStringArray(["name"]) + words).get("target",""))
+	return ""
 
 static func clarification(s: Dictionary, action: String) -> Dictionary:
 	var parsed := read_action(s,action)

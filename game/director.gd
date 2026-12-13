@@ -85,12 +85,14 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		if op in choices and words and (words[0] == op or (words.size() > 1 and words[0] == "i" and words[1] == op)):
 			return op
 	var speaking: bool = not s.get("combat") and s.at == s.scene.keeper and s.has("residents")
-	if speaking and action.strip_edges().ends_with("?"):
+	if speaking and not clarification_context and action.strip_edges().ends_with("?"):
 		return "talk"
 	if not models:
 		if action.to_lower() in choices:
 			return action.to_lower()
 		var parsed := Chronicle.read_action(s,action)
+		if clarification_context:
+			return "attempt" if parsed.has("kind") else ""
 		if parsed.has("blocked"):
 			return "talk" if speaking else "ask"
 		if speaking:
@@ -122,17 +124,21 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		contract = "\nIf the request cannot be resolved to a single action, ask a clarifying question instead. Return {\"question\":\"...\",\"options\":[{\"op\":\"...\",\"target\":\"...\"}, ...]} with 2 to 4 distinct options from this list (copy op and target exactly). Do not state any outcome. Legal clarification actions: " + JSON.stringify(legal)
 	if clarification_context:
 		context.clarification = clarification_context
-		contract += "\nFor a reply that selects one of the pending answers, return {\"choice\":\"the exact option label\"}. Otherwise interpret it as a new request."
+		contract += "\nIf a reply refers to a pending option or fills the action's missing target, return {\"choice\":\"the exact option label\"}. An explicit new action must be interpreted as written, not mapped onto an option. If the reply still doesn't resolve the question, return {\"unresolved\":true}; do not start dialogue."
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + contract + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
 	var clarification := Rulings.clarification(proposal,legal)
 	if clarification:
 		return clarification
 	if clarification_context and proposal is Dictionary and proposal.size() == 1 and proposal.get("choice") in clarification_context.options:
-		return proposal
+		return "attempt" if Chronicle.read_action(s,action).has("target") else proposal
 	if proposal is Dictionary and proposal.has("options"):
+		if clarification_context:
+			return ""
 		return "talk" if speaking else "ask"
 	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
+		if clarification_context and proposal.op in ["talk","ask"]:
+			return ""
 		return proposal.op
 	return ""
 
