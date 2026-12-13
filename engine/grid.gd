@@ -48,6 +48,10 @@ func shortest(start: int, end: int, blocked: Array, rooms := [], cost := Callabl
 		result.push_front(end)
 	return result
 
+func allows_room_edge(a: int, b: int, rooms: Array) -> bool:
+	# XML v1 links are cardinal. Extra hex edges may not bypass a doorway.
+	return rooms.is_empty() or rooms[a] == rooms[b] or points[a].x == points[b].x or points[a].y == points[b].y
+
 # A single bounded traversal supplies all legal distances for movement
 # previews. When a destination is provided, also retain predecessors.
 func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, previous := {}, cost := Callable()) -> Dictionary:
@@ -79,8 +83,7 @@ func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, pre
 		for neighbor in edges[here]:
 			if neighbor in walls:
 				continue
-			# XML v1 links are cardinal. Extra hex edges may not bypass a doorway.
-			if rooms and rooms[here] != rooms[neighbor] and points[here].x != points[neighbor].x and points[here].y != points[neighbor].y:
+			if not allows_room_edge(here,neighbor,rooms):
 				continue
 			var weight: int = cost.call(here,neighbor) if cost.is_valid() else 1
 			var total := depth + weight
