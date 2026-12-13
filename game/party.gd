@@ -1251,7 +1251,8 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var unit: Dictionary = s.combat if foe_id == focus(s) else s.combat.other
 	var foe_stats := _foe(s, foe_id)
 	var foe_range: int = int(foe_stats.get("range", 1))
-	var foe_speed: int = int(foe_stats.get("speed", 4))
+	var full_speed: int = int(foe_stats.get("speed", 4))
+	var foe_speed := full_speed
 	if "Burning" in foe_effects(s, foe_id):
 		var burn := Rules.roll(rng, 1, 4)
 		unit.hp = maxi(0, int(unit.hp) - burn)
@@ -1275,7 +1276,13 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var blocked: Array = s.party.values().map(func(p): return int(p.at))
 	if s.combat.other:
 		blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
-	var distances := Grid.distances(s.scene,unit.at,blocked) if elevated else {}
+	var previous := {}
+	var distances := {}
+	if elevated:
+		distances = Grid.geometry(s.scene).flood(unit.at,s.scene.rocks + blocked,s.scene.get("rooms",[]),
+			-1,-1,previous,func(a,b):
+				var weight := Grid.step_cost(s.scene,a,b)
+				return weight if weight <= full_speed else -1)
 	# A reachable guard draws attention. Otherwise pursue the closest
 	# conscious adventurer, breaking ties in initiative order.
 	for target in guards + s.combat.order:
@@ -1294,7 +1301,10 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 					goal = cell
 					cost = distances[cell]
 			if goal >= 0:
-				path = Grid.path(s.scene,unit.at,goal,blocked)
+				path = [goal]
+				while goal != int(unit.at):
+					goal = previous[goal]
+					path.push_front(goal)
 		else:
 			path = Grid.path(s.scene,unit.at,tile,blocked.filter(func(cell): return cell != tile))
 			if path:

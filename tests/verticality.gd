@@ -15,6 +15,7 @@ func run():
 	await ai_fall(game)
 	await legacy_roles(game)
 	foe_routes_to_melee()
+	foe_avoids_unaffordable_climb()
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
 	assert(await game.initialize(s,true,"standard"))
 	s.version = 2
@@ -161,3 +162,19 @@ func foe_routes_to_melee() -> bool:
 	Party._wave(s,Party.FOE,rng,log)
 	assert(s.combat.at == 51 and log.size() > 1)
 	return true
+
+func foe_avoids_unaffordable_climb():
+	var s := encounter([32,33,34,35,40,43,51,48,56,57,58],{57:20,58:20,51:15,43:10,35:5},
+		[[56,57,"climb"],[43,51,"stairs"],[35,43,"stairs"],[34,35,"stairs"]])
+	s.party = {"host":s.party.host}
+	s.party.host.at = 58
+	s.combat.at = 56
+	assert(Grid.step_cost(s.scene,56,57) == 5 and Party._foe(s).speed == 4)
+	assert(Grid.melee_reach(s.scene,57,58) and Grid.melee_reach(s.scene,51,58))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
+	var log := PackedStringArray()
+	Party._wave(s,Party.FOE,rng,log)
+	assert(s.combat.at != 56)
+	Party._wave(s,Party.FOE,rng,log)
+	assert(s.combat.at == 51 and log.size() > 2)
