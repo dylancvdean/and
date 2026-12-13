@@ -102,6 +102,12 @@ func run():
 		["I stab Iona Reed once the guards return","",""],
 		["I stab Iona Reed if she can attack","",""],
 		["I stab Iona Reed if necessary","harmed","keeper"],
+		["I bandage Iona Reed and ask if she can stand","aided","keeper"],
+		["I bandage Iona Reed and quietly wonder if she can stand","aided","keeper"],
+		["I bandage Iona Reed, then I ask if she can stand","aided","keeper"],
+		["I help Iona Reed by asking if she can stand","aided","keeper"],
+		["I bandage Iona Reed and Wren Ashby if they agree","",""],
+		["I bandage Iona Reed if she agrees and ask how she feels","",""],
 		["I quickly stab Iona Reed with my sword.","harmed","keeper"],
 	]:
 		_check_action(reach,row)

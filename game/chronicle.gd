@@ -37,11 +37,14 @@ const SUBJECT_PRONOUNS = ["i","you","he","she","it","we","they","someone","anyon
 const DETERMINERS = ["a","an","the","my","your","his","her","its","our","their","this","these","those"]
 const FINITE_AUXILIARIES = ["am","is","are","was","were","be","do","does","did","have","has","had",
 	"can","could","may","might","must","shall","should","will","would","can't","won't","shan't"]
-const CLAUSE_VERBS = ["arrive","attack","come","draw","enter","fall","fight","flee","go","leave","move","open",
+const CLAUSE_VERBS = ["agree","arrive","attack","come","draw","enter","fall","fight","flee","go","leave","move","open",
 	"raise","reach","refuse","retreat","return","run","stand","stop","surrender","turn","wait"]
+const SPEECH_VERBS = ["ask","say","tell","wonder","shout","yell","reply","answer","explain"]
+const COORDINATORS = ["and","but","or","then"]
+const SUBORDINATORS = ["if","unless","when","once"]
 const OBJECT_ADVERBS = ["again","once","twice","thrice","now","first","next","immediately","quickly","slowly",
 	"carefully","quietly","loudly","deliberately","gently","forcefully","repeatedly","directly","swiftly","suddenly"]
-const OBJECT_BOUNDARIES = ["and","but","then","with","using","at","in","on","to","for","from",
+const OBJECT_BOUNDARIES = COORDINATORS + ["with","using","at","in","on","to","for","from",
 	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
 	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","if","unless","when","until","instead"]
 static var _pending := PackedStringArray()
@@ -255,8 +258,20 @@ static func intent(action: String) -> String:
 
 static func _conditional(words: PackedStringArray) -> bool:
 	for i in range(1,words.size()):
-		if words[i] in ["if","unless","when","once"] and _has_finite_clause(words,i+1):
+		var link := words[i]
+		if link in SUBORDINATORS and _has_finite_clause(words,i+1):
 			return true
+		if link not in COORDINATORS and link not in ["to","by","while"]:
+			continue
+		var next := i+1
+		while next < words.size() and _action_filler(words[next]) and words[next] not in SUBJECT_PRONOUNS:
+			next += 1
+		if next == words.size():
+			break
+		if link in COORDINATORS and (words[next] in SUBORDINATORS or _finite_verb(words[next]) or _has_finite_clause(words,next)):
+			break
+		if link in ["to","by","while"] and words[next].trim_suffix("ing") in SPEECH_VERBS:
+			break
 	return false
 
 static func _has_finite_clause(words: PackedStringArray, start: int) -> bool:
@@ -277,16 +292,19 @@ static func _has_finite_clause(words: PackedStringArray, start: int) -> bool:
 	return false
 
 static func _finite_verb(word: String) -> bool:
+	var verbs := CLAUSE_VERBS + SPEECH_VERBS
 	return word.trim_suffix("n't") in FINITE_AUXILIARIES or not _verb_kind(word).is_empty() or \
-		word in CLAUSE_VERBS or word.trim_suffix("s") in CLAUSE_VERBS or \
-		word.trim_suffix("ed") in CLAUSE_VERBS or word.trim_suffix("d") in CLAUSE_VERBS
+		word in verbs or word.trim_suffix("s") in verbs or word.trim_suffix("ed") in verbs or word.trim_suffix("d") in verbs
+
+static func _action_filler(word: String) -> bool:
+	return word in ACTION_PREFIXES or (word.length() > 3 and word.ends_with("ly"))
 
 static func _predicate(action: String) -> PackedStringArray:
 	var words := _words(action)
 	var i := 0
 	while i < words.size():
 		var word := words[i]
-		if word in ACTION_PREFIXES or (word.length() > 3 and word.ends_with("ly")):
+		if _action_filler(word):
 			i += 1
 		elif word in ["try","attempt"] and i + 1 < words.size() and words[i + 1] == "to":
 			i += 2
