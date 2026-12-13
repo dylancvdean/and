@@ -10,6 +10,7 @@ const Architect = preload("res://engine/architect.gd")
 const Models = preload("res://inference/models.gd")
 const Director = preload("res://game/director.gd")
 const Expedition = preload("res://game/expedition.gd")
+const Content = preload("res://engine/content.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -360,4 +361,46 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	var table_only := {"scene": {"name": "The Drowned Stag"}, "journal": ["Table: You light the hearth."]}
 	var appended := Expedition.apply_loom(table_only, "Sparks leap up the chimney.")
 	assert(appended and appended.state.journal.back().ends_with("\nDM: Sparks leap up the chimney."))
+	# 13. Rogue, Paladin, Firebolt (Burning), Entangle (Restrained), Radiance
+	var rp := _state(["Rogue", "Paladin", "Mage", "Healer"])
+	rp.party.p3.build = {"base": Party.STATS.Mage.array, "dice": [], "gear": "Iron brooch", "kit": "Mystic kit", "spells": ["firebolt", "shimmer"]}
+	rp.party.p4.build = {"base": Party.STATS.Healer.array, "dice": [], "gear": "Heart pendant", "kit": "Medic kit", "spells": ["entangle", "radiance"]}
+	assert(Party.outfit(rp.party.p3, rp.party.p3.build) and Party.outfit(rp.party.p4, rp.party.p4.build))
+	assert(Party.resolve(rp, "p1", "challenge", rng))
+	rp.combat.initiative = {"p1": 20, "p2": 18, "p3": 16, "p4": 14, "@foe": 2}
+	rp.combat.order = ["p1", "p2", "p3", "p4", "@foe"]
+	rp.combat.index = 0
+	rp.combat.max_hp = Party._foe_hp(rp, "@foe")
+	rp.combat.hp = rp.combat.max_hp
+	rp.combat.at = 27
+	rp.party.p1.at = 26
+	rp.party.p2.at = 35
+	rp.party.p3.at = 34
+	rp.party.p4.at = 42
+	assert("sneak" in Party.actions(rp, "p1"))
+	var sneak_log := Party.resolve(rp, "p1", "sneak", rng)
+	assert("Sneak Attack" in sneak_log)
+	if not rp.combat.is_empty():
+		assert("smite" in Party.actions(rp, "p2"))
+		var smite_log := Party.resolve(rp, "p2", "smite", rng)
+		assert("Divine Smite" in smite_log and "Blessed" in rp.party.p2.conditions)
+	if not rp.combat.is_empty():
+		assert("firebolt" in Party.actions(rp, "p3"))
+		var fb_log := Party.resolve(rp, "p3", "firebolt", rng)
+		assert("Firebolt" in fb_log)
+	if not rp.combat.is_empty():
+		assert("entangle" in Party.actions(rp, "p4") and "radiance" in Party.actions(rp, "p4"))
+		var rad_log := Party.resolve(rp, "p4", "radiance", rng)
+		assert("Radiance" in rad_log)
+	assert(Party.valid(rp))
+	# 14. Fog-of-War discovery & XML World-Pack export/validation
+	var xml_text := Content.export_xml({
+		"scene": {"name": "Aldric's Reliquary", "shape": 5, "rocks": [12, 28]},
+		"world": {"premise": "Seal the barrow.", "blueprint": bp_crypt, "exits": {"quay": 68}, "destinations": {"quay": "The Iron Menhirs"}},
+		"npcs": [{"id": "archivist", "name": "Brother Halvor", "role": "Relic-keeper", "at": 18}],
+		"props": [{"id": "site_110", "kind": "shrine", "label": "Funerary altar", "at": 110, "lit": false}]
+	})
+	var val := Content.validate_xml_string(xml_text)
+	assert(val.ok and "1 exits, 1 entities" in val.summary)
+	assert(not Content.validate_xml_string("<pack><broken></pack>").ok)
 	return true

@@ -296,17 +296,21 @@ func build_member(i: int):
 	var spells := []
 	var spell_title := label("",0,454,646,15)
 	var spell_count := Party.SPELLS.size()
-	var spell_step := int(652 / maxi(1, spell_count))
+	var cols := 4
+	var spell_step := int(652 / cols)
 	for n in spell_count:
 		var spell := Party.SPELLS.keys()[n] as String
-		var control := small(spell.capitalize(),n*spell_step,488,spell_step-6,prepare.bind(i,spell))
+		var col := n % cols
+		var row_idx := int(n / cols)
+		var control := small(spell.capitalize(), col * spell_step, 478 + row_idx * 36, spell_step - 6, prepare.bind(i, spell))
+		control.size.y = 32
 		control.tooltip_text = Party.SPELLS[spell]
 		spells.append(control)
-	var detail := label("",0,526,646,14)
+	var detail := label("",0,552,646,14)
 	detail.add_theme_color_override("font_color",GOLD)
-	label("Backstory    /    Shared with the table",0,567,646,15)
+	label("Backstory    /    Shared with the table",0,582,646,15)
 	var bio := TextEdit.new()
-	put(bio,0,600,646,78,15)
+	put(bio,0,612,646,68,15)
 	bio.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	bio.placeholder_text = "A promise, a secret ambition, a tie to another adventurer…  (240 characters)"
 	var m := {"active":active,"hero":hero,"role":role,"background":background,"coat":coat,"voice":voice,"bio":bio,

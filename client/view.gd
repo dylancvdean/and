@@ -46,6 +46,11 @@ const HELP = {
 	"smoke":"Shatter a smoke vial to become Warded and Disengaged.",
 	"oil":"Coat arms in whetstone oil (+2 attack damage until long rest).",
 	"phial":"Hurl a starlight phial for 2d4 + 2 radiant damage to all foes.",
+	"sneak":"Spend focus for a Sneak Attack (+2d6 precision damage; advantage if flanking/prone).",
+	"smite":"Spend focus for Divine Smite (2d8 + STR radiant damage and become Blessed).",
+	"firebolt":"Spend a spell slot for 2d10 fire damage and ignite the foe (Burning).",
+	"entangle":"Spend a spell slot to restrain the foe in briars (speed 0, advantage to hit).",
+	"radiance":"Spend a spell slot for 2d6 radiant damage and heal the weakest ally 1d6.",
 	"flee":"Retreat from the encounter."
 }
 const GOLD = Color("d8a95a")
@@ -124,6 +129,8 @@ var zoom_controls := HBoxContainer.new()
 var clock := 0.0
 var floaters := []
 var vfx := []
+var seen_set := {}
+var lit_set := {}
 const VERBS = {"take":"Take pearl","open":"Open gate","salvage":"Take rope","rig":"Rig winch","hear_bell":"Listen","light":"Light lamp","dim":"Dim lamp"}
 
 func place(control: Control, x, y, w, h, size := 16):
@@ -673,6 +680,12 @@ func present(data: Dictionary, notice: String):
 	party = data.get("party",{})
 	world = data.get("world",{})
 	story = data.get("story",{})
+	seen_set.clear()
+	lit_set.clear()
+	for cell in world.get("seen",[]):
+		seen_set[int(cell)] = true
+	for cell in world.get("lit",[]):
+		lit_set[int(cell)] = true
 	court = story.is_empty() and world.get("id","court") == "court"
 	if changed:
 		floaters.clear()
@@ -1051,6 +1064,14 @@ func person(p, coat, member := {}):
 			draw_arc(p+Vector2(0,-35),12,PI,TAU,18,WHITE,4)
 			draw_circle(p+Vector2(-9,-40),3,GOLD)
 			draw_circle(p+Vector2(9,-40),3,GOLD)
+		"Rogue":
+			draw_colored_polygon([p+Vector2(-12,-32),p+Vector2(0,-50),p+Vector2(12,-32)],coat.darkened(0.35))
+			draw_line(p+Vector2(-8,-28),p+Vector2(8,-28),Color("292126"),4)
+		"Paladin":
+			box(p+Vector2(-10,-43),20,6,Color("d9c7a0"))
+			draw_line(p+Vector2(-10,-43),p+Vector2(-16,-51),GOLD,2.5)
+			draw_line(p+Vector2(10,-43),p+Vector2(16,-51),GOLD,2.5)
+			box(p+Vector2(-2,-48),4,10,GOLD)
 	if member.get("equipment",[]):
 		draw_circle(p+Vector2(0,-21),4,GOLD)
 		draw_circle(p+Vector2(0,-21),2,SEA)
@@ -1080,6 +1101,17 @@ func person(p, coat, member := {}):
 			draw_circle(p+Vector2(15,-39),11,Color("ffcf7028"))
 			draw_circle(p+Vector2(15,-39),5,GOLD)
 			draw_circle(p+Vector2(15,-39),2.5,WHITE)
+		"Rogue":
+			# Twin curved daggers
+			draw_line(p+Vector2(11,-12),p+Vector2(21,-28),Color("cdd6db"),2.2)
+			draw_line(p+Vector2(-11,-12),p+Vector2(-21,-24),Color("cdd6db"),2.2)
+		"Paladin":
+			# Radiant kite shield + warhammer
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-19,-26),p+Vector2(-7,-26),p+Vector2(-8,-8),p+Vector2(-13,-2),p+Vector2(-18,-8)]),Color("d9c7a0"))
+			draw_circle(p+Vector2(-13,-16),3.2,GOLD)
+			draw_line(p+Vector2(14,-4),p+Vector2(17,-40),Color("7a5a35"),2.6)
+			box(p+Vector2(11,-45),13,7,Color("cdd6db"))
+			draw_circle(p+Vector2(17,-42),9,Color("ffdf8024"))
 		_:
 			box(p+Vector2(14,-34),2,35,Color("8c623d"))
 			draw_circle(p+Vector2(15,-34),10,Color("ffb64b26"))
@@ -1260,6 +1292,9 @@ func draw_scene():
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
 			continue
+		if not seen_set.is_empty() and i not in seen_set:
+			hex(p, Color("0d0a09"), 0.99, Color("1c1612"))
+			continue
 		var color := Color(palette[(i*17+i/7)%4])
 		hex(p+Vector2(0,12),color.darkened(0.54))
 		hex(p+Vector2(0,5),color.darkened(0.29))
@@ -1318,9 +1353,13 @@ func draw_scene():
 		if preview and i == hover:
 			hex(p,Color("ffc454") if i in in_range else WHITE,0.98)
 			hex(p,Color("225456"),0.78)
+		if not seen_set.is_empty() and i not in lit_set:
+			hex(p, Color(0.05, 0.04, 0.03, 0.44), 0.98)
 	for i in snapshot.scene.rocks:
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
+			continue
+		if not seen_set.is_empty() and i not in seen_set:
 			continue
 		if bp and not (court and snapshot.scene.has("shore")):
 			Assets.draw_furniture(self, p, bp, i)
@@ -1630,6 +1669,8 @@ func site_art(prop: Dictionary, p: Vector2):
 
 func draw_props():
 	for prop in snapshot.get("props",[]):
+		if not seen_set.is_empty() and int(prop.at) not in seen_set:
+			continue
 		var p := prop_position(prop)
 		if not MAP_RECT.grow(100).has_point(project(p)):
 			continue

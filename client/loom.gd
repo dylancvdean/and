@@ -4,6 +4,7 @@ signal requested(action: String)
 
 const Dashboard = preload("res://client/dashboard.gd")
 const Models = preload("res://inference/models.gd")
+const Content = preload("res://engine/content.gd")
 const WHITE = Dashboard.WHITE
 const GOLD = Dashboard.GOLD
 const SEA = Dashboard.SEA
@@ -16,6 +17,7 @@ var scroller := ScrollContainer.new()
 var heading := Label.new()
 var tab_loom := Button.new()
 var tab_cfg := Button.new()
+var tab_xml := Button.new()
 var status_label := Label.new()
 var draft_cfg: Dictionary = Models.DEFAULTS.duplicate()
 
@@ -44,6 +46,10 @@ func _ready():
 	Dashboard.compact(tab_cfg)
 	tab_cfg.pressed.connect(func(): switch_tab("config"))
 	bar.add_child(tab_cfg)
+	tab_xml.text = "World XML"
+	Dashboard.compact(tab_xml)
+	tab_xml.pressed.connect(func(): switch_tab("xml"))
+	bar.add_child(tab_xml)
 	var close_btn := Button.new()
 	close_btn.text = "Close  ×"
 	Dashboard.compact(close_btn)
@@ -99,14 +105,17 @@ func rebuild():
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
-	heading.text = "DM Loom" if tab == "loom" else "Base Model Coherence & Sampling"
+	heading.text = {"loom":"DM Loom","config":"Base Model Coherence & Sampling","xml":"Declarative World-Pack XML"}.get(tab,"DM Loom")
 	tab_loom.add_theme_color_override("font_color", GOLD if tab == "loom" else WHITE)
 	tab_cfg.add_theme_color_override("font_color", GOLD if tab == "config" else WHITE)
+	tab_xml.add_theme_color_override("font_color", GOLD if tab == "xml" else WHITE)
 	scroller.scroll_vertical = 0
 	if tab == "loom":
 		_build_loom()
-	else:
+	elif tab == "config":
 		_build_config()
+	else:
+		_build_xml()
 
 func _build_loom():
 	var live: bool = snapshot.get("live_models", false)
@@ -247,3 +256,40 @@ func _build_config():
 		draft_cfg = Models.DEFAULTS.duplicate()
 		rebuild()
 	)
+
+func _build_xml():
+	_note("Inspect, validate, and export the current area's declarative XML representation (blueprint, obstacles, exits, residents, and entities) for custom content packs.", SEA, 14)
+	var xml_box := TextEdit.new()
+	xml_box.custom_minimum_size = Vector2(0, 360)
+	xml_box.text = Content.export_xml(snapshot)
+	xml_box.add_theme_stylebox_override("normal", Dashboard.style(Color("120e0b"), 10, Color("6e5435")))
+	xml_box.add_theme_color_override("font_color", WHITE)
+	xml_box.add_theme_font_size_override("font_size", 13)
+	body.add_child(xml_box)
+	var feedback := _note("", GOLD, 14)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	body.add_child(row)
+	_btn(row, "Validate XML", func():
+		var res := Content.validate_xml_string(xml_box.text)
+		feedback.text = ("✓ " if res.ok else "✕ ") + res.summary
+		feedback.add_theme_color_override("font_color", SEA if res.ok else Color("ff8c7a"))
+	)
+	_btn(row, "Export Pack to user://packs/", func():
+		var res := Content.validate_xml_string(xml_box.text)
+		if not res.ok:
+			feedback.text = "✕ Fix XML before exporting: " + res.summary
+			feedback.add_theme_color_override("font_color", Color("ff8c7a"))
+			return
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://packs"))
+		var slug := str(snapshot.get("scene", {}).get("name", "area")).to_lower().replace(" ", "_").replace("'", "")
+		var path := "user://packs/" + slug + ".xml"
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file:
+			file.store_string(xml_box.text)
+			feedback.text = "✓ Exported to " + path + " (" + res.summary + ")"
+			feedback.add_theme_color_override("font_color", SEA)
+		else:
+			feedback.text = "✕ Could not write " + path
+			feedback.add_theme_color_override("font_color", Color("ff8c7a"))
+	, true)

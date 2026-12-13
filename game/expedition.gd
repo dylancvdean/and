@@ -345,6 +345,8 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 		s.party[actor].at = s.at
 		if s.get("linked", true):
 			Party.follow(s, actor, path)
+		if s.scene.has("shape"):
+			World.reveal(s)
 		var outcome := ""
 		if item.id in ["gate","pearl"] and op in ["take","open"]:
 			var result := game.resolve(s,op,rng.randi_range(1,20),null,PRESETS[s.difficulty])
@@ -384,6 +386,8 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		s.party[actor].at = s.at
 		if not s.combat and s.get("linked", true):
 			Party.follow(s, actor, move.path)
+		if s.scene.has("shape"):
+			World.reveal(s)
 		path = move.path
 		outcome = move.outcome
 		action = "Walk to tile " + str(tile)

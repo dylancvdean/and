@@ -20,6 +20,87 @@ static func _text(value, limit: int) -> bool:
 static func _number(value, minimum: int, limit: int) -> bool:
 	return typeof(value) in [TYPE_INT,TYPE_FLOAT] and value >= minimum and value < limit and int(value) == value
 
+static func _xml_escape(text: String) -> String:
+	return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+static func export_xml(snapshot: Dictionary) -> String:
+	var scene: Dictionary = snapshot.get("scene", {})
+	var world: Dictionary = snapshot.get("world", {})
+	var bp: Dictionary = world.get("blueprint", {})
+	var lines := PackedStringArray()
+	lines.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+	lines.append("<pack version=\"1\" name=\"%s\" shape=\"%d\" archetype=\"%s\" indoors=\"%s\" floor=\"%s\" lighting=\"%s\" furniture=\"%s\" layout=\"%s\" scale=\"%s\">" % [
+		_xml_escape(str(scene.get("name", "Area"))),
+		int(scene.get("shape", 0)),
+		_xml_escape(str(bp.get("archetype", "wilds"))),
+		"true" if bp.get("indoors", false) else "false",
+		_xml_escape(str(bp.get("floor", "moss"))),
+		_xml_escape(str(bp.get("lighting", "torch"))),
+		_xml_escape(str(bp.get("furniture", "boulders"))),
+		_xml_escape(str(bp.get("layout", "forks"))),
+		_xml_escape(str(bp.get("scale", "medium")))
+	])
+	var premise := str(world.get("premise", ""))
+	if premise:
+		lines.append("  <premise>%s</premise>" % _xml_escape(premise))
+	var rocks: Array = scene.get("rocks", [])
+	var rock_strs := PackedStringArray()
+	for r in rocks:
+		rock_strs.append(str(int(r)))
+	lines.append("  <obstacles tiles=\"%s\"/>" % ",".join(rock_strs))
+	lines.append("  <exits>")
+	var exits: Dictionary = world.get("exits", {})
+	var dests: Dictionary = world.get("destinations", {})
+	for key in exits:
+		lines.append("    <exit id=\"%s\" label=\"%s\" at=\"%d\"/>" % [
+			_xml_escape(str(key)), _xml_escape(str(dests.get(key, key))), int(exits[key])])
+	lines.append("  </exits>")
+	lines.append("  <residents>")
+	for npc in snapshot.get("npcs", []):
+		lines.append("    <npc id=\"%s\" name=\"%s\" role=\"%s\" at=\"%d\"/>" % [
+			_xml_escape(str(npc.get("id", ""))), _xml_escape(str(npc.get("name", ""))),
+			_xml_escape(str(npc.get("role", ""))), int(npc.get("at", 0))])
+	lines.append("  </residents>")
+	lines.append("  <entities>")
+	for prop in snapshot.get("props", []):
+		lines.append("    <entity id=\"%s\" kind=\"%s\" label=\"%s\" at=\"%d\" used=\"%s\"/>" % [
+			_xml_escape(str(prop.get("id", ""))), _xml_escape(str(prop.get("kind", "prop"))),
+			_xml_escape(str(prop.get("label", ""))), int(prop.get("at", 0)),
+			"true" if prop.get("lit", false) else "false"])
+	lines.append("  </entities>")
+	lines.append("</pack>")
+	return "\n".join(lines)
+
+static func validate_xml_string(xml_text: String) -> Dictionary:
+	var parser := XMLParser.new()
+	var err := parser.open_buffer(xml_text.to_utf8_buffer())
+	if err != OK:
+		return {"ok": false, "summary": "Could not open XML buffer."}
+	var stack := []
+	var entities := 0
+	var exits := 0
+	var root_ok := false
+	while parser.read() == OK:
+		var kind := parser.get_node_type()
+		if kind == XMLParser.NODE_ELEMENT:
+			var tag := parser.get_node_name()
+			if tag == "pack":
+				root_ok = true
+			elif tag == "entity":
+				entities += 1
+			elif tag == "exit":
+				exits += 1
+			if not parser.is_empty():
+				stack.append(tag)
+		elif kind == XMLParser.NODE_ELEMENT_END:
+			var tag := parser.get_node_name()
+			if stack.is_empty() or stack.back() != tag:
+				return {"ok": false, "summary": "Mismatched closing tag </%s>." % tag}
+			stack.pop_back()
+	if not root_ok or not stack.is_empty():
+		return {"ok": false, "summary": "Incomplete XML structure (missing <pack> or unclosed tags)."}
+	return {"ok": true, "summary": "Valid XML pack (%d exits, %d entities)." % [exits, entities]}
+
 static func load_pack(path: String) -> Dictionary:
 	var file := FileAccess.open(path,FileAccess.READ)
 	if not file or file.get_length() > 262144:

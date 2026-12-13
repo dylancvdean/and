@@ -80,6 +80,42 @@ static func _region_valid(value) -> bool:
 static func _place() -> Dictionary:
 	return {"visits":1, "explored":false, "sign":"", "private_event":""}
 
+const VISION = 5
+
+static func _lit_tiles(s: Dictionary, radius := VISION) -> Array:
+	var lit := {}
+	var bp := _place_blueprint(s, s.world.id)
+	if bp.get("archetype", "") == "tavern":
+		return range(Grid.count(s.scene))
+	var origins := []
+	if s.get("party") is Dictionary and not s.party.is_empty():
+		for m in s.party.values():
+			if m.get("hp", 1) > 0:
+				origins.append(int(m.at))
+	else:
+		origins.append(int(s.get("at", 56)))
+	for origin in origins:
+		for tile in Grid.distances(s.scene, origin, [], radius).keys():
+			lit[int(tile)] = true
+			for nb in Grid.neighbors(s.scene, int(tile)):
+				lit[int(nb)] = true
+	var out := lit.keys()
+	out.sort()
+	return out
+
+static func reveal(s: Dictionary, radius := VISION):
+	if not s.get("world") is Dictionary or not s.world.get("places") is Dictionary or s.world.id not in s.world.places:
+		return
+	var place: Dictionary = s.world.places[s.world.id]
+	var known := {}
+	for t in place.get("seen", []):
+		known[int(t)] = true
+	for t in _lit_tiles(s, radius):
+		known[int(t)] = true
+	var merged := known.keys()
+	merged.sort()
+	place.seen = merged
+
 static func initialize(s: Dictionary, models) -> void:
 	if s.has("world"):
 		return
@@ -111,6 +147,8 @@ DM:""" % s.scene.name)
 		bp = await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
 	s.world.places.court.blueprint = bp
 	Sites.populate(s.scene,s.world.places.court,bp)
+	if s.scene.has("shape"):
+		reveal(s)
 
 static func _name(world: Dictionary, id: String) -> String:
 	return world.court_name if id == "court" else world.region[id]
@@ -231,6 +269,8 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 	s.at = w.arrival
 	for member in s.party.values():
 		member.at = w.arrival
+	if s.scene.has("shape"):
+		reveal(s)
 	return text
 
 static func _found(w: Dictionary) -> int:
@@ -241,6 +281,8 @@ static func explore(s: Dictionary) -> String:
 	if not s.combat.is_empty() or w.places[w.id].explored:
 		return ""
 	w.places[w.id].explored = true
+	if s.scene.has("shape"):
+		reveal(s, 9)
 	if s.has("story"):
 		var local: Dictionary = s.story.sites[w.id]
 		return "%s You hear someone calling out. It is %s, the %s. “%s”" % [local.description,local.npc,local.role,local.goal]
@@ -277,8 +319,11 @@ static func public_view(s: Dictionary) -> Dictionary:
 	for id in exits:
 		destinations[id] = _name(w,id)
 	var bp := _place_blueprint(s, w.id)
+	var seen: Array = place.get("seen", []) if s.scene.has("shape") else []
+	var lit: Array = _lit_tiles(s) if not seen.is_empty() else []
 	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":bp.indoors,
-		"tavern":bp.archetype == "tavern", "blueprint":bp, "exits":exits, "destinations":destinations, "premise":w.region.premise,
+		"tavern":bp.archetype == "tavern", "blueprint":bp, "seen":seen, "lit":lit,
+		"exits":exits, "destinations":destinations, "premise":w.region.premise,
 		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
 		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w),
 		"phase":atmosphere(int(s.get("turn",0)))}
@@ -317,6 +362,14 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		if place.has("blueprint") and not Architect.valid(place.blueprint):
 			return false
+		if place.has("seen"):
+			var scene_ref: Dictionary = s.scene if id == w.id else place.away.scene
+			if not place.seen is Array:
+				return false
+			var lim := Grid.count(scene_ref)
+			for cell in place.seen:
+				if not Grid.cell(cell, lim):
+					return false
 		if place.visits == 1:
 			if place.get("sign") != "" or not place.private_event.is_empty():
 				return false

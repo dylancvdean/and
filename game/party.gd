@@ -8,8 +8,8 @@ const FOE = "@foe"
 const ECHO = "@echo"
 const ECHO_STATS = {"name":"Salt echo", "hp":6, "ac":10, "die":4, "dex":2, "range":1, "speed":5, "trait":"Skirmisher", "effect":""}
 const SPEED = 6
-const RANGE = {"Guardian":1, "Healer":4, "Mage":6, "Ranger":7}
-const ROLES = ["Guardian", "Mage", "Healer", "Ranger"]
+const RANGE = {"Guardian":1, "Healer":4, "Mage":6, "Ranger":7, "Rogue":1, "Paladin":1}
+const ROLES = ["Guardian", "Mage", "Healer", "Ranger", "Rogue", "Paladin"]
 const STATS = {
 	"Ranger": {"hp":12, "gain":8, "ac":14, "die":10, "weapon":8, "skill":"volley",
 		"array":[12,15,14,8,13,10], "boosts":{"dex":2, "wis":1},
@@ -22,11 +22,17 @@ const STATS = {
 		"skills":["arcana","investigation"], "saves":["int","wis"], "primary":"int"},
 	"Healer": {"hp":10, "gain":7, "ac":14, "die":8, "weapon":8, "skill":"mend",
 		"array":[12,10,14,8,15,13], "boosts":{"wis":2, "cha":1},
-		"skills":["medicine","insight"], "saves":["wis","cha"], "primary":"wis"}
+		"skills":["medicine","insight"], "saves":["wis","cha"], "primary":"wis"},
+	"Rogue": {"hp":10, "gain":7, "ac":14, "die":8, "weapon":8, "skill":"sneak",
+		"array":[10,15,12,13,14,8], "boosts":{"dex":2, "int":1},
+		"skills":["stealth","sleight of hand"], "saves":["dex","int"], "primary":"dex"},
+	"Paladin": {"hp":13, "gain":9, "ac":16, "die":10, "weapon":10, "skill":"smite",
+		"array":[15,10,14,8,12,13], "boosts":{"str":2, "cha":1},
+		"skills":["athletics","persuasion"], "saves":["wis","cha"], "primary":"str"}
 }
 const CONDITIONS = ["Poisoned", "Warded", "Prone", "Blessed", "Frightened", "Disengaged", "Stabilized", "Sharpened"]
 const COMBAT_CONDITIONS = ["Warded", "Prone", "Frightened", "Disengaged", "Stabilized"]
-const FOE_EFFECTS = ["Prone", "Chilled", "Marked"]
+const FOE_EFFECTS = ["Prone", "Chilled", "Marked", "Burning", "Restrained"]
 const PALETTE = ["5bccbf", "ed9785", "94baef", "f3cf68", "ac9af2", "afd77f"]
 const BACKGROUNDS = {
 	"Scout":"perception", "Diplomat":"persuasion", "Performer":"performance",
@@ -53,9 +59,16 @@ const SPELLS = {
 	"ward":"Halve each ally’s next hit",
 	"renew":"Heal weakest ally 2d8 + 2",
 	"bless":"Grant allies +1d4 to attacks and saves",
-	"frostbite":"CON save: 2d6 cold damage and chill foe"
+	"frostbite":"CON save: 2d6 cold damage and chill foe",
+	"firebolt":"2d10 fire damage and ignite foe (1d4/turn)",
+	"entangle":"STR save: restrain foe (speed 0, advantage to hit)",
+	"radiance":"2d6 radiant damage and heal weakest ally 1d6"
 }
-const SPELLBOOK = {"Mage":["shimmer","ward","frostbite"],"Healer":["ward","renew","bless"]}
+const SPELLBOOK = {
+	"Mage":["shimmer","ward","frostbite","firebolt"],
+	"Healer":["ward","renew","bless","entangle","radiance"],
+	"Paladin":["ward","bless","radiance"]
+}
 const ENCOUNTERS = {
 	"court": {"name":"Mist wisp", "hp":9, "ac":12, "die":4, "dex":1, "range":1, "speed":4, "trait":"Chilling", "effect":"frighten"},
 	"quay": {"name":"Brine shade", "hp":13, "ac":13, "die":6, "dex":2, "range":1, "speed":4, "trait":"Crushing", "effect":"prone"},
@@ -133,7 +146,7 @@ static func prepared(member: Dictionary) -> Array:
 		return member.build.spells
 	if member.has("spells"):
 		return member.spells
-	return {"Mage":["shimmer","frostbite"],"Healer":["ward","renew"]}.get(member.role,[])
+	return {"Mage":["shimmer","frostbite"],"Healer":["ward","renew"],"Paladin":["bless","radiance"]}.get(member.role,[])
 
 static func prepare_spell(member: Dictionary, spell: String) -> String:
 	var book: Array = SPELLBOOK.get(member.get("role",""), [])
@@ -454,6 +467,16 @@ static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 		return {"move": move_tile, "op": "frostbite", "say": "Let's chill its stride!"}
 	if "ward" in choices and hurt_ally:
 		return {"move": move_tile, "op": "ward", "say": "Weaving a ward—brace for the blow!"}
+	if "sneak" in choices and (flanking(sim, actor) or "Prone" in foe_effects(sim) or "Restrained" in foe_effects(sim)):
+		return {"move": move_tile, "op": "sneak", "say": "Found an opening—striking from the blind side!"}
+	if "smite" in choices:
+		return {"move": move_tile, "op": "smite", "say": "By oath and steel—smite them down!"}
+	if "entangle" in choices and healthy_foe and "Restrained" not in foe_effects(sim):
+		return {"move": move_tile, "op": "entangle", "say": "Pinning it down with iron-briars!"}
+	if "radiance" in choices and hurt_ally:
+		return {"move": move_tile, "op": "radiance", "say": "Radiant light—strike our foe and mend our own!"}
+	if "firebolt" in choices and "Burning" not in foe_effects(sim):
+		return {"move": move_tile, "op": "firebolt", "say": "Firebolt!"}
 	if "volley" in choices:
 		return {"move": move_tile, "op": "volley", "say": "Loose!"}
 	if "burst" in choices:
@@ -586,14 +609,14 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append("stabilize")
 		ops.append("guard")
 		var wounded: bool = s.party.values().any(func(p): return p.hp < p.max_hp)
-		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger"] or in_range)
+		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger","Rogue","Paladin"] or in_range)
 		if member.focus > 0 and usable:
 			ops.append(STATS[member.role].skill)
 		if member.role == "Ranger" and member.focus > 0 and in_range and "Marked" not in foe_effects(s):
 			ops.append("mark")
 		if member.slots > 0:
 			for spell in prepared(member):
-				if spell in ["shimmer","frostbite"] and not in_range:
+				if spell in ["shimmer","frostbite","firebolt","entangle","radiance"] and not in_range:
 					continue
 				if spell == "ward" and not s.party.values().any(func(p): return "Warded" not in p.conditions):
 					continue
@@ -735,7 +758,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			var gap := distance(s, actor)
 			var effects := foe_effects(s)
 			var flank := flanking(s, actor)
-			var adv: bool = flank or (gap == 1 and "Prone" in effects)
+			var adv: bool = flank or (gap == 1 and "Prone" in effects) or "Restrained" in effects
 			var dis: bool = "Poisoned" in member.conditions or "Frightened" in member.conditions or "Prone" in member.conditions or (gap > 1 and "Prone" in effects)
 			var bless := Rules.roll(rng, 1, 4) if "Blessed" in member.conditions else 0
 			var target_ac: int = _foe(s).ac + _adjust(s)
@@ -786,6 +809,49 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				_add_foe_effect(s, focus(s), "Chilled")
 				log.append("%s freezes %s with Frostbite for %d cold damage! Chilled (disadvantage on next attack · %s)." % [member.name, s.combat.name, damage, save.report])
 			s.combat.hp = maxi(0, s.combat.hp - damage)
+		"firebolt":
+			Character.spend_slot(member)
+			var damage := Rules.roll(rng, 2, 10)
+			s.combat.hp = maxi(0, s.combat.hp - damage)
+			_add_foe_effect(s, focus(s), "Burning")
+			log.append("%s hurls a Firebolt at %s for %d fire damage! Target is Burning (1d4/turn)." % [member.name, s.combat.name, damage])
+		"entangle":
+			Character.spend_slot(member)
+			var dc: int = 8 + Character.proficiency(member.level) + Character.modifier(member.abilities, STATS[member.role].primary)
+			var save := Rules.check(Rules.roll(rng, 1, 20), _foe(s).dex, dc)
+			if save.success:
+				log.append("%s conjures grasping roots, but %s breaks free (%s)." % [member.name, s.combat.name, save.report])
+			else:
+				_add_foe_effect(s, focus(s), "Restrained")
+				log.append("%s entangles %s in iron-briars! Restrained (speed 0, attacks gain advantage · %s)." % [member.name, s.combat.name, save.report])
+		"radiance":
+			Character.spend_slot(member)
+			var dmg := Rules.roll(rng, 2, 6)
+			s.combat.hp = maxi(0, s.combat.hp - dmg)
+			var patient_id := _weakest_id(s.party)
+			var patient: Dictionary = s.party[patient_id]
+			var healed := _heal(patient, Rules.roll(rng, 1, 6))
+			_clear_dying(s, patient_id)
+			log.append("%s calls down Guiding Radiance on %s for %d radiant damage and mends %s for %d HP." % [member.name, s.combat.name, dmg, patient.name, healed])
+		"sneak":
+			member.focus -= 1
+			var mod := Character.modifier(member.abilities, "dex")
+			var effects := foe_effects(s)
+			var adv: bool = flanking(s, actor) or "Prone" in effects or "Restrained" in effects
+			var sharp := 2 if "Sharpened" in member.conditions else 0
+			var hit := Rules.strike(rng, attack_bonus(member), _foe(s).ac + _adjust(s), 6, mod, "Poisoned" in member.conditions, adv, 0, Rules.roll(rng, 2, 6) + sharp)
+			hit.report += " · Sneak Attack (+2d6)"
+			_apply_hit(member, s.combat, hit, log)
+		"smite":
+			member.focus -= 1
+			var mod := Character.modifier(member.abilities, "str")
+			var sharp := 2 if "Sharpened" in member.conditions else 0
+			var dmg := maxi(1, Rules.roll(rng, 2, 8) + mod + sharp)
+			s.combat.hp = maxi(0, s.combat.hp - dmg)
+			member.conditions.erase("Frightened")
+			if "Blessed" not in member.conditions:
+				member.conditions.append("Blessed")
+			log.append("%s strikes %s with Divine Smite for %d radiant damage and stands Blessed!" % [member.name, s.combat.name, dmg])
 		"volley":
 			member.focus -= 1
 			var mark_bonus := Rules.roll(rng, 1, 6) if "Marked" in foe_effects(s) else 0
@@ -1066,6 +1132,17 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var foe_stats := _foe(s, foe_id)
 	var foe_range: int = int(foe_stats.get("range", 1))
 	var foe_speed: int = int(foe_stats.get("speed", 4))
+	if "Burning" in foe_effects(s, foe_id):
+		var burn := Rules.roll(rng, 1, 4)
+		unit.hp = maxi(0, int(unit.hp) - burn)
+		_clear_foe_effect(s, foe_id, "Burning")
+		log.append("%s takes %d fire damage from burning embers." % [unit.name, burn])
+		if int(unit.hp) <= 0:
+			return
+	if "Restrained" in foe_effects(s, foe_id):
+		_clear_foe_effect(s, foe_id, "Restrained")
+		foe_speed = 0
+		log.append("%s struggles free of the entangling briars (cannot move this turn)." % unit.name)
 	if "Prone" in foe_effects(s, foe_id):
 		_clear_foe_effect(s, foe_id, "Prone")
 		foe_speed = maxi(1, foe_speed - 2)
