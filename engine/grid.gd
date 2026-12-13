@@ -35,12 +35,11 @@ static func route(start: int, end: int, blocked: Array) -> Array:
 		standard = new()
 	return standard.shortest(start,end,blocked)
 
-# Breadth-first search gives equal cost to each of the six directions.
-func shortest(start: int, end: int, blocked: Array, rooms := []) -> Array:
+func shortest(start: int, end: int, blocked: Array, rooms := [], cost := Callable()) -> Array:
 	if not cell(end,points.size()):
 		return []
 	var previous := {}
-	flood(start,blocked,rooms,-1,end,previous)
+	flood(start,blocked,rooms,-1,end,previous,cost)
 	if end not in previous:
 		return []
 	var result := [end]
@@ -49,9 +48,13 @@ func shortest(start: int, end: int, blocked: Array, rooms := []) -> Array:
 		result.push_front(end)
 	return result
 
+func allows_room_edge(a: int, b: int, rooms: Array) -> bool:
+	# XML v1 links are cardinal. Extra hex edges may not bypass a doorway.
+	return rooms.is_empty() or rooms[a] == rooms[b] or points[a].x == points[b].x or points[a].y == points[b].y
+
 # A single bounded traversal supplies all legal distances for movement
 # previews. When a destination is provided, also retain predecessors.
-func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, previous := {}) -> Dictionary:
+func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, previous := {}, cost := Callable()) -> Dictionary:
 	var limit := points.size()
 	if not cell(start,limit) or (rooms and rooms.size() != limit):
 		return {}
@@ -63,25 +66,32 @@ func flood(start: int, blocked: Array, rooms := [], budget := -1, end := -1, pre
 	if start in walls or end in walls:
 		return {}
 	var steps := {start:0}
-	if end >= 0:
-		previous[start] = start
-	var queue := [start]
-	var cursor := 0
-	while cursor < queue.size():
-		var here: int = queue[cursor]
-		cursor += 1
+	previous[start] = start
+	var buckets := [[start]]
+	var depth := 0
+	while depth < buckets.size():
+		if buckets[depth].is_empty():
+			depth += 1
+			continue
+		var here: int = buckets[depth].pop_front()
+		if steps[here] != depth:
+			continue
 		if here == end:
 			break
 		if budget >= 0 and steps[here] >= budget:
 			continue
 		for neighbor in edges[here]:
-			if neighbor in steps or neighbor in walls:
+			if neighbor in walls:
 				continue
-			# XML v1 links are cardinal. Extra hex edges may not bypass a doorway.
-			if rooms and rooms[here] != rooms[neighbor] and points[here].x != points[neighbor].x and points[here].y != points[neighbor].y:
+			if not allows_room_edge(here,neighbor,rooms):
 				continue
-			if end >= 0:
-				previous[neighbor] = here
-			steps[neighbor] = steps[here] + 1
-			queue.append(neighbor)
+			var weight: int = cost.call(here,neighbor) if cost.is_valid() else 1
+			var total := depth + weight
+			if weight < 1 or (budget >= 0 and total > budget) or total >= steps.get(neighbor, 2147483647):
+				continue
+			previous[neighbor] = here
+			steps[neighbor] = total
+			while buckets.size() <= total:
+				buckets.append([])
+			buckets[total].append(neighbor)
 	return steps

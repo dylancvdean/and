@@ -1,5 +1,8 @@
 extends RefCounted
 
+const Board = preload("res://game/board.gd")
+const RELIEFS = ["flat", "plateau", "cliffs"]
+
 # Procedural Area Blueprint & Archetype Engine.
 # Converts Base-Model prose (via Instruct model or deterministic fallback) into
 # a validated, persistent architectural blueprint that drives floor materials,
@@ -94,7 +97,10 @@ const PROP_PACKS = {
 }
 
 static func valid(bp) -> bool:
-	if not bp is Dictionary or bp.size() not in [6, 8]:
+	if not bp is Dictionary or (bp.has("relief") and bp.relief not in RELIEFS):
+		return false
+	var size: int = bp.size() - int(bp.has("relief"))
+	if size not in [6,8]:
 		return false
 	var ok: bool = bp.get("archetype") in ARCHETYPES \
 		and bp.get("indoors") is bool \
@@ -104,7 +110,7 @@ static func valid(bp) -> bool:
 		and bp.get("ambient") in AMBIENTS
 	if not ok:
 		return false
-	if bp.size() == 8:
+	if size == 8:
 		return bp.get("layout") in LAYOUTS and bp.get("scale") in SCALES
 	return true
 
@@ -183,13 +189,17 @@ static func infer(place_name: String, description: String, biome := "", site_id 
 		bp.ambient = "snow"
 	elif biome == "ember" and not bp.indoors:
 		bp.ambient = "embers"
+	if bp.layout in ["terraces","passage"] and not bp.indoors:
+		bp.relief = "cliffs"
+	elif not bp.indoors:
+		bp.relief = "plateau"
 	return bp
 
 static func design(place_name: String, description: String, biome: String, site_id: String, models) -> Dictionary:
 	var fallback := infer(place_name, description, biome, site_id)
 	if not models:
 		return fallback
-	var proposal = await models.structured("""Classify this RPG location into an architectural blueprint JSON with exactly eight keys:
+	var proposal = await models.structured("""Classify this RPG location into an architectural blueprint JSON with these nine keys:
 archetype: one of %s
 indoors: boolean (true for rooms/halls/taverns/crypts/libraries/forges, false for open outdoors)
 floor: one of %s
@@ -198,12 +208,72 @@ furniture: one of %s
 ambient: one of %s
 layout: one of %s (hall=compact room, chambers=multi-room dungeon/vault, courtyard=open square/plaza, passage=winding gorge/bridge/corridor, forks/terraces/isles=sprawling wilderness)
 scale: one of %s (compact=cozy/tight, medium=moderate, sprawling=vast)
+relief: one of %s (level ground, a low raised terrace, or a cliff with stairs and a climb)
 Place: %s
 Biome: %s
-Description: %s""" % [ARCHETYPES, FLOORS, LIGHTINGS, FURNITURES, AMBIENTS, LAYOUTS, SCALES, place_name, biome, description])
+Description: %s""" % [ARCHETYPES, FLOORS, LIGHTINGS, FURNITURES, AMBIENTS, LAYOUTS, SCALES, RELIEFS, place_name, biome, description])
 	if valid(proposal):
 		return proposal
 	return fallback
+
+static func raise_terrain(scene: Dictionary, bp: Dictionary):
+	var relief: String = bp.get("relief","flat")
+	if relief == "flat" or not scene.has("shape") or scene.has("elevation"):
+		return
+	var baseline := Board.distances(scene,56)
+	var reserved := Board.perimeter_tiles(scene) + [56,scene.gate,scene.keeper,scene.relic]
+	for center in range(108,Board.count(scene)):
+		if center not in baseline or center in reserved:
+			continue
+		var plateau := [center]
+		for tile in Board.neighbors(scene,center):
+			if tile in baseline and tile not in reserved and tile >= 108:
+				plateau.append(tile)
+		if plateau.size() < 3:
+			continue
+		var levels := []
+		levels.resize(Board.count(scene))
+		levels.fill(0)
+		var edges := []
+		for tile in plateau:
+			levels[tile] = 10 if relief == "cliffs" else 5
+			for neighbor in Board.neighbors(scene,tile):
+				if neighbor not in plateau and neighbor in baseline:
+					var feature := "stairs" if edges.is_empty() else ("climb" if edges.size() == 1 else "ledge")
+					edges.append([tile,neighbor,feature])
+		if edges.size() < 3:
+			continue
+		scene.elevation = levels
+		scene.edges = edges
+		if Board.distances(scene,56).size() == baseline.size() and restore_return_routes(scene):
+			return
+		scene.erase("elevation")
+		scene.erase("edges")
+
+static func restore_return_routes(scene: Dictionary) -> bool:
+	if not scene.has("shape") or not scene.has("elevation"):
+		return true
+	var geo = Board.geometry(scene)
+	var rooms: Array = scene.get("rooms",[])
+	var outbound := Board.distances(scene,56)
+	while true:
+		var inbound: Dictionary = geo.flood(56,scene.rocks,rooms,-1,-1,{},
+			func(a,b): return Board.step_cost(scene,b,a))
+		if outbound.keys().all(func(tile): return tile in inbound):
+			return true
+		var opened := false
+		for edge in scene.get("edges",[]):
+			if edge[2] != "ledge":
+				continue
+			var low: int = edge[0] if Board.elevation(scene,edge[0]) < Board.elevation(scene,edge[1]) else edge[1]
+			var high: int = edge[1] if low == edge[0] else edge[0]
+			if low in outbound and low not in inbound and high in inbound and geo.allows_room_edge(low,high,rooms):
+				edge[2] = "climb"
+				opened = true
+				break
+		if not opened:
+			return false
+	return false
 
 static func feature_kinds(bp: Dictionary) -> Array:
 	var arch: String = bp.get("archetype", "wilds")

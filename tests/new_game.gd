@@ -119,6 +119,7 @@ func run():
 	for dest in ["quay","archive","quay","fen","quay","court"]:
 		var tile = C.World.public_view(s).exits[dest]
 		var move = await game.turn(s,"host","walk","",tile)
+		assert(move, "Walk from hex %d to the %s exit at hex %d was rejected" % [s.party.host.at,dest,tile])
 		var next = await game.turn(move.state,"host","/travel "+dest,"",-1)
 		assert(next and C.valid(next.state) and app.store.write(next.state))
 		s = app.store.read()
@@ -131,6 +132,7 @@ func run():
 		assert(member.build.kit == chosen[i].build.kit)
 		assert(member.build.gear in member.equipment)
 	var near = await game.turn(s,"host","walk","",s.scene.keeper)
+	assert(near, "Walk from hex %d to the resident at hex %d was rejected" % [s.party.host.at,s.scene.keeper])
 	var talk = await game.turn(near.state,"host","Who are you?","",-1)
 	assert(C.valid(talk.state) and s.story.sites.court.npc in talk.state.journal.back())
 	print(talk.state.journal.back())

@@ -183,6 +183,8 @@ DM:""" % s.scene.name)
 	else:
 		bp = await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
 	s.world.places.court.blueprint = bp
+	if s.has("story"):
+		Architect.raise_terrain(s.scene,bp)
 	Sites.populate(s.scene,s.world.places.court,bp)
 	if s.scene.has("shape"):
 		reveal(s)
@@ -383,6 +385,8 @@ DM:""" % [world.region.premise,title,desc,title])
 		var shape: int = Architect.shape_id(bp) if s.has("story") else 1+(int(s.scene.shape)+world.places.size()-1)%3
 		var limit: int = Architect.obstacle_count(bp) if s.has("story") else 26
 		Sites.expand(scene, shape, limit)
+		if s.has("story"):
+			Architect.raise_terrain(scene,bp)
 	return {"scene":scene, "description":desc, "blueprint":bp}
 
 static func _absence(s: Dictionary, id: String, models) -> String:
@@ -434,6 +438,11 @@ DM: """ % [s.notes,w.region.premise,motives,place.private_event,
 	return "After %d turns away, you return to %s. %s%s" % [
 		elapsed,_name(w,id),(OPEN_SIGNS if s.has("story") else SIGNS)[sign]," Each wounded, conscious traveler regains 1 HP." if healed else ""]
 
+static func scene_at(s: Dictionary, site: String) -> Dictionary:
+	if site == s.world.id:
+		return s.scene
+	return s.world.places.get(site,{}).get("away",{}).get("scene",{})
+
 static func travel(s: Dictionary, destination: String, models) -> String:
 	var w: Dictionary = s.world
 	var origin: String = w.id
@@ -465,6 +474,7 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 	s.at = w.arrival
 	for member in s.party.values():
 		member.at = w.arrival
+		member.runup = 0
 	if s.scene.has("shape"):
 		reveal(s)
 	var word := Chronicle.news(s, destination)

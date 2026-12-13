@@ -21,7 +21,7 @@ static func layout(raw) -> Dictionary:
 	var shaped: bool = raw.has("shape")
 	if raw.has("rooms") and (raw.has("shore") or shaped):
 		return {}
-	if raw.size() != 5 + int(raw.has("shore") or raw.has("rooms")) + int(shaped):
+	if raw.size() != 5 + int(raw.has("shore") or raw.has("rooms")) + int(shaped) + int(raw.has("elevation")) + int(raw.has("edges")):
 		return {}
 	if not raw.get("rocks") is Array or raw.rocks.size() > (48 if shaped else 12):
 		return {}
@@ -50,6 +50,11 @@ static func layout(raw) -> Dictionary:
 			return {}
 		scene.rocks.append(int(tile))
 		used.append(int(tile))
+	for key in ["elevation","edges"]:
+		if raw.has(key):
+			scene[key] = raw[key]
+	if not Grid.terrain_valid(scene):
+		return {}
 	var reachable := Grid.distances(scene,56)
 	for key in TARGETS:
 		if scene[key] not in reachable:
@@ -65,9 +70,9 @@ static func new_state(scene: Dictionary, intro: String) -> Dictionary:
 		"turn":0, "journal":[intro], "notes":NOTES}
 
 static func valid(s) -> bool:
-	if not s is Dictionary or (s.get("version") != 1 and s.get("version") != 2) or layout(s.get("scene")).is_empty():
+	if not s is Dictionary or s.get("version") not in [1,2,3] or layout(s.get("scene")).is_empty():
 		return false
-	if not Grid.cell(s.get("at"),Grid.count(s.scene)) or Grid.path(s.scene,56,s.at).is_empty():
+	if not Grid.occupiable(s.scene,s.get("at")):
 		return false
 	if s.scene.get("shore") == "rigged" and s.get("open") != true:
 		return false
