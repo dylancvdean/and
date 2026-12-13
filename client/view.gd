@@ -358,7 +358,7 @@ func leave():
 	else:
 		leave_requested.emit()
 
-func status(message):
+func status(message, keep_loom := false):
 	cancel_preview()
 	dragging = false
 	for button_control in zoom_controls.get_children():
@@ -374,7 +374,8 @@ func status(message):
 			control.disabled = true
 	dashboard.hide()
 	history.hide()
-	loom.hide()
+	if not keep_loom:
+		loom.hide()
 	for control in nav.get_children():
 		control.disabled = true
 	quick.disabled = true
@@ -411,7 +412,8 @@ func send(action):
 		if action == input.text:
 			input.clear()
 			input.release_focus()
-		status("Waiting for the table…")
+		var keep_loom: bool = loom.visible and (action == "/loom" or action.begins_with("/guide ") or action.begins_with("/model_config "))
+		status("Weaving branches…" if action == "/loom" else "Waiting for the table…", keep_loom)
 		command.emit(action,"" if action.begins_with("/") else selected,-1,snapshot.turn)
 
 func center_on(cell: int):
