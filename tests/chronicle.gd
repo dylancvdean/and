@@ -73,7 +73,7 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(answered and Chronicle.alive(answered,"keeper") and "Knock out Iona Reed" in answered.journal.back())
 	var replied := await game.turn(loaded,"host","/clarify_reply %s I bandage Iona Reed" % token,"",-1)
 	assert(replied and "DC " in replied.state.journal.back() and replied.state.turn == start.turn + 1 and not replied.state.has("clarifications"))
-	for answer in ["second","option 2","knock her out"]:
+	for answer in ["second","option 2","The second one?","knock her out"]:
 		var selected := await game.turn(loaded,"host","/clarify_reply %s %s" % [token,answer],"",-1)
 		assert(selected and "Knock out Iona Reed" in selected.state.journal.back() and not selected.state.has("clarifications"),answer)
 	var missing := await game.turn(start,"host","I attack","",-1)

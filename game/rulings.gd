@@ -52,7 +52,7 @@ static func clarification(proposal, legal: Array) -> Dictionary:
 	return {"question":proposal.question,"options":options} if options.size() >= 2 else {}
 
 static func clarification_reply(s: Dictionary, text: String, options: Array) -> Dictionary:
-	var reply := text.to_lower().strip_edges().rstrip(".!")
+	var reply := text.to_lower().strip_edges().rstrip(".!?").strip_edges()
 	var ordinal := reply.trim_prefix("option ").trim_prefix("the ").trim_suffix(" one")
 	var index := ["first","second","third","fourth"].find(ordinal)
 	if ordinal.is_valid_int():

@@ -642,7 +642,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			context = {"question":pending.question,"original_request":pending.request,
 				"options":pending.options.map(func(option): return option.label)}
 	var local := scope(original,actor)
-	if context and not director.models:
+	if context:
 		chosen = Rulings.clarification_reply(local,action,pending.options)
 	var result := await _turn(local,actor,action,target,tile,context) if not chosen else await resolve_clarification(local,actor,chosen)
 	if result.has("choice"):
