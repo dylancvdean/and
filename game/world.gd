@@ -316,10 +316,29 @@ static func _cellar_entrances(s: Dictionary) -> Array:
 			options.append({"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"})
 	return options
 
+static func _hatch_returns(s: Dictionary) -> Array:
+	var options := []
+	var here: String = s.world.id
+	var anchors: Dictionary = s.world.get("entrance_tiles",{})
+	for site in _dynamic_links(s.world,here):
+		var at: int = anchors.get(site,{}).get(here,-1)
+		if at < 0:
+			continue
+		for feature in s.world.places.get(site,{}).get("features",[]):
+			if feature.kind == "cellar_door" and feature.at == at:
+				options.append({"op":"enter","target":site,"label":"Enter " + _name(s.world,site)})
+				break
+	return options
+
 static func entry_options(s: Dictionary, query: String) -> Array:
-	var by_kind := query in ["trapdoor","hatch","door","doorway"]
+	if query in ["trapdoor","hatch","door","doorway"]:
+		return _cellar_entrances(s) + _hatch_returns(s)
+	if query in ["upstairs","stairs up"]:
+		var returns := _hatch_returns(s)
+		if returns or query == "stairs up":
+			return returns
 	var hatch_options := _cellar_entrances(s)
-	if by_kind or (_cellar_reference(s,query) and hatch_options):
+	if _cellar_reference(s,query) and hatch_options:
 		return hatch_options
 	if query in ["cellar door","cellar trapdoor","basement"]:
 		query = "cellar"
