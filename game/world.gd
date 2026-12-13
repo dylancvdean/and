@@ -441,7 +441,7 @@ static func _affirmed_places(response: String) -> Array[String]:
 	var supported: Array[String] = []
 	var sentences := response.replace("?","?\n").replace(".","\n").replace("!","\n").replace(";","\n").split("\n",false)
 	for sentence in sentences:
-		if sentence.strip_edges().ends_with("?") or not _mentions_place(sentence):
+		if sentence.strip_edges().ends_with("?"):
 			continue
 		var words := Chronicle._words(sentence.replace("’","'"))
 		if Array(words).any(func(word): return word in ["no","not","never","without","neither","nor","maybe","perhaps","might","could","would","imagine"] or word.ends_with("n't")):
@@ -476,7 +476,7 @@ Response: %s""" % [", ".join(existing), player_text, spoken])
 			if name and affirmed.any(func(sentence): return (" " + name + " ") in sentence):
 				spec = proposal
 	else:
-		var low := " ".join(affirmed)
+		var low := " ".join(affirmed.filter(_mentions_place))
 		if "apothecary" in low or "herbalist" in low:
 			spec = {"name":"Old Apothecary","description":"Shelves of stoppered glass phials and dried bitterthorn line the slate-floored shop.","npc":"Ysolde","role":"apothecary","goal":"Trade rare tonics for swamp roots.","foe":"Thief"}
 		elif "smith" in low or "forge" in low or "armorer" in low:

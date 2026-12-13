@@ -67,6 +67,13 @@ func run():
 	assert(not await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
 	discoverer.discovered_name = "Old Apothecary"
 	assert(await Campaign.World.discover_mentioned_place(discovery,"Try the Old Apothecary nearby.","Any shops?",discoverer))
+	var named_place := s.duplicate(true)
+	discoverer.discovered_name = "Mirelle's"
+	for response in ["There is no Mirelle's.", "If Mirelle's were open, we could go.", "Mirelle's?"]:
+		assert(not await Campaign.World.discover_mentioned_place(named_place,response,"Any shops?",discoverer),response)
+	assert(not await Campaign.World.discover_mentioned_place(named_place,"Try Evran's, two streets east.","Any shops?",discoverer))
+	var found := await Campaign.World.discover_mentioned_place(named_place,"Try Mirelle’s, two streets east.","Any shops?",discoverer)
+	assert(found and found.spec.name == "Mirelle's")
 	var serial := s.duplicate(true)
 	for i in range(Chronicle.SUCCESSORS.size() + 1):
 		var occupant: String = serial.residents.keeper.name
