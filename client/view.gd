@@ -36,6 +36,7 @@ const HELP = {
 	"jump":"Choose a landing hex. Amber requires Athletics; take two level steps first for a running jump.",
 	"climb":"Choose an adjacent climbable edge. Climbing costs extra movement.",
 	"guard":"Defend yourself this round.",
+	"pass":"End your turn without guarding.",
 	"mend":"Spend focus to heal.",
 	"burst":"Cast a burst of magic.",
 	"rally":"Spend focus to rally the party and clear fear.",

@@ -865,6 +865,7 @@ static func actions(s: Dictionary, actor: String) -> Array:
 				continue
 			ops.append(spell)
 		ops.append("flee")
+		ops.append("pass")
 	if member.hp < member.max_hp and TONIC in member.inventory:
 		ops.append("potion")
 	if member.focus < member.max_focus and DRAUGHT in member.inventory:
@@ -1145,6 +1146,8 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 		"guard":
 			s.combat.guards.append(actor)
 			log.append("%s guards against the next attack." % member.name)
+		"pass":
+			log.append("%s passes without guarding." % member.name)
 		"burst":
 			member.focus -= 1
 			var save := Rules.check(Rules.roll(rng, 1, 20), int(_foe(s).dex)+Grid.cover(s.scene,member.at,s.combat.at), 13)

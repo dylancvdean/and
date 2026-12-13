@@ -160,6 +160,25 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(not await game.turn(resumed,"p2",answer,"",-1,"p2"))
 	var from_hero := await game.turn(resumed,"host",answer,"",-1,"host")
 	assert(from_hero and from_hero.actor == "p2" and from_hero.state.journal.back().begins_with("Cora: Wait"))
+	company.party.p2.at = 56
+	Party._begin(company,game.rng,PackedStringArray())
+	company.combat.initiative.host = 20
+	company.combat.initiative.p2 = 19
+	for foe in Party.foes(company):
+		company.combat.initiative[foe.id] = 5
+	company.combat.order = Party._order(company.combat.initiative)
+	company.combat.index = 0
+	assert(Campaign.valid(company) and Party.current(company) == "host")
+	var focus := Party.focus(company)
+	model.proposal = {"question":"What will you do?","options":[{"op":"guard","target":focus},{"op":"flee","target":focus}]}
+	var combat_question := await live.turn(company,"host","I need a moment","",-1)
+	var combat_token: String = combat_question.state.clarifications.host.id
+	var guarded := await live.turn(combat_question.state,"host","/clarify_pick %s 0" % combat_token,"",-1)
+	assert("host" in guarded.state.combat.guards and Party.current(guarded.state) == "p2")
+	for response in ["Do nothing","nothing","pass","wait","hold"]:
+		var passed := await live.turn(combat_question.state,"host","/clarify_reply %s %s" % [combat_token,response],"",-1)
+		assert(passed and passed.state.turn == company.turn + 1 and not passed.state.has("clarifications"),response)
+		assert(Party.current(passed.state) == "p2" and passed.state.combat.guards.is_empty() and Campaign.valid(passed.state),response)
 	var bystander := "I stab the bandit beside Iona Reed"
 	var tried := await game.turn(start,"host",bystander,"",-1)
 	assert(tried and tried.state.turn == start.turn + 1 and bystander in tried.state.journal.back())

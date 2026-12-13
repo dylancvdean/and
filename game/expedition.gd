@@ -685,9 +685,9 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	if reference.has("chosen"):
 		return await resolve_clarification(s,actor,reference.chosen)
 	var reply := text.to_lower().strip_edges().rstrip(".!?")
-	if reply in ["wait","ready","do nothing"]:
+	if reply in ["wait","ready","hold","do nothing","nothing","pass"]:
 		var legal := Rulings.clarification_actions(s,actor)
-		var op := "guard" if s.combat else "wait"
+		var op := "pass" if s.combat else "wait"
 		for option in legal:
 			if option.op == op:
 				return await resolve_clarification(s,actor,option)
