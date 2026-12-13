@@ -1038,6 +1038,9 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 		return {}
 	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,s.residents[id].name,reply]
 	if s.has("story"):
+		var receipt := Quests.on_talk(s,s.world.id,s.party[actor]).strip_edges()
+		if receipt:
+			line += "\nTable: " + receipt
 		var discovered := await World.discover_mentioned_place(s, reply, action, director.models)
 		if discovered:
 			Residents.register_resident(s, discovered.id, discovered.spec)

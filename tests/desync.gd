@@ -36,6 +36,15 @@ class Model:
 	func generate_with(chat, prompt, _overrides):
 		return "1" if chat else generate(chat,prompt)
 
+class Recap:
+	var context_full := false
+	var receipt := ""
+
+	func structured(prompt: String) -> Dictionary:
+		if prompt.begins_with("Summarize"):
+			return {"summary":receipt} if "Table: " + receipt in prompt else {}
+		return {"grounded":true}
+
 func _initialize():
 	run.call_deferred()
 
@@ -93,6 +102,19 @@ func run():
 	var greeting := await game.turn(approached.state,"host","/talk " + caretaker,"",-1)
 	assert(greeting and greeting.state.quests == evidence_site.quests)
 	assert(not "Quest Completed" in greeting.state.journal.back())
+	var upstairs_for_reward := await game.turn(evidence_site,"host","Enter the trapdoor","",-1)
+	var crossroads := await game.turn(upstairs_for_reward.state,"host","Enter " + s.story.sites.quay.name,"",-1)
+	var recipient := Campaign.Residents.local_id(crossroads.state)
+	var at_recipient := await game.turn(crossroads.state,"host","walk","",crossroads.state.scene.keeper)
+	var reward := await game.turn(at_recipient.state,"host","/talk " + recipient,"",-1)
+	assert(reward.state.quests.gold == at_recipient.state.quests.gold + 25)
+	assert(reward.state.party.host.xp == at_recipient.state.party.host.xp + 60)
+	var recap := Recap.new()
+	recap.receipt = "[Quest Completed: Presented %s! Earned 25 gold crowns and 60 XP.]" % reward.state.quests.evidence_item
+	assert(recap.receipt not in reward.state.journal.back().get_slice("\n",1))
+	reward.state.summary_turn = reward.state.turn
+	assert(await Campaign.Memory.compact(reward.state,recap,Campaign.Memory.entries(reward.state)))
+	assert(reward.state.summary == recap.receipt and reward.state.summary_turn == reward.state.turn + 1)
 	for provider in [null,Model.new()]:
 		var tried := await Campaign.new(provider).turn(s,"host","I enter the cellar","",-1)
 		assert(tried)

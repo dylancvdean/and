@@ -542,5 +542,4 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 		shift = 0
 	scores[actor] = clampi(base+shift,-3,3)
 	person.contacts[actor] = {"ask":question,"reply":response,"topic":topic,"stage":quest.stage,"visits":world.visits}
-	var q_note := Quests.on_talk(s, s.world.id, s.party[actor]) if s.has("story") else ""
-	return response + q_note
+	return response
