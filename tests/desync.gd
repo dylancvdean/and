@@ -49,6 +49,12 @@ func run():
 	var via_name := await game.turn(s,"host",named,"",-1)
 	assert(via_name and Quests.has_evidence(via_name.state) and via_name.state.world.places.court.features.any(
 		func(f): return f.at == hatch.at and f.used))
+	var evidence_site: Dictionary = via_name.state
+	var caretaker := Campaign.Residents.local_id(evidence_site)
+	var approached := await game.turn(evidence_site,"host","walk","",evidence_site.scene.keeper)
+	var greeting := await game.turn(approached.state,"host","/talk " + caretaker,"",-1)
+	assert(greeting and greeting.state.quests == evidence_site.quests)
+	assert(not "Quest Completed" in greeting.state.journal.back())
 	for provider in [null,Model.new()]:
 		var tried := await Campaign.new(provider).turn(s,"host","I enter the cellar","",-1)
 		assert(tried)
