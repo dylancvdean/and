@@ -97,6 +97,11 @@ func run():
 		["When Iona Reed draws her sword, then I stab her","",""],
 		["I stab Iona Reed when she attacks","",""],
 		["I only stab Iona Reed once.","harmed","keeper"],
+		["I stab Iona Reed once with my sword","harmed","keeper"],
+		["I stab Iona Reed once beside the gate","harmed","keeper"],
+		["I stab Iona Reed once the guards return","",""],
+		["I stab Iona Reed if she can attack","",""],
+		["I stab Iona Reed if necessary","harmed","keeper"],
 		["I quickly stab Iona Reed with my sword.","harmed","keeper"],
 	]:
 		_check_action(reach,row)

@@ -33,11 +33,17 @@ const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","s
 const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
 const PRONOUNS = ["him","her","them"]
 const ACTION_PREFIXES = ["i","we","do","please","just","now","again","very","quite","rather","really","actually","still"]
+const SUBJECT_PRONOUNS = ["i","you","he","she","it","we","they","someone","anyone","everyone","nobody"]
+const DETERMINERS = ["a","an","the","my","your","his","her","its","our","their","this","these","those"]
+const FINITE_AUXILIARIES = ["am","is","are","was","were","be","do","does","did","have","has","had",
+	"can","could","may","might","must","shall","should","will","would","can't","won't","shan't"]
+const CLAUSE_VERBS = ["arrive","attack","come","draw","enter","fall","fight","flee","go","leave","move","open",
+	"raise","reach","refuse","retreat","return","run","stand","stop","surrender","turn","wait"]
 const OBJECT_ADVERBS = ["again","once","twice","thrice","now","first","next","immediately","quickly","slowly",
 	"carefully","quietly","loudly","deliberately","gently","forcefully","repeatedly","directly","swiftly","suddenly"]
 const OBJECT_BOUNDARIES = ["and","but","then","with","using","at","in","on","to","for","from",
 	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
-	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","unless","until","instead"]
+	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","if","unless","when","until","instead"]
 static var _pending := PackedStringArray()
 
 const DEATH = ["dead","death","died","slain","grave","corpse","body","buried","killed","murdered","late","mourn","remains","memory","ghost"]
@@ -248,12 +254,32 @@ static func intent(action: String) -> String:
 	return _verb_kind(words[0])
 
 static func _conditional(words: PackedStringArray) -> bool:
-	for i in words.size():
-		if words[i] in ["if","unless","when"]:
-			return true
-		if words[i] == "once" and Array(words.slice(i+1)).any(func(word): return word not in OBJECT_ADVERBS):
+	for i in range(1,words.size()):
+		if words[i] in ["if","unless","when","once"] and _has_finite_clause(words,i+1):
 			return true
 	return false
+
+static func _has_finite_clause(words: PackedStringArray, start: int) -> bool:
+	if start + 1 >= words.size() or words[start] in OBJECT_BOUNDARIES or words[start] in FINITE_AUXILIARIES:
+		return false
+	var pronoun_subject := words[start] in SUBJECT_PRONOUNS
+	var first_verb := start + (2 if words[start] in DETERMINERS else 1)
+	for i in range(first_verb,words.size()):
+		var word := words[i]
+		if word in OBJECT_BOUNDARIES:
+			break
+		if word in ACTION_PREFIXES or word == "not" or word.ends_with("ly"):
+			continue
+		if _finite_verb(word) or (pronoun_subject and (word.ends_with("s") or word.ends_with("ed"))):
+			return true
+		if pronoun_subject:
+			break
+	return false
+
+static func _finite_verb(word: String) -> bool:
+	return word.trim_suffix("n't") in FINITE_AUXILIARIES or not _verb_kind(word).is_empty() or \
+		word in CLAUSE_VERBS or word.trim_suffix("s") in CLAUSE_VERBS or \
+		word.trim_suffix("ed") in CLAUSE_VERBS or word.trim_suffix("d") in CLAUSE_VERBS
 
 static func _predicate(action: String) -> PackedStringArray:
 	var words := _words(action)
