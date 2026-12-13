@@ -151,21 +151,25 @@ class Pool:
         payload["max_tokens"] = tokens
         data = json.dumps(payload, allow_nan=False).encode()
         deadline = time.monotonic() + self.timeout
-        if path in self.active and self.active[path].proc.poll() is not None:
-            self.active.pop(path)
-        if path not in self.active:
-            if len(self.active) >= self.slots:
-                self.active.popitem(last=False)[1].close()
-            print("Loading", role.alias, flush=True)
-            self.active[path] = Worker(self.command, role, deadline - time.monotonic())
-        self.active.move_to_end(path)
+        worker = self.acquire(path, deadline - time.monotonic())
         try:
-            worker = self.active[path]
             check_context(worker.count_prompt(payload, deadline), tokens, role.ctx)
             return worker.request(path, data, max(1, deadline - time.monotonic()))
         except (OSError, http.client.HTTPException, RuntimeError):
             self.active.pop(path).close()
             raise
+
+    def acquire(self, path, timeout):
+        if path in self.active and self.active[path].proc.poll() is not None:
+            self.active.pop(path)
+        if path not in self.active:
+            if len(self.active) >= self.slots:
+                self.active.popitem(last=False)[1].close()
+            role = self.roles[path]
+            print("Loading", role.alias, flush=True)
+            self.active[path] = Worker(self.command, role, timeout)
+        self.active.move_to_end(path)
+        return self.active[path]
 
     def close(self):
         while self.active:
@@ -210,6 +214,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", default="llama-server")
     parser.add_argument("--slots", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--preload", action="store_true")
+    parser.add_argument("--timeout", type=int, default=150)
     parser.add_argument("--port", type=int, default=8291)
     parser.add_argument("--instruct-reasoning", choices=("off", "on", "auto"))
     for name in ("base", "instruct"):
@@ -235,10 +241,17 @@ def main():
             parser.error("Expected a positive context and auto, all or a layer count")
     with HTTPServer((HOST, args.port), Handler) as server:
         server.max_request_bytes = args.max_request_kib * 1024
-        server.pool = Pool([executable], roles, args.slots)
+        server.pool = Pool([executable], roles, args.slots, args.timeout)
         signal.signal(signal.SIGTERM, signal.default_int_handler)
+        if hasattr(signal, "SIGBREAK"):
+            signal.signal(signal.SIGBREAK, signal.default_int_handler)
         print(f"GGUF listening on http://{HOST}:{args.port}/v1", flush=True)
         try:
+            if args.preload:
+                if args.slots != len(roles):
+                    parser.error("--preload requires two workers")
+                for path in roles:
+                    server.pool.acquire(path, args.timeout)
             server.serve_forever()
         except KeyboardInterrupt:
             pass

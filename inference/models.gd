@@ -26,8 +26,14 @@ var config := DEFAULTS.duplicate()
 func _ready():
 	load_config()
 
-static func sanitize(raw) -> Dictionary:
+static func default_config() -> Dictionary:
 	var cfg := DEFAULTS.duplicate()
+	if OS.has_environment("AND_LOOM_BRANCHES"):
+		cfg.loom_branches = int(OS.get_environment("AND_LOOM_BRANCHES"))
+	return cfg
+
+static func sanitize(raw) -> Dictionary:
+	var cfg := default_config()
 	if not raw is Dictionary:
 		return cfg
 	cfg.base_temp = clampf(float(raw.get("base_temp", cfg.base_temp)), 0.0, 1.8)
@@ -38,7 +44,8 @@ static func sanitize(raw) -> Dictionary:
 	cfg.base_presence = clampf(float(raw.get("base_presence", cfg.base_presence)), 0.0, 1.5)
 	cfg.base_max_tokens = clampi(int(raw.get("base_max_tokens", cfg.base_max_tokens)), 64, 400)
 	cfg.instruct_temp = clampf(float(raw.get("instruct_temp", cfg.instruct_temp)), 0.0, 1.0)
-	cfg.loom_branches = clampi(int(raw.get("loom_branches", cfg.loom_branches)), 2, 5)
+	var branches := int(raw.get("loom_branches", cfg.loom_branches))
+	cfg.loom_branches = 0 if branches == 0 else clampi(branches, 2, 5)
 	cfg.review_guard = bool(raw.get("review_guard", cfg.review_guard))
 	return cfg
 
@@ -47,7 +54,7 @@ func load_config():
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH))
 		config = sanitize(parsed)
 	else:
-		config = DEFAULTS.duplicate()
+		config = default_config()
 
 func apply_config(raw) -> Dictionary:
 	config = sanitize(raw)

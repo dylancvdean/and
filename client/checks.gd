@@ -6,6 +6,7 @@ const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Residents = preload("res://game/residents.gd")
 const Stories = preload("res://game/stories.gd")
+const Landing = preload("res://client/landing.gd")
 var view := View.new()
 var emitted := []
 var searches := []
@@ -104,6 +105,7 @@ func large_maps(source: Dictionary):
 		view.toggle_panel("Region")
 
 func run():
+	model_tiers()
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
 	s.party = {"host":Party.create("Rowan","Guardian",false),"p2":Party.create("Ivy","Mage",true)}
 	s.combat = {}
@@ -293,3 +295,46 @@ func run():
 	await large_maps(data)
 	print("PASS client panels, actions, routes, history search, tactical movement, NPC speech, foe targeting and leave confirmation")
 	quit()
+
+func model_tiers():
+	var landing := Landing.new()
+	root.add_child(landing)
+	var rows := [
+		{"id":"small","title":"Small","base":"Gemma Base","rules":"Qwen IT","fit":"tight","download":100,"need":6*1073741824,"available":7*1073741824},
+		{"id":"big","title":"Big","base":"Gemma Base 31B","rules":"Qwen4 IT","fit":"too big","download":200,"need":12*1073741824,"available":7*1073741824},
+	]
+	var data := {"tiers":rows,"recommended":"small","active":"","stage":"idle","preference":""}
+	landing.model_response(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),JSON.stringify(data).to_utf8_buffer())
+	assert(landing.page == "models")
+	var panel = landing.model_panel
+	assert(panel.options.get_item_text(0).contains("Recommended") and panel.summary.text.contains("Warning: tight"))
+	var choices := []
+	panel.selected.connect(func(id,confirmed): choices.append([id,confirmed]))
+	panel.options.select(1)
+	panel.describe()
+	assert(panel.summary.text.contains("12.0 GiB needed / 7.0 GiB available"))
+	panel.choose()
+	assert(choices.is_empty() and panel.dialog.visible)
+	panel.dialog.confirmed.emit()
+	panel.dialog.hide()
+	assert(choices == [["big",true]])
+	data.stage = "downloading"
+	data.received = 25
+	data.total = 50
+	panel.configure(data)
+	assert(panel.apply.disabled and panel.progress.visible and panel.progress.value == 50.0)
+	data.merge({"stage":"ready","active":"small","preference":"small","loom":0},true)
+	landing.model_response(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),JSON.stringify(data).to_utf8_buffer())
+	assert(landing.live)
+	OS.set_environment("AND_MODEL_CONTROL","http://127.0.0.1:1/tiers")
+	panel.closed.emit()
+	assert(landing.page == "home")
+	for button in landing.fields.find_children("*","Button",true,false):
+		if button.text == "Local Models":
+			button.pressed.emit()
+			break
+	assert(landing.page == "models" and landing.model_panel.apply.text == "Active")
+	OS.unset_environment("AND_MODEL_CONTROL")
+	OS.unset_environment("AND_LOOM_BRANCHES")
+	landing.queue_free()
+	print("PASS model setup recommendations, warnings, confirmation, progress and Home reopening")

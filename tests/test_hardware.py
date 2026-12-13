@@ -1,0 +1,167 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from inference.hardware import GIB, GPU, Host, MODELS, RUNTIMES, TIERS, catalog
+from inference.launcher import Controller, launch_runtime
+from inference.provision import fetch, runtime
+
+
+class HardwareTest(unittest.TestCase):
+    def test_apple(self):
+        for size in (8, 16, 24, 32, 64, 128, 192):
+            with self.subTest(size=size):
+                host = Host("darwin", "arm64", size * GIB)
+                result = catalog(host)
+                self.assertEqual(result["backend"], "mlx")
+                self.assertEqual(result["recommended"], f"apple-{min(size, 128)}")
+                self.assertEqual({row["id"] for row in result["tiers"]}, {
+                    key for key in TIERS if key.startswith("apple-")})
+        rows = catalog(Host("darwin", "arm64", 8 * GIB))["tiers"]
+        self.assertEqual(next(r["fit"] for r in rows if r["id"] == "apple-128"), "too big")
+
+    def test_discrete_and_shared(self):
+        for system in ("linux", "windows"):
+            for vendor in ("nvidia", "amd", "intel"):
+                for size in (6, 8, 12, 16, 24, 32, 48, 80):
+                    with self.subTest(system=system, vendor=vendor, size=size):
+                        host = Host(system, "x64", 128 * GIB, (GPU(vendor, dedicated=size * GIB),))
+                        result = catalog(host)
+                        self.assertEqual(result["recommended"], f"gpu-{6 if size == 8 else size}")
+                        self.assertEqual(result["backend"], "cuda" if vendor == "nvidia" else "vulkan")
+            for size in (32, 64, 128):
+                gpus = (GPU("amd", shared=size * GIB * 3 // 4, name="Strix Halo"),)
+                host = Host(system, "x64", size * GIB, gpus)
+                self.assertEqual(catalog(host)["recommended"], f"uma-{size}")
+                self.assertEqual(catalog(host, "rocm")["backend"], "rocm")
+            capped = catalog(Host(system, "x64", 128 * GIB, (GPU("amd", shared=8 * GIB),)))
+            self.assertEqual(capped["recommended"], "cpu")
+            unknown = catalog(Host(system, "x64", 128 * GIB, (GPU("amd"),)))
+            self.assertEqual(unknown["recommended"], "cpu")
+
+    def test_manifest(self):
+        self.assertFalse(TIERS["cpu"][5])
+        self.assertFalse(TIERS["apple-8"][5])
+        self.assertEqual(TIERS["apple-128"][2:4], ["ink-base", "ink-it"])
+        for tier, (kind, _, base, instruct, ctx, loom, slots, layers, _) in TIERS.items():
+            with self.subTest(tier=tier):
+                self.assertEqual(slots, 2)
+                self.assertIn(loom, (0, 3))
+                self.assertGreaterEqual(ctx, 3072)
+                self.assertEqual(layers == "0", kind == "cpu")
+                for key in (base, instruct):
+                    asset = MODELS[key]
+                    self.assertRegex(asset["repo"], r"^[\w.-]+/[\w.-]+$")
+                    self.assertRegex(asset["revision"], r"^[0-9a-f]{40}$")
+                    suffix = ".safetensors" if kind == "apple" else ".gguf"
+                    self.assertTrue(any(name.endswith(suffix) for name in asset["files"]))
+                    for name, (size, sha) in asset["files"].items():
+                        self.assertNotIn("..", Path(name).parts)
+                        self.assertGreater(size, 0)
+                        self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        for os in ("linux", "windows"):
+            for backend in ("cpu", "cuda", "vulkan", "rocm"):
+                assets = RUNTIMES["assets"][f"{os}/x64/{backend}"]
+                self.assertEqual(len(assets), 2 if backend == "cuda" else 1)
+                for sha in assets.values():
+                    self.assertRegex(sha, r"^[0-9a-f]{64}$")
+
+
+class DownloadTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.file = self.root / "weights.gguf"
+        self.part = self.file.with_suffix(".gguf.partial")
+        self.contents = b"verified-weights"
+        self.sha = hashlib.sha256(self.contents).hexdigest()
+
+    def response(self, data, status, **headers):
+        response = io.BytesIO(data)
+        response.status = status
+        response.headers = headers
+        return response
+
+    @patch("inference.provision.urlopen")
+    def test_partial_then_resume_and_cache(self, request):
+        size = len(self.contents)
+        self.part.write_bytes(self.contents[:4])
+        request.return_value = self.response(self.contents[4:], 206, **{"Content-Range": f"bytes 4-{size-1}/{size}"})
+        events = []
+        fetch("https://host/weights", self.file, size, self.sha, lambda n, total: events.append((n,total)))
+        self.assertEqual(request.call_args.args[0].headers["Range"], "bytes=4-")
+        self.assertEqual(events[0], (4, size))
+        self.assertEqual(events[-1], (size, size))
+        self.assertFalse(self.part.exists())
+        self.assertEqual(self.file.read_bytes(), self.contents)
+        fetch("https://host/weights", self.file, size, self.sha)
+        self.assertEqual(request.call_count, 1)
+
+    @patch("inference.provision.urlopen")
+    def test_rejects_corrupt_files_and_handles_full_reply(self, request):
+        self.part.write_bytes(b"old")
+        request.return_value = self.response(b"x" * len(self.contents), 200)
+        with self.assertRaisesRegex(OSError, "Checksum mismatch"):
+            fetch("https://host/weights", self.file, len(self.contents), self.sha)
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.file.exists())
+        request.return_value = self.response(self.contents, 200)
+        fetch("https://host/weights", self.file, len(self.contents), self.sha)
+        self.assertEqual(self.file.read_bytes(), self.contents)
+
+    @patch("inference.provision.fetch")
+    def test_windows_runtime_installs_pinned_pair(self, download):
+        host = Host("windows", "x64", 32 * GIB)
+        source = self.root / "runtime.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("llama-server.exe", "binary")
+        download.return_value = source
+        binary, _ = runtime(self.root, host, "cuda", None, lambda *args: None)
+        self.assertTrue(binary.is_file())
+        assets = RUNTIMES["assets"]["windows/x64/cuda"]
+        self.assertEqual([call.args[3] for call in download.call_args_list], list(assets.values()))
+        self.assertEqual([call.args[0].split("/")[-1] for call in download.call_args_list], list(assets))
+        runtime(self.root, host, "cuda", None, lambda *args: None)
+        self.assertEqual(download.call_count, 2)
+
+    @patch("inference.launcher.runtime")
+    @patch("inference.launcher.model")
+    def test_both_gguf_workers_and_cpu_layers(self, model, runtime):
+        host = Host("linux", "x64", 32 * GIB)
+        model.side_effect = [Path("/models/narrate.gguf"), Path("/models/rules.gguf")]
+        runtime.return_value = (Path("/runtime/llama-server"), ())
+        argv, _ = launch_runtime(host, self.root, "cpu", "cpu", None, 8123, lambda *args: None)
+        self.assertIn("--preload", argv)
+        for flag, value in {"--slots":"2", "--base-file":"/models/narrate.gguf", "--instruct-file":"/models/rules.gguf",
+                            "--base-layers":"0", "--instruct-layers":"0", "--base-ctx":"4096"}.items():
+            self.assertEqual(argv[argv.index(flag)+1], value)
+        self.assertEqual(runtime.call_args.args[2], "cpu")
+
+    @patch("inference.launcher.launch_runtime", return_value=(["python"], {}))
+    @patch("inference.launcher.subprocess.Popen")
+    @patch("inference.launcher.urlopen")
+    def test_setup_persists_after_health_and_requires_confirmation(self, health, popen, launch):
+        host = Host("linux", "x64", 16 * GIB, (GPU("nvidia", dedicated=6 * GIB),))
+        controller = Controller(host, self.root, None, None, 8123)
+        self.addCleanup(controller.close)
+        with self.assertRaisesRegex(ValueError, "confirm"):
+            controller.select("gpu-48")
+        process = MagicMock()
+        process.poll.return_value = None
+        popen.return_value = process
+        health.return_value.__enter__.return_value = SimpleNamespace(status=204)
+        controller.select("gpu-6")
+        controller.thread.join(timeout=2)
+        self.assertEqual(controller.info()["active"], "gpu-6")
+        self.assertEqual(controller.info()["loom"], 0)
+        self.assertEqual(json.loads(controller.saved.read_text()), "gpu-6")
+        self.assertEqual(Controller(host, self.root, None, None, 8124).preference, "gpu-6")

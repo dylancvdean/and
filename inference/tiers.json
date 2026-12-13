@@ -1,0 +1,21 @@
+{
+  "apple-8-qwen": ["apple", 8, "q2-base-mlx", "q2-mlx", 4096, 0, 2, "all", "Apple 8 GB · smaller fallback"],
+  "apple-8": ["apple", 8, "ge2-mlx", "q2-mlx", 4096, 0, 2, "all", "Apple 8 GB"],
+  "apple-16": ["apple", 16, "ge4-mlx", "q4-mlx", 8192, 3, 2, "all", "Apple 16 GB"],
+  "apple-24": ["apple", 24, "g12-mlx", "q4-mlx", 8192, 3, 2, "all", "Apple 24 GB"],
+  "apple-32": ["apple", 32, "g26-mlx", "q9-mlx", 8192, 3, 2, "all", "Apple 32 GB"],
+  "apple-64": ["apple", 64, "g26-mlx", "q9-mlx", 16384, 3, 2, "all", "Apple 64 GB"],
+  "apple-128-gemma": ["apple", 128, "g31-mlx", "q4-next-mlx", 16384, 3, 2, "all", "Apple 128+ GB · Gemma + Qwen alternative"],
+  "apple-128": ["apple", 128, "ink-base", "ink-it", 16384, 3, 2, "all", "Apple 128+ GB · original Inkling"],
+  "cpu": ["cpu", 0, "ge2-gguf", "q2-gguf", 4096, 0, 2, "0", "CPU only"],
+  "uma-32": ["uma", 32, "g12-gguf", "q9-gguf", 8192, 3, 2, "all", "Shared graphics 32 GB"],
+  "uma-64": ["uma", 64, "g26-gguf", "q9-gguf", 16384, 3, 2, "all", "Shared graphics 64 GB"],
+  "uma-128": ["uma", 128, "g31-gguf", "q4-next-gguf", 16384, 3, 2, "all", "Shared graphics 128 GB"],
+  "gpu-6": ["gpu", 6, "ge2-gguf", "q2-gguf", 3072, 0, 2, "all", "Discrete 6–8 GB"],
+  "gpu-12": ["gpu", 12, "ge4-gguf", "q4-gguf", 8192, 3, 2, "all", "Discrete 12 GB"],
+  "gpu-16": ["gpu", 16, "g12-gguf", "q4-gguf", 8192, 3, 2, "all", "Discrete 16 GB"],
+  "gpu-24": ["gpu", 24, "g26-gguf", "q2-gguf", 8192, 3, 2, "all", "Discrete 24 GB"],
+  "gpu-32": ["gpu", 32, "g26-gguf", "q9-gguf", 16384, 3, 2, "all", "Discrete 32 GB"],
+  "gpu-48": ["gpu", 48, "g31-gguf", "q9-gguf", 16384, 3, 2, "all", "Discrete 48+ GB"],
+  "gpu-80": ["gpu", 80, "g31-gguf", "q4-next-gguf", 16384, 3, 2, "all", "Discrete 80+ GB · Qwen4"]
+}

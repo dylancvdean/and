@@ -223,7 +223,7 @@ func _build_config():
 	_slider_row("Presence Penalty", "base_presence", 0.0, 1.0, 0.05, "%.2f", "Encourages fresh imagery and vocabulary.")
 	_slider_row("Base Max Tokens", "base_max_tokens", 64, 400, 16, "%d tok", "Maximum length of each DM completion.")
 	_slider_row("Instruct Temperature", "instruct_temp", 0.0, 0.8, 0.02, "%.2f", "Keep low (0.0–0.15) for reliable JSON tool/blueprint extraction.")
-	_slider_row("Loom Branches", "loom_branches", 2, 5, 1, "%d", "Number of turn replays attempted when weaving in the Loom.")
+	_slider_row("Loom Branches", "loom_branches", 0, 5, 1, "%d", "Number of replays. Zero disables generation; one is saved as two.")
 	var guard_toggle := CheckButton.new()
 	guard_toggle.text = "Instruct Guardrail Review (reject base-model contradictions of rules/state)"
 	guard_toggle.button_pressed = bool(draft_cfg.review_guard)
