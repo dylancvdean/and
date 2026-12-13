@@ -6,6 +6,7 @@ const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Sites = preload("res://game/sites.gd")
 const Stories = preload("res://game/stories.gd")
+const Architect = preload("res://engine/architect.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -317,4 +318,19 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	if not pair.combat.is_empty() and pair.combat.other:
 		assert(int(pair.combat.other.hp) < hp2_before)
 	assert(Party.valid(pair))
+	# 11. Procedural Area Architect: infers & validates blueprints for any invented setting
+	var bp_tavern := Architect.infer("The Black Anvil Inn", "A smoky taproom with a roaring hearth.")
+	assert(Architect.valid(bp_tavern) and bp_tavern.archetype == "tavern" and bp_tavern.indoors and bp_tavern.furniture == "tavern_tables")
+	var bp_crypt := Architect.infer("Aldric's Reliquary", "Floodwater laps at the cracked sarcophagi.")
+	assert(Architect.valid(bp_crypt) and bp_crypt.archetype == "crypt" and bp_crypt.indoors and bp_crypt.furniture == "sarcophagi")
+	var bp_forge := Architect.infer("Hall of Bellows", "A deep dwarven furnace and iron anvil.")
+	assert(Architect.valid(bp_forge) and bp_forge.archetype == "forge" and bp_forge.indoors and bp_forge.furniture == "anvils")
+	var bp_lib := Architect.infer("Sunken Scriptorium", "Tall shelves of damp ledgers and tomes.")
+	assert(Architect.valid(bp_lib) and bp_lib.archetype == "library" and bp_lib.indoors and bp_lib.furniture == "bookshelves")
+	var bp_wild := Architect.infer("Widow's Crag", "Wind-scoured snow and jagged stone.", "frost")
+	assert(Architect.valid(bp_wild) and bp_wild.archetype == "wilds" and not bp_wild.indoors and bp_wild.floor == "snow")
+	assert(Architect.prop_name(bp_crypt, "shrine") == "Funerary altar")
+	assert(Architect.prop_name(bp_lib, "secret") == "False bookcase")
+	assert("trap" not in Architect.feature_kinds(bp_tavern))
+	assert("trap" in Architect.feature_kinds(bp_crypt))
 	return true

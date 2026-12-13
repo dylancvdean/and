@@ -109,10 +109,13 @@ func narrate(s, action, result) -> String:
 		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
 	if s.has("world"):
 		var wview := World.public_view(s)
+		var bp: Dictionary = wview.get("blueprint",{})
 		var phase := World.atmosphere(int(s.get("turn",0)))
-		var setting_kind := "Inside tavern" if wview.get("tavern",false) else ("Indoors" if wview.get("interior",false) else "Outdoors")
+		var setting_kind := "%s (%s, %s floor, %s light)" % [
+			"Indoors" if bp.get("indoors",false) else "Outdoors",
+			bp.get("archetype","wilds"), bp.get("floor","moss"), bp.get("lighting","torch")]
 		var exit_names: Array = wview.get("destinations",{}).values()
-		facts += " Setting: %s (%s). Exits lead to: %s. %s Difficulty: %s. Time: %s." % [
+		facts += " Setting: %s at %s. Exits lead to: %s. %s Difficulty: %s. Time: %s." % [
 			setting_kind, s.scene.name, ", ".join(exit_names), s.world.region.premise, s.difficulty, phase.label]
 		var prop_names := []
 		for prop in Sites.props(s).slice(0, 6):

@@ -11,6 +11,7 @@ const History = preload("res://client/history.gd")
 const Speech = preload("res://client/speech.gd")
 const Prologue = preload("res://client/prologue.gd")
 const Ambience = preload("res://client/ambience.gd")
+const Assets = preload("res://client/assets.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
 	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
@@ -1189,17 +1190,18 @@ func tavern_table(p: Vector2, seed_val: int):
 		draw_circle(p+Vector2(8,-31),3,GOLD)
 
 func draw_scene():
-	var indoors: bool = world.get("interior",false)
-	var is_tavern: bool = world.get("tavern",false)
+	var bp: Dictionary = world.get("blueprint",{})
+	var indoors: bool = bp.get("indoors", world.get("interior",false))
+	var is_tavern: bool = bp.get("archetype","") == "tavern" or world.get("tavern",false)
 	var site: String = world.get("id","court")
 	var biome: String = story.get("biome","")
-	var backdrop := Color("1a110c") if is_tavern else Color({"grove":"18211b","frost":"142434","ember":"2e1613"}.get(biome,"162122"))
-	if is_tavern:
-		# Warm candlelit tavern-floor surround & subtle hearth glow
+	var backdrop := Assets.backdrop_color(bp, biome) if bp else Color({"grove":"18211b","frost":"142434","ember":"2e1613"}.get(biome,"162122"))
+	if indoors and bp:
 		for y in 128:
-			var room := Color("0d0907").lerp(backdrop,sin(PI*y/128.0))
+			var room := Color("0b0807").lerp(backdrop,sin(PI*y/128.0))
 			box(Vector2(0,54+y*5),922,5,room)
-		draw_circle(Vector2(461,340),290,Color("d97a2b0d"))
+		var glow_tint := Color("d97a2b0d") if bp.get("lighting","") in ["hearth","torch"] else (Color("e04f2410") if bp.get("lighting","") == "ember" else Color("6e8fc40c"))
+		draw_circle(Vector2(461,340),300,glow_tint)
 	elif not indoors or story:
 		for y in 128:
 			var sea := Color("0a0b0d").lerp(backdrop,sin(PI*y/128.0))
@@ -1212,7 +1214,9 @@ func draw_scene():
 		if not story:
 			site_edges(site)
 	draw_set_transform(MAP_CENTER+pan,0,Vector2.ONE*map_scale)
-	if indoors and centers.size()==Grid.CORE:
+	if indoors and bp:
+		Assets.draw_walls(self, snapshot.scene, terrain, centers, bp, half_width, radius, clock)
+	elif indoors and centers.size()==Grid.CORE:
 		for i in 8:
 			for tile in [i,i*8]:
 				var p := map_pos(tile)
@@ -1221,17 +1225,18 @@ func draw_scene():
 					diamond(p-Vector2(0,y-4),Color("382e2d"),0.99)
 		for p in [map_pos(3),map_pos(24)]:
 			beacon(p-Vector2(0,34))
-	var palette := ["4d5d56","536259","45544e","57655b"]
-	match site:
-		"archive": palette = ["6e4f3e","684c3d","604538","755643"]
-		"quay": palette = ["695844","73624b","6c5b48","5e503f"]
-		"fen": palette = ["49593e","556343","41513b","4c5c43"]
-	match biome:
-		"grove": palette = ["4e5e41","576545","475741","5d6b48"]
-		"frost": palette = ["4a6476","536e80","5e7989","435b6d"]
-		"ember": palette = ["613c33","6b4439","58352e","734b3d"]
-	if is_tavern:
-		palette = ["5c402c","664731","523827","6c4c34"]
+	var palette: Array = Assets.floor_palette(bp) if bp else ["4d5d56","536259","45544e","57655b"]
+	if not bp:
+		match site:
+			"archive": palette = ["6e4f3e","684c3d","604538","755643"]
+			"quay": palette = ["695844","73624b","6c5b48","5e503f"]
+			"fen": palette = ["49593e","556343","41513b","4c5c43"]
+		match biome:
+			"grove": palette = ["4e5e41","576545","475741","5d6b48"]
+			"frost": palette = ["4a6476","536e80","5e7989","435b6d"]
+			"ember": palette = ["613c33","6b4439","58352e","734b3d"]
+		if is_tavern:
+			palette = ["5c402c","664731","523827","6c4c34"]
 	for i in terrain:
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
@@ -1258,7 +1263,9 @@ func draw_scene():
 		for k in 5:
 			var speck := p+Vector2(((i+11)*37+k*17)%43-21,((i+3)*11+k*23)%19-9)
 			box(speck,3+i%4,2,color.darkened(0.08))
-		if is_tavern:
+		if bp and not (court and snapshot.scene.has("shore")):
+			Assets.draw_floor_detail(self, p, color, bp, i)
+		elif is_tavern:
 			for shift in [-1,1]:
 				var offset := Vector2(12*shift,6*shift)
 				draw_line(p+offset+Vector2(-22,11),p+offset+Vector2(22,-11),color.darkened(0.28),1.6)
@@ -1296,7 +1303,9 @@ func draw_scene():
 		var p := map_pos(i)
 		if not MAP_RECT.grow(95).has_point(project(p)):
 			continue
-		if is_tavern:
+		if bp and not (court and snapshot.scene.has("shore")):
+			Assets.draw_furniture(self, p, bp, i)
+		elif is_tavern:
 			tavern_table(p,i)
 		elif biome in ["ember","frost"]:
 			hex(p,backdrop,0.95)
@@ -1659,12 +1668,18 @@ func draw_crossings():
 				landmark(p,key)
 				marker(cell,p,LABELS[key],GOLD,63 if key=="gate" else 49)
 	else:
+		var bp: Dictionary = world.get("blueprint",{})
+		var indoors: bool = bp.get("indoors", world.get("interior",false))
 		for id in world.exits:
 			var p := map_pos(world.exits[id])
-			diamond(p,SEA,0.85)
-			diamond(p,INK,0.72)
-			beacon(p-Vector2(0,8))
-			marker(world.exits[id],p,world.destinations[id],SEA,76)
+			if indoors:
+				Assets.draw_doorway(self, p, bp)
+				marker(world.exits[id],p,world.destinations[id],GOLD,68)
+			else:
+				diamond(p,SEA,0.85)
+				diamond(p,INK,0.72)
+				beacon(p-Vector2(0,8))
+				marker(world.exits[id],p,world.destinations[id],SEA,76)
 
 func draw_people():
 	for npc in snapshot.get("npcs",[]):
@@ -1854,28 +1869,31 @@ func draw_hud():
 		label(Vector2(14,682),goal,14,GOLD)
 
 func draw_atmosphere():
+	var bp: Dictionary = world.get("blueprint",{})
+	var amb: String = bp.get("ambient","")
 	var biome: String = story.get("biome","")
-	var is_tavern: bool = world.get("tavern",false)
-	var indoors: bool = world.get("interior",false) and not story
+	var falling := amb == "snow" or (amb == "" and biome == "frost")
 	var mote_color := Color("ffd98a")
-	if is_tavern:
-		mote_color = Color("ffb85c")
-	elif biome == "frost":
-		mote_color = Color("dff4ff")
-	elif biome == "ember":
-		mote_color = Color("ff934f")
-	elif indoors:
-		mote_color = Color("e8cf96")
-	elif world.get("id","") == "fen":
-		mote_color = Color("9af2d6")
+	match amb:
+		"sparks": mote_color = Color("ffb85c")
+		"dust": mote_color = Color("e2cca0")
+		"mist": mote_color = Color("9ab8b3")
+		"embers": mote_color = Color("ff8642")
+		"snow": mote_color = Color("dff4ff")
+		"fireflies": mote_color = Color("d8e882")
+		_:
+			if biome == "frost":
+				mote_color = Color("dff4ff")
+			elif biome == "ember":
+				mote_color = Color("ff934f")
 	for i in 26:
 		var seed_f := float(i) * 1.73
-		var speed := 14.0 if biome == "frost" else (18.0 if biome == "ember" else 8.0)
-		var x := fmod(35.0 + float((i * 193) % 850) + sin(clock * 0.7 + seed_f) * 22.0 + (clock * 9.0 if biome == "frost" else 0.0), 895.0)
-		var y_raw := float((i * 89) % 560) + (clock * speed if biome == "frost" else -clock * speed)
+		var speed := 14.0 if falling else (18.0 if amb == "embers" else 8.0)
+		var x := fmod(35.0 + float((i * 193) % 850) + sin(clock * 0.7 + seed_f) * 22.0 + (clock * 9.0 if falling else 0.0), 895.0)
+		var y_raw := float((i * 89) % 560) + (clock * speed if falling else -clock * speed)
 		var y := 66.0 + fposmod(y_raw, 575.0)
 		var pulse := 0.35 + 0.45 * absf(sin(clock * 1.4 + seed_f))
-		var r := 2.4 if biome == "frost" else (2.0 if i % 3 == 0 else 1.4)
+		var r := 2.4 if falling else (2.0 if i % 3 == 0 else 1.4)
 		draw_circle(Vector2(x, y), r * 2.4, Color(mote_color, pulse * 0.14))
 		draw_circle(Vector2(x, y), r, Color(mote_color, pulse * 0.68))
 

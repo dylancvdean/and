@@ -4,6 +4,7 @@ const Grid = preload("res://game/board.gd")
 const Party = preload("res://game/party.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
+const Architect = preload("res://engine/architect.gd")
 
 const KINDS = {
 	"cache":["Ironbound strongbox","search","A battered supply chest banded in rusted iron sits half-buried in the earth."],
@@ -115,18 +116,18 @@ static func expand(scene: Dictionary, shape: int):
 			scene.rocks.append(tile)
 			reachable = after
 
-static func populate(scene:Dictionary,place:Dictionary,is_tavern := false):
+static func populate(scene:Dictionary,place:Dictionary,bp = {}):
 	if not scene.has("shape") or place.has("features"):
 		return
 	var available := Grid.distances(scene,56)
 	var tiles := available.keys().filter(func(t): return t >= 108 and t not in [scene.gate,scene.keeper,scene.relic])
 	tiles.shuffle()
 	var kinds: Array
-	if is_tavern:
-		# Indoor tavern/inn features only—no outdoor snares.
-		kinds = ["fire","ruin","spring","banner","locked","secret","fallen","cache","tent","shrine","tree","crystal","cache","secret","fallen","ruin"]
+	if bp is Dictionary and not bp.is_empty():
+		kinds = Architect.feature_kinds(bp)
+	elif bp is bool and bp:
+		kinds = Architect.feature_kinds({"archetype":"tavern"})
 	else:
-		# Every expanded outdoor map contains all 13 feature archetypes plus 3 extra exploration/shard hooks.
 		kinds = KINDS.keys() + ["crystal","cache","trap"]
 	kinds.shuffle()
 	var chosen := []
@@ -172,11 +173,22 @@ static func balance(s:Dictionary) -> int:
 static func _is_tavern(s: Dictionary) -> bool:
 	return s.has("story") and s.get("world") is Dictionary and s.world.get("id","") == "court"
 
-static func _label(s: Dictionary, kind: String, used: bool) -> String:
+static func _blueprint(s: Dictionary) -> Dictionary:
+	if s.get("world") is Dictionary and s.world.get("places") is Dictionary and s.world.id in s.world.places:
+		var bp = s.world.places[s.world.id].get("blueprint", {})
+		if bp is Dictionary and not bp.is_empty():
+			return bp
 	if _is_tavern(s):
-		return TAVERN_DONE[kind] if used else TAVERN_NAMES[kind]
+		return Architect.DEFAULTS.tavern
+	return {}
+
+static func _label(s: Dictionary, kind: String, used: bool) -> String:
+	var bp := _blueprint(s)
 	if used:
-		return DONE[kind]
+		return TAVERN_DONE[kind] if bp.get("archetype","") == "tavern" else DONE[kind]
+	var arch_label := Architect.prop_name(bp, kind)
+	if arch_label:
+		return arch_label
 	var biome: String = s.story.get("biome","") if s.get("story") is Dictionary else ""
 	var custom: Dictionary = BIOME_NAMES.get(biome, {})
 	return custom.get(kind, KINDS[kind][0])

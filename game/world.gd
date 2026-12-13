@@ -4,6 +4,7 @@ const Reach = preload("res://game/reach.gd")
 const Grid = preload("res://game/board.gd")
 const Stories = preload("res://game/stories.gd")
 const Sites = preload("res://game/sites.gd")
+const Architect = preload("res://engine/architect.gd")
 const OPEN_SIGNS = {"shelter":"A traveler has left fresh supplies under a shelter.","lanterns":"Lights mark a newly cleared trail.","silence":"The air is still. The usual sounds have fallen silent."}
 const REGION = {
 	"premise":"Two guilds dispute the last safe channel through Lantern Reach. Find four scraps of a survey to chart it before the tide turns.",
@@ -82,7 +83,11 @@ DM:""" % s.scene.name)
 		"region":region, "places":{"court":_place()}, "court_name":s.scene.name}
 	if s.has("story"):
 		s.world.sandbox = true
-	Sites.populate(s.scene,s.world.places.court,s.has("story"))
+	var biome: String = s.story.get("biome","") if s.has("story") else ""
+	var desc: String = s.story.sites.court.description if s.has("story") else SITES.court
+	var bp := await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
+	s.world.places.court.blueprint = bp
+	Sites.populate(s.scene,s.world.places.court,bp)
 
 static func _name(world: Dictionary, id: String) -> String:
 	return world.court_name if id == "court" else world.region[id]
@@ -185,7 +190,10 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 		next = {"scene":generated.scene, "open":true, "inventory":[], "cleared":false}
 		text = "%s. %s" % [next.scene.name,generated.description]
 		w.places[destination] = _place()
-		Sites.populate(next.scene,w.places[destination])
+		var biome: String = s.story.get("biome","") if s.has("story") else ""
+		var bp := await Architect.design(next.scene.name, generated.description, biome, destination, models if s.has("story") else null)
+		w.places[destination].blueprint = bp
+		Sites.populate(next.scene,w.places[destination],bp)
 	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,
 		"cleared":s.cleared, "turn":s.turn}
 	w.id = destination
@@ -226,6 +234,15 @@ const PHASES = [
 static func atmosphere(turn: int) -> Dictionary:
 	return PHASES[(int(turn / 8) % PHASES.size() + PHASES.size()) % PHASES.size()]
 
+static func _place_blueprint(s: Dictionary, id: String) -> Dictionary:
+	var place: Dictionary = s.world.places[id]
+	if place.has("blueprint") and Architect.valid(place.blueprint):
+		return place.blueprint
+	var biome: String = s.story.get("biome","") if s.has("story") else ""
+	var desc: String = s.story.sites[id].description if s.has("story") and id in s.story.sites else SITES.get(id, "")
+	var place_name: String = s.scene.name if id == s.world.id else _name(s.world, id)
+	return Architect.infer(place_name, desc, biome, id)
+
 static func public_view(s: Dictionary) -> Dictionary:
 	var w: Dictionary = s.world
 	var place: Dictionary = w.places[w.id]
@@ -233,9 +250,9 @@ static func public_view(s: Dictionary) -> Dictionary:
 	var destinations := {}
 	for id in exits:
 		destinations[id] = _name(w,id)
-	var is_tavern: bool = s.has("story") and w.id == "court"
-	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":w.id == "archive" or is_tavern,
-		"tavern":is_tavern, "exits":exits, "destinations":destinations, "premise":w.region.premise,
+	var bp := _place_blueprint(s, w.id)
+	return {"id":w.id, "arrival":int(w.arrival), "name":s.scene.name, "interior":bp.indoors,
+		"tavern":bp.archetype == "tavern", "blueprint":bp, "exits":exits, "destinations":destinations, "premise":w.region.premise,
 		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
 		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w),
 		"phase":atmosphere(int(s.get("turn",0)))}
@@ -271,6 +288,8 @@ static func valid(s: Dictionary) -> bool:
 		if id not in SITES or not place is Dictionary or not _count(place.get("visits")) or place.visits == 0:
 			return false
 		if not place.get("explored") is bool or not place.get("private_event") is String or place.private_event.length() > 1200:
+			return false
+		if place.has("blueprint") and not Architect.valid(place.blueprint):
 			return false
 		if place.visits == 1:
 			if place.get("sign") != "" or not place.private_event.is_empty():
