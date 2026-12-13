@@ -5,6 +5,7 @@ const Character = preload("res://rules/fifth_character.gd")
 const Party = preload("res://game/party.gd")
 const World = preload("res://game/world.gd")
 const Sites = preload("res://game/sites.gd")
+const Stories = preload("res://game/stories.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -241,4 +242,10 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	var ruin_res := Sites.resolve(ls, {"at": 111}, "decipher", "p2", rng)
 	assert("Arcana" in ruin_res)
 	assert(Party.valid(ls))
+	# 5. Traditional D&D tavern opening introduces the actual party members
+	var tpl: Dictionary = Stories.TEMPLATES[0]
+	var story := {"title": tpl.title, "premise": tpl.premise, "biome": tpl.biome,
+		"sites": {"court": {"name": "Weeping Ford", "description": "Rain falls on the ford."}}}
+	var opening := Stories.tavern_opening(story, ls.party)
+	assert("The Drowned Stag" in opening and "Hero1" in opening and "Hero2" in opening)
 	return true

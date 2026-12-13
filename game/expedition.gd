@@ -31,7 +31,7 @@ func begin_story(seed:Dictionary) -> Dictionary:
 	var scene := Reach.layout(Reach.SAMPLE)
 	scene.name = start.name
 	Sites.expand(scene,randi_range(1,3))
-	var s := Reach.new_state(scene,story.premise + "\n\n" + start.name + " · " + start.description)
+	var s := Reach.new_state(scene,Stories.tavern_opening(story,{}))
 	s.story = story
 	s.open = true
 	s.guide = "D&D 5e. " + story.title + ". " + story.premise + " Respect player choices. Follow consequences without imposing a quest or an ending."
@@ -54,6 +54,10 @@ static func form_party(s:Dictionary,group) -> bool:
 		if m.has("build") and not Party.outfit(s.party[id],m.build):
 			return false
 		s.customized.append(id)
+	if s.has("story") and s.turn == 0 and not s.journal.is_empty():
+		var opening := Stories.tavern_opening(s.story, s.party)
+		if Reach.text_ok(opening, 3000):
+			s.journal[0] = opening
 	return true
 
 static func authored(path: String) -> Dictionary:
@@ -185,7 +189,8 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.props.append_array(Objects.shoreline(s.scene))
 	data.props.append_array(Sites.props(s))
 	if s.has("story"):
-		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome}
+		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome,
+			"tavern":Stories.TAVERNS.get(s.story.biome,Stories.TAVERNS.grove).name}
 	data.interactions = Objects.available(s)
 	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	data.shared = []

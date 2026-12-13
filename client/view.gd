@@ -9,6 +9,8 @@ const Grid = preload("res://game/board.gd")
 const Dashboard = preload("res://client/dashboard.gd")
 const History = preload("res://client/history.gd")
 const Speech = preload("res://client/speech.gd")
+const Prologue = preload("res://client/prologue.gd")
+const Ambience = preload("res://client/ambience.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
 	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
@@ -62,6 +64,10 @@ var speak := Button.new()
 var waiting := true
 var actor := "host"
 var audio := Speech.new()
+var ambience := Ambience.new()
+var prologue := Prologue.new()
+var prologue_seen := false
+var sound_btn: Button
 var dashboard := Dashboard.new()
 var history := History.new()
 const Glyph = preload("res://client/glyph.gd")
@@ -197,6 +203,7 @@ func toggle_panel(page: String):
 	if dashboard.visible and dashboard.page == page:
 		dashboard.hide()
 	elif not party.is_empty() and actor in party:
+		ambience.play_page()
 		dashboard.show_page(page,snapshot,actor,audio)
 
 func _ready():
@@ -222,11 +229,21 @@ func _ready():
 	for page in ["Party","Region","History","Voices"]:
 		push_button(nav,page,toggle_panel.bind(page),page+"  ["+OS.get_keycode_string(PAGES.find_key(page))+"]")
 	nav.hide()
-	place(zoom_controls,703,10,128,34)
-	zoom_controls.add_theme_constant_override("separation",6)
+	place(zoom_controls,688,10,148,34)
+	zoom_controls.add_theme_constant_override("separation",4)
 	push_button(zoom_controls,"−",zoom_at.bind(0.75,MAP_CENTER),"Zoom out")
 	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
 	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
+	sound_btn = Button.new()
+	sound_btn.text = "♪"
+	sound_btn.tooltip_text = "Toggle ambient sound & SFX"
+	Dashboard.compact(sound_btn)
+	sound_btn.pressed.connect(func():
+		var on := ambience.toggle()
+		sound_btn.text = "♪" if on else "✕"
+		sound_btn.add_theme_color_override("font_color",GOLD if on else Color("756758"))
+	)
+	zoom_controls.add_child(sound_btn)
 	zoom_controls.hide()
 	serif.font_names = PackedStringArray(["Palatino","Georgia","Baskerville","Times New Roman","Liberation Serif"])
 	place(rail,9,75,62,0)
@@ -274,8 +291,18 @@ func _ready():
 	var box := Dashboard.style(Color("0e0b09"),10,Color("6e5435"))
 	box.content_margin_left = 12
 	input.add_theme_stylebox_override("normal",box)
+	add_child(ambience)
 	add_child(dashboard)
 	add_child(history)
+	add_child(prologue)
+	prologue.dismissed.connect(func(meet_patron: bool):
+		ambience.play_page()
+		if meet_patron and local_npc and not waiting:
+			if local_npc.at == snapshot.at:
+				send("/talk " + local_npc.id)
+			else:
+				walk(local_npc.at)
+	)
 	for panel in [dashboard,history]:
 		panel.visibility_changed.connect(func():
 			var open := dashboard.visible or history.visible
@@ -570,6 +597,7 @@ func refresh(data: Dictionary, path: Array, notice: String):
 		pawn = pos(path.front())
 		tween = create_tween()
 		for cell in path.slice(1):
+			tween.tween_callback(ambience.play_step)
 			tween.tween_property(self,"pawn",pos(cell),0.105)
 		# Hold the contact frame before replacing the object under the pawn.
 		tween.tween_interval(0.12)
@@ -620,6 +648,14 @@ func present(data: Dictionary, notice: String):
 					spawn_floater(int(party[id].at), "+%d HP" % delta, Color("7ee8b2"))
 		var latest: String = data.journal.back() if data.get("journal",[]) else ""
 		var was_crit := "critically hits" in latest
+		if was_crit:
+			ambience.play_hit(true)
+		elif "hits " in latest:
+			ambience.play_hit(false)
+		elif "blessing" in latest or "starlight" in latest or "Frostbite" in latest or "Sunburst" in latest or "renews" in latest or "weaves a ward" in latest:
+			ambience.play_spell()
+		elif "d20 (" in latest:
+			ambience.play_dice()
 		for prev_cell in prev_foes:
 			var pf: Dictionary = prev_foes[prev_cell]
 			var matched := false
@@ -650,6 +686,9 @@ func present(data: Dictionary, notice: String):
 		history.show_page(snapshot,actor)
 	if party:
 		audio.update(data)
+	if not prologue_seen and data.turn == 0 and not DisplayServer.get_name().to_lower().contains("headless"):
+		prologue_seen = true
+		prologue.open(data)
 	filter_log(channel)
 	queue_redraw()
 
@@ -802,6 +841,10 @@ func change_target(foe: Dictionary):
 
 func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel"):
+		if prologue.visible:
+			prologue.hide()
+			ambience.play_page()
+			return
 		context.hide()
 		dashboard.hide()
 		history.hide()
@@ -933,9 +976,34 @@ func person(p, coat, member := {}):
 		draw_circle(p+Vector2(0,-21),2,SEA)
 	for x in [-1,5]:
 		draw_circle(p+Vector2(x,-33),1.4,GOLD)
-	box(p+Vector2(14,-34),2,35,Color("ad7951"))
-	draw_circle(p+Vector2(15,-34),10,Color("ffb64b26"))
-	draw_circle(p+Vector2(15,-34),4,GOLD)
+	match member.get("role","Local"):
+		"Guardian":
+			# Iron heater shield on left + longsword on right
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-19,-26),p+Vector2(-7,-26),p+Vector2(-8,-10),p+Vector2(-13,-4),p+Vector2(-18,-10)]),Color("6f7a80"))
+			draw_line(p+Vector2(-13,-24),p+Vector2(-13,-7),GOLD,2)
+			draw_line(p+Vector2(-17,-18),p+Vector2(-9,-18),GOLD,2)
+			draw_line(p+Vector2(14,-10),p+Vector2(18,-44),Color("cdd6db"),2.6)
+			draw_line(p+Vector2(10,-15),p+Vector2(19,-14),GOLD,2.5)
+		"Ranger":
+			# Curved longbow + quiver arrow fletching
+			draw_arc(p+Vector2(13,-20),16,-1.1,1.1,14,Color("8d5e37"),2.5,true)
+			draw_line(p+Vector2(19,-34),p+Vector2(19,-6),Color("d4c4a2"),1.1)
+			draw_line(p+Vector2(-12,-28),p+Vector2(-16,-40),Color("a8442a"),2.0)
+		"Mage":
+			# Gnarled arcane staff with glowing rune crystal
+			draw_line(p+Vector2(14,0),p+Vector2(16,-42),Color("69452c"),2.8)
+			draw_circle(p+Vector2(16,-45),11,Color("a88bf528"))
+			draw_colored_polygon(PackedVector2Array([p+Vector2(16,-51),p+Vector2(20,-45),p+Vector2(16,-39),p+Vector2(12,-45)]),Color("d9c4ff"))
+		"Healer":
+			# Gilded sunburst mace / holy lantern
+			draw_line(p+Vector2(14,-2),p+Vector2(15,-36),Color("7a5a35"),2.5)
+			draw_circle(p+Vector2(15,-39),11,Color("ffcf7028"))
+			draw_circle(p+Vector2(15,-39),5,GOLD)
+			draw_circle(p+Vector2(15,-39),2.5,WHITE)
+		_:
+			box(p+Vector2(14,-34),2,35,Color("8c623d"))
+			draw_circle(p+Vector2(15,-34),10,Color("ffb64b26"))
+			draw_circle(p+Vector2(15,-34),4,GOLD)
 
 func beacon(p):
 	for y in [24,16,8]:
@@ -1473,6 +1541,38 @@ func draw_people():
 					draw_circle(p+Vector2(x,-42+abs(x)*0.5),3,Color("ffb9bf"))
 		marker(npc.at,p,npc.name,GOLD,51)
 
+func draw_foe_sprite(p: Vector2, foe: Dictionary):
+	var low := str(foe.get("name","")).to_lower()
+	if foe.get("id","") == "@echo" or "wisp" in low or "shade" in low or "wraith" in low or "imp" in low or "sprite" in low or "moth" in low:
+		# Spectral tattered wraith / shade
+		var glow := Color("9a68c3") if foe.get("id","") == "@echo" else Color("63998f")
+		draw_circle(p-Vector2(0,26),22,Color(glow,0.16))
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-18,-4),p+Vector2(-13,-34),p+Vector2(0,-48),p+Vector2(13,-34),p+Vector2(18,-4),p+Vector2(8,-12),p+Vector2(0,-2),p+Vector2(-8,-12)]),Color("251f33"))
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-30),p+Vector2(0,-42),p+Vector2(9,-30),p+Vector2(0,-22)]),Color("130e1c"))
+		for side in [-1,1]:
+			draw_circle(p+Vector2(side*4,-31),2.3,GOLD if foe.get("id","") != "@echo" else Color("e0b8ff"))
+	elif "warg" in low or "hound" in low or "worg" in low or "wolf" in low or "fox" in low or "lynx" in low or "stalker" in low or "prowler" in low:
+		# Crouched dark quadruped beast with jagged mane
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-22,-4),p+Vector2(-18,-22),p+Vector2(-4,-28),p+Vector2(14,-24),p+Vector2(24,-14),p+Vector2(18,-4),p+Vector2(8,-10),p+Vector2(-10,-10)]),Color("2b1f1c"))
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-14,-22),p+Vector2(-6,-35),p+Vector2(2,-25),p+Vector2(10,-33),p+Vector2(14,-20)]),Color("422c26"))
+		draw_colored_polygon(PackedVector2Array([p+Vector2(12,-24),p+Vector2(24,-28),p+Vector2(27,-17),p+Vector2(16,-14)]),Color("382622"))
+		draw_circle(p+Vector2(20,-22),2.2,Color("ff8c42"))
+	elif "eel" in low or "basilisk" in low or "wyrm" in low or "adder" in low or "viper" in low or "scorpion" in low:
+		# Coiled dark serpent / wyrm with spiked crest
+		draw_arc(p+Vector2(0,-12),16,0.2,PI*1.6,18,Color("25382c"),9.0,true)
+		draw_arc(p+Vector2(2,-26),12,PI*0.7,TAU*0.95,16,Color("344f3d"),7.0,true)
+		draw_colored_polygon(PackedVector2Array([p+Vector2(6,-38),p+Vector2(21,-33),p+Vector2(13,-24)]),Color("456950"))
+		draw_circle(p+Vector2(14,-33),2.2,Color("d9f99d"))
+	else:
+		# Armored undead knight / rune golem / sentinel with horned helm & blade
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-16,0),p+Vector2(-12,-34),p+Vector2(12,-34),p+Vector2(16,0)]),Color("262126"))
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-10,-34),p+Vector2(0,-48),p+Vector2(10,-34)]),Color("3b343d"))
+		for side in [-1,1]:
+			draw_line(p+Vector2(side*9,-40),p+Vector2(side*17,-52),Color("8c6b48"),3.0)
+		draw_line(p+Vector2(-5,-37),p+Vector2(5,-37),Color("ff7442"),2.4)
+		draw_line(p+Vector2(16,-8),p+Vector2(22,-50),Color("b3bcc2"),3.0)
+		draw_line(p+Vector2(11,-16),p+Vector2(23,-14),GOLD,2.5)
+
 func draw_party():
 	if party.is_empty():
 		person(map_pos(snapshot.at)+Vector2(19,8),SEA)
@@ -1516,19 +1616,8 @@ func draw_party():
 		if bloodied:
 			draw_arc(p-Vector2(0,18), 26.0 + sin(clock * 4.5) * 2.0, 0, TAU, 24, Color("ff5c5c99"), 2.0, true)
 		diamond(p,WHITE if foe.at == hover else tint,0.8 if active else 0.65)
-		diamond(p,Color("352c37"),0.62 if active else 0.57)
-		if foe.get("id","") == "@echo":
-			for side in [-1,1]:
-				draw_colored_polygon([p+Vector2(0,-20),p+Vector2(side*24,-38),p+Vector2(side*16,-12)],Color("9a68c3"))
-			draw_circle(p-Vector2(0,25),14,Color("352b54"))
-			draw_circle(p-Vector2(0,25),7,Color("ddbef9"))
-			draw_circle(p-Vector2(0,25),4,INK)
-		else:
-			draw_circle(p-Vector2(0,25),20,Color("983f43"))
-			draw_circle(p-Vector2(0,27),16,Color("252a39"))
-			for side in [-1,1]:
-				draw_line(p+Vector2(3*side,-26),p+Vector2(11*side,-31),GOLD,3)
-				draw_line(p+Vector2(11*side,-38),p+Vector2(19*side,-50),Color("bf7464"),5)
+		diamond(p,Color("261d1e"),0.62 if active else 0.57)
+		draw_foe_sprite(p,foe)
 		if active:
 			for side in [-1,1]:
 				draw_colored_polygon([p+Vector2(side*22,-20),p+Vector2(side*30,-25),p+Vector2(side*30,-15)],GOLD)

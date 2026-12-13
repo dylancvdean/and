@@ -25,6 +25,46 @@ const BIOMES = ["grove","ember","frost"]
 const FIELDS = {"name":48,"npc":32,"role":40,"goal":200,"description":500}
 const RESERVED = ["rowan","lark","tess","orin","dm","gm","player","table","keeper","system","narrator"]
 const UNTITLED = {"grove":"The Thornwood March","ember":"The Ashfall Road","frost":"The Frostbound Pass"}
+const TAVERNS = {
+	"grove": {
+		"name": "The Drowned Stag",
+		"scene": "Rain drums against the leaded panes of The Drowned Stag while peat smoke curls from the hearth. Your company shares a scarred oak table near the fire—strangers brought together by thin purses and darker rumors.",
+		"arrival": "The heavy oak door bangs open. Ser Gareth Thorne steps in out of the downpour, sets a mud-streaked iron signet on your table, and leans over the candle."
+	},
+	"ember": {
+		"name": "The Slag & Tankard",
+		"scene": "Cinder-dust drifts through the canvas flaps of The Slag & Tankard, where sellswords dice over iron-bitter ale and a forge-brazier roars at the center of the tent.",
+		"arrival": "Torvald Ironbrow shoulders past the mercs, drops a soot-blackened rune-wedge onto your table with a heavy ring, and eyes your gear."
+	},
+	"frost": {
+		"name": "The Frozen Horn",
+		"scene": "Wind howls off the high pass while pine logs pop in the hearth of The Frozen Horn. Frost coats the antlers above the bar as your newly met company warms its hands around mulled cider.",
+		"arrival": "A gust of snow sweeps through the doorway. Lady Freya Valen unclasps her rime-stiff cloak and lays a cracked wax-sealed writ before you."
+	}
+}
+
+static func tavern_opening(story: Dictionary, party: Dictionary) -> String:
+	var biome: String = story.get("biome", "grove")
+	var tavern: Dictionary = TAVERNS.get(biome, TAVERNS.grove)
+	var roster := PackedStringArray()
+	var ids := party.keys()
+	ids.sort()
+	for id in ids:
+		var m: Dictionary = party[id]
+		var bg: String = m.get("background", "")
+		roster.append("%s the %s%s" % [m.name, m.role, " (%s)" % bg if bg else ""])
+	var company := "Your company—%s—" % ", ".join(roster) if roster.size() > 1 else (roster[0] + " " if roster.size() == 1 else "Your company ")
+	var start: Dictionary = story.sites.court
+	return "Chapter I · %s\n%s\n\n%slistens as %s\n\n“%s”\n\n%s · %s" % [
+		tavern.name,
+		tavern.scene,
+		company,
+		tavern.arrival,
+		story.premise,
+		start.name,
+		start.description
+	]
+
 const SPARKS = {
 	"grove":"A broken boundary stone leans over the muddy track. Fresh bootprints lead toward the barrow.",
 	"ember":"Black smoke coils from a collapsed mine shaft along the red ridge.",
