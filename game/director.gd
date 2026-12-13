@@ -145,15 +145,49 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 
 DM: """
 	var suffix: String = "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
+	var guard_on: bool = true
+	if models and "config" in models and models.config is Dictionary:
+		guard_on = bool(models.config.get("review_guard", true))
 	for attempt in 2:
 		var prose = await Memory.request(s,models,false,prompt,suffix)
 		prose = prose.split("\n")[0].strip_edges()
 		if not is_narration(s,prose):
 			suffix += " " + result + " "
 			continue
+		if not guard_on:
+			return prose
 		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or world state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
 """ + facts + "\nRuling: " + result + "\nNarration: " + prose)
 		if review.get("verdict") == "accept":
 			return prose
 		suffix += " " + result + " "
 	return ""
+
+func loom(s: Dictionary, count := 3) -> Array:
+	var n := clampi(count, 2, 5)
+	if not s.get("journal") is Array or s.journal.is_empty():
+		return []
+	var entry: String = s.journal.back()
+	var dm_idx := entry.rfind("\nDM: ")
+	var prefix := entry.left(dm_idx) if dm_idx >= 0 else entry
+	var table_idx := prefix.find("\nTable: ")
+	var action := prefix.left(table_idx).strip_edges() if table_idx >= 0 else prefix.strip_edges()
+	var ruling := prefix.substr(table_idx + 8).strip_edges() if table_idx >= 0 else "The moment hangs in the air."
+	if not models:
+		var place: String = s.get("scene", {}).get("name", "the hall")
+		var tones := [
+			"Candlelight gutters across %s as the silence settles—every shadow seems to lean a fraction closer." % place,
+			"Steel, damp stone, and old smoke hang heavy in %s; whatever comes next will not wait long." % place,
+			"A distant timber creaks in %s, and for a heartbeat your company feels the weight of unseen eyes." % place,
+			"Dust drifts down through the gloom of %s while the aftermath of the turn echoes off the walls." % place,
+			"The air in %s cools noticeably, carrying a faint tang of iron and rain from beyond the threshold." % place
+		]
+		return tones.slice(0, n)
+	var prior := s.duplicate(true)
+	prior.journal.pop_back()
+	var branches := []
+	for i in n:
+		var prose := await narrate(prior, action, ruling)
+		if prose and prose not in branches:
+			branches.append(prose)
+	return branches

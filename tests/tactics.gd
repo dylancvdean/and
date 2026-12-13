@@ -7,6 +7,9 @@ const World = preload("res://game/world.gd")
 const Sites = preload("res://game/sites.gd")
 const Stories = preload("res://game/stories.gd")
 const Architect = preload("res://engine/architect.gd")
+const Models = preload("res://inference/models.gd")
+const Director = preload("res://game/director.gd")
+const Expedition = preload("res://game/expedition.gd")
 
 func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	var party := {}
@@ -28,7 +31,7 @@ func _initialize():
 	assert(_shove_mark_and_spells())
 	assert(_stabilize_and_dying_flow())
 	assert(_enemy_archetypes_and_atmosphere())
-	assert(_intents_consumables_ai_and_landmarks())
+	assert(await _intents_consumables_ai_and_landmarks())
 	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
 	quit()
 
@@ -336,4 +339,17 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert(Architect.prop_name(bp_lib, "secret") == "False bookcase")
 	assert("trap" not in Architect.feature_kinds(bp_tavern))
 	assert("trap" in Architect.feature_kinds(bp_crypt))
+	# 12. Base-Model Coherence Config & DM Loom branching/commit
+	var cfg := Models.sanitize({"base_temp": 9.9, "base_min_p": -1.0, "base_rep_penalty": 1.15, "loom_branches": 99, "review_guard": false})
+	assert(cfg.base_temp == 1.8 and cfg.base_min_p == 0.0 and is_equal_approx(cfg.base_rep_penalty, 1.15) and cfg.loom_branches == 5 and not cfg.review_guard)
+	var dir := Director.new(null)
+	var loom_state := {"scene": {"name": "The Drowned Stag"}, "journal": ["Hero1: Look around\nTable: You scan the taproom.\nDM: Smoke curls near the rafters."]}
+	var rolled := await dir.loom(loom_state, 3)
+	assert(rolled.size() == 3)
+	var committed := Expedition.apply_loom(loom_state, rolled[0])
+	assert(committed and rolled[0] in committed.state.journal.back())
+	# Also appends DM line if latest entry only had a Table ruling
+	var table_only := {"scene": {"name": "The Drowned Stag"}, "journal": ["Table: You light the hearth."]}
+	var appended := Expedition.apply_loom(table_only, "Sparks leap up the chimney.")
+	assert(appended and appended.state.journal.back().ends_with("\nDM: Sparks leap up the chimney."))
 	return true

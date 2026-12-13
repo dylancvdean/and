@@ -14,7 +14,7 @@ else:
 import mlx.core as mx
 from huggingface_hub import snapshot_download
 from mlx_lm import load, stream_generate
-from mlx_lm.sample_utils import make_sampler
+from mlx_lm.sample_utils import make_sampler, make_logits_processors
 
 
 REVISIONS = {
@@ -74,11 +74,28 @@ def complete(body, chat):
     else:
         prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
     check_context(len(prompt), min(body["max_tokens"], 800))
+    temp = max(0.0, min(2.0, float(body.get("temperature", 0.7))))
+    top_p = max(0.0, min(1.0, float(body.get("top_p", 0.0))))
+    min_p = max(0.0, min(0.5, float(body.get("min_p", 0.0))))
+    top_k = max(0, min(200, int(body.get("top_k", 0))))
+    rep = body.get("repetition_penalty", body.get("repeat_penalty"))
+    rep_val = max(1.0, min(2.0, float(rep))) if rep is not None else None
+    rep_ctx = max(16, min(512, int(body.get("repetition_context_size", body.get("repeat_last_n", 128)))))
+    pres = body.get("presence_penalty")
+    pres_val = max(0.0, min(2.0, float(pres))) if pres is not None else None
+    sampler = make_sampler(temp=temp, top_p=top_p, min_p=min_p, top_k=top_k)
+    processors = make_logits_processors(
+        repetition_penalty=rep_val if rep_val and rep_val > 1.0 else None,
+        repetition_context_size=rep_ctx,
+        presence_penalty=pres_val if pres_val and pres_val > 0.0 else None,
+        presence_context_size=rep_ctx,
+    )
     text = ""
     stops = body.get("stop", []) + ["<|end_message|>", "<|content_model_end_sampling|>"]
     for token in stream_generate(model, tokenizer, prompt,
                                  max_tokens=min(body["max_tokens"], 800),
-                                 sampler=make_sampler(temp=body["temperature"])):
+                                 sampler=sampler,
+                                 logits_processors=processors):
         text += token.text
         if any(s in text for s in stops):
             break

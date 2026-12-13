@@ -12,6 +12,7 @@ const Speech = preload("res://client/speech.gd")
 const Prologue = preload("res://client/prologue.gd")
 const Ambience = preload("res://client/ambience.gd")
 const Assets = preload("res://client/assets.gd")
+const Loom = preload("res://client/loom.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
 	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
@@ -73,9 +74,10 @@ var prologue_seen := false
 var sound_btn: Button
 var dashboard := Dashboard.new()
 var history := History.new()
+var loom := Loom.new()
 const Glyph = preload("res://client/glyph.gd")
 const PartyRules = preload("res://game/party.gd")
-const PAGES = {KEY_P:"Party",KEY_M:"Region",KEY_J:"History",KEY_V:"Voices",KEY_I:"Party"}
+const PAGES = {KEY_P:"Party",KEY_M:"Region",KEY_J:"History",KEY_K:"Loom",KEY_V:"Voices",KEY_I:"Party"}
 var rail := VBoxContainer.new()
 var initiative := HBoxContainer.new()
 var nearby := VBoxContainer.new()
@@ -204,11 +206,22 @@ func pick(cell: int) -> bool:
 func toggle_panel(page: String):
 	context.hide()
 	cancel_preview()
+	if page == "Loom":
+		dashboard.hide()
+		history.hide()
+		if loom.visible:
+			loom.hide()
+		elif snapshot.get("can_loom", false):
+			ambience.play_page()
+			loom.show_page(snapshot)
+		return
+	loom.hide()
 	if page == "History":
 		dashboard.hide()
 		if history.visible:
 			history.hide()
 		else:
+			ambience.play_page()
 			history.show_page(snapshot,actor)
 		return
 	history.hide()
@@ -236,9 +249,9 @@ func _ready():
 			leave_requested.emit()
 	)
 	add_child(confirm_leave)
-	place(nav,320,10,371,34)
+	place(nav,308,10,374,34)
 	nav.add_theme_constant_override("separation",4)
-	for page in ["Party","Region","History","Voices"]:
+	for page in ["Party","Region","History","Loom","Voices"]:
 		push_button(nav,page,toggle_panel.bind(page),page+"  ["+OS.get_keycode_string(PAGES.find_key(page))+"]")
 	nav.hide()
 	place(zoom_controls,688,10,148,34)
@@ -306,6 +319,7 @@ func _ready():
 	add_child(ambience)
 	add_child(dashboard)
 	add_child(history)
+	add_child(loom)
 	add_child(prologue)
 	prologue.dismissed.connect(func(meet_patron: bool):
 		ambience.play_page()
@@ -315,15 +329,16 @@ func _ready():
 			else:
 				walk(local_npc.at)
 	)
-	for panel in [dashboard,history,prologue]:
+	for panel in [dashboard,history,loom,prologue]:
 		panel.visibility_changed.connect(func():
-			var open := dashboard.visible or history.visible or prologue.visible
+			var open := dashboard.visible or history.visible or loom.visible or prologue.visible
 			for group in [ops,tools,nearby,rail,initiative]:
 				for control in group.get_children():
 					control.disabled = open or waiting
 		)
 	history.requested.connect(send)
 	history.browse.connect(browse.emit)
+	loom.requested.connect(send)
 	dashboard.requested.connect(send)
 	dashboard.walk.connect(walk)
 
@@ -351,6 +366,7 @@ func status(message):
 			control.disabled = true
 	dashboard.hide()
 	history.hide()
+	loom.hide()
 	for control in nav.get_children():
 		control.disabled = true
 	quick.disabled = true
@@ -722,6 +738,8 @@ func present(data: Dictionary, notice: String):
 		dashboard.show_page(dashboard.page,snapshot,actor,audio)
 	if history.visible:
 		history.show_page(snapshot,actor)
+	if loom.visible:
+		loom.show_page(snapshot)
 	if party:
 		audio.update(data)
 	if not prologue_seen and data.turn == 0 and not DisplayServer.get_name().to_lower().contains("headless"):
@@ -822,7 +840,7 @@ func fit_map():
 		set_camera(fit_scale,Vector2.ZERO)
 
 func zoom_at(factor: float, anchor: Vector2):
-	if waiting or dashboard.visible or history.visible or prologue.visible:
+	if waiting or dashboard.visible or history.visible or loom.visible or prologue.visible:
 		return
 	var next := clampf(map_scale*factor,fit_scale,1.65)
 	var mouse := anchor - MAP_CENTER
@@ -889,6 +907,7 @@ func _unhandled_input(event):
 		context.hide()
 		dashboard.hide()
 		history.hide()
+		loom.hide()
 		input.release_focus()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and snapshot and not waiting:
@@ -898,7 +917,7 @@ func _unhandled_input(event):
 		var key = event.keycode
 		if key in PAGES:
 			toggle_panel(PAGES[key])
-		elif not dashboard.visible and not history.visible and not context.visible:
+		elif not dashboard.visible and not history.visible and not loom.visible and not context.visible:
 			if key >= KEY_0 and key <= KEY_9:
 				var index: int = 9 if key == KEY_0 else key-KEY_1
 				if index < ops.get_child_count():
@@ -924,7 +943,7 @@ func _unhandled_input(event):
 			elif key == KEY_ENTER:
 				input.grab_focus()
 		return
-	if not snapshot or waiting or dashboard.visible or history.visible or prologue.visible:
+	if not snapshot or waiting or dashboard.visible or history.visible or loom.visible or prologue.visible:
 		return
 	if event is InputEventMagnifyGesture and MAP_RECT.has_point(event.position):
 		zoom_at(event.factor,event.position)

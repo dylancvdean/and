@@ -214,6 +214,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.actions.append_array(Survey.actions(s,data.at))
 	data.rapport = s.bonds.get(actor,0)
 	data.summary = s.summary
+	data.guide = s.get("guide", Reach.NOTES)
 	data.difficulty = s.difficulty
 	data.can_create = can_create(s,actor)
 	data.can_recruit = s.party.size() < 4 and s.combat.is_empty()
@@ -550,3 +551,25 @@ func revise(original: Dictionary, request: String) -> Dictionary:
 		return {}
 	s.journal[-1] = revised
 	return {"state":s,"path":[]}
+
+static func apply_loom(original: Dictionary, replacement: String) -> Dictionary:
+	replacement = replacement.strip_edges().replace("\n", " ").replace("\r", " ")
+	if not Reach.text_ok(replacement, 1200) or original.get("journal", []).is_empty():
+		return {}
+	var entry: String = original.journal.back()
+	var index := entry.rfind("\nDM: ")
+	if index == -1:
+		index = entry.rfind("\nKeeper: ")
+	var revised := ""
+	if index >= 0:
+		var end := entry.find("\n", index + 1)
+		if end == -1:
+			end = entry.length()
+		revised = entry.left(entry.find(": ", index) + 2) + replacement + entry.substr(end)
+	else:
+		revised = entry + "\nDM: " + replacement
+	if not Reach.text_ok(revised, 3000):
+		return {}
+	var s := original.duplicate(true)
+	s.journal[-1] = revised
+	return {"state": s, "path": []}

@@ -1,6 +1,60 @@
 extends Node
 
+const CONFIG_PATH = "user://model_config.json"
+const DEFAULTS = {
+	"base_temp": 0.72,
+	"base_min_p": 0.06,
+	"base_top_p": 0.92,
+	"base_rep_penalty": 1.12,
+	"base_rep_window": 128,
+	"base_presence": 0.15,
+	"base_max_tokens": 160,
+	"instruct_temp": 0.10,
+	"loom_branches": 3,
+	"review_guard": true
+}
+const PRESETS = {
+	"Balanced DM":    {"base_temp":0.72,"base_min_p":0.06,"base_top_p":0.92,"base_rep_penalty":1.12,"base_rep_window":128,"base_presence":0.15,"base_max_tokens":160,"instruct_temp":0.10,"loom_branches":3,"review_guard":true},
+	"Tight & Grounded":{"base_temp":0.55,"base_min_p":0.08,"base_top_p":0.88,"base_rep_penalty":1.15,"base_rep_window":160,"base_presence":0.10,"base_max_tokens":144,"instruct_temp":0.08,"loom_branches":3,"review_guard":true},
+	"Wild Loom":      {"base_temp":0.95,"base_min_p":0.04,"base_top_p":0.96,"base_rep_penalty":1.10,"base_rep_window":128,"base_presence":0.25,"base_max_tokens":220,"instruct_temp":0.10,"loom_branches":4,"review_guard":false},
+	"Deterministic":  {"base_temp":0.20,"base_min_p":0.10,"base_top_p":0.85,"base_rep_penalty":1.05,"base_rep_window":96, "base_presence":0.00,"base_max_tokens":144,"instruct_temp":0.00,"loom_branches":2,"review_guard":true}
+}
+
 var context_full := false
+var config := DEFAULTS.duplicate()
+
+func _ready():
+	load_config()
+
+static func sanitize(raw) -> Dictionary:
+	var cfg := DEFAULTS.duplicate()
+	if not raw is Dictionary:
+		return cfg
+	cfg.base_temp = clampf(float(raw.get("base_temp", cfg.base_temp)), 0.0, 1.8)
+	cfg.base_min_p = clampf(float(raw.get("base_min_p", cfg.base_min_p)), 0.0, 0.35)
+	cfg.base_top_p = clampf(float(raw.get("base_top_p", cfg.base_top_p)), 0.5, 1.0)
+	cfg.base_rep_penalty = clampf(float(raw.get("base_rep_penalty", cfg.base_rep_penalty)), 1.0, 1.6)
+	cfg.base_rep_window = clampi(int(raw.get("base_rep_window", cfg.base_rep_window)), 16, 512)
+	cfg.base_presence = clampf(float(raw.get("base_presence", cfg.base_presence)), 0.0, 1.5)
+	cfg.base_max_tokens = clampi(int(raw.get("base_max_tokens", cfg.base_max_tokens)), 64, 400)
+	cfg.instruct_temp = clampf(float(raw.get("instruct_temp", cfg.instruct_temp)), 0.0, 1.0)
+	cfg.loom_branches = clampi(int(raw.get("loom_branches", cfg.loom_branches)), 2, 5)
+	cfg.review_guard = bool(raw.get("review_guard", cfg.review_guard))
+	return cfg
+
+func load_config():
+	if FileAccess.file_exists(CONFIG_PATH):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH))
+		config = sanitize(parsed)
+	else:
+		config = DEFAULTS.duplicate()
+
+func apply_config(raw) -> Dictionary:
+	config = sanitize(raw)
+	var file := FileAccess.open(CONFIG_PATH, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(config, "\t"))
+	return config
 
 func setting(key: String, fallback: String) -> String:
 	return OS.get_environment(key) if OS.has_environment(key) else fallback
@@ -13,13 +67,24 @@ func generate(chat: bool, prompt: String) -> String:
 	var headers := PackedStringArray(["Content-Type: application/json"])
 	if OS.has_environment(role + "_KEY"):
 		headers.append("Authorization: Bearer " + OS.get_environment(role + "_KEY"))
-	var body := {"model":model, "temperature":0.1 if chat else 0.75, "max_tokens":400 if chat else 144}
+	var body := {
+		"model": model,
+		"temperature": config.instruct_temp if chat else config.base_temp,
+		"max_tokens": 400 if chat else config.base_max_tokens
+	}
 	if chat:
 		body.messages = [{"role":"user","content":prompt}]
 		url += "/chat/completions"
 	else:
 		body.prompt = prompt
 		body.stop = ["\nPlayer", "\nDM:", "\n\n", "\nGM:", "\nTable:"]
+		body.top_p = config.base_top_p
+		body.min_p = config.base_min_p
+		body.repetition_penalty = config.base_rep_penalty
+		body.repeat_penalty = config.base_rep_penalty
+		body.repetition_context_size = config.base_rep_window
+		body.repeat_last_n = config.base_rep_window
+		body.presence_penalty = config.base_presence
 		url += "/completions"
 	var http := HTTPRequest.new()
 	add_child(http)

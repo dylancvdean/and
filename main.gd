@@ -295,7 +295,8 @@ func request(action: String, target: String, tile: int, revision: int):
 	var sender := maxi(1,multiplayer.get_remote_sender_id())
 	if sender not in seats.peers:
 		return
-	if revision != state.turn or not Reach.text_ok(action,500) or not (target == "" or target in Reach.TARGETS):
+	var limit := 2100 if sender == 1 and (action.begins_with("/guide ") or action.begins_with("/loom_pick ") or action.begins_with("/model_config ")) else 500
+	if revision != state.turn or not Reach.text_ok(action,limit) or not (target == "" or target in Reach.TARGETS):
 		return send_view(sender,[],"Action expired. Try again.")
 	busy = true
 	if view:
@@ -304,6 +305,43 @@ func request(action: String, target: String, tile: int, revision: int):
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
 	if sender == 1 and action.begins_with("/fork "):
 		return publish([],fork_campaign(action.trim_prefix("/fork ")))
+	if sender == 1 and action == "/loom":
+		var provider = game.director.models if game and game.director else null
+		var count: int = provider.config.get("loom_branches", 3) if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {}).loom_branches
+		var branches: Array = await game.director.loom(state, count)
+		busy = false
+		if view and view.loom:
+			view.loom.receive(branches)
+		return send_view(sender, [], "Loom wove %d branches." % branches.size())
+	if sender == 1 and action.begins_with("/loom_pick "):
+		var picked := Campaign.apply_loom(state, action.trim_prefix("/loom_pick "))
+		if not picked or not Campaign.valid(picked.state) or not store.write(picked.state):
+			return publish([], "Could not commit Loom branch.")
+		state = picked.state
+		return publish([], "Loom branch woven into the chronicle.")
+	if sender == 1 and action.begins_with("/guide "):
+		var next_guide := action.trim_prefix("/guide ").strip_edges()
+		if not Reach.text_ok(next_guide, 2000):
+			return publish([], "DM notes must be 1–2000 characters.")
+		var next_state := state.duplicate(true)
+		next_state.guide = next_guide
+		if not Campaign.valid(next_state) or not store.write(next_state):
+			return publish([], "Could not save DM notes.")
+		state = next_state
+		return publish([], "DM notes updated for future narration.")
+	if sender == 1 and action.begins_with("/model_config "):
+		var parsed = JSON.parse_string(action.trim_prefix("/model_config "))
+		if parsed is Dictionary:
+			var provider = game.director.models if game and game.director else null
+			if provider:
+				provider.apply_config(parsed)
+			else:
+				var cfg := Models.sanitize(parsed)
+				var f := FileAccess.open(Models.CONFIG_PATH, FileAccess.WRITE)
+				if f:
+					f.store_string(JSON.stringify(cfg, "\t"))
+			return publish([], "Model sampling & coherence settings saved.")
+		return publish([], "Invalid model settings.")
 	if sender == 1 and "--host" not in args and "--server" not in args and action.begins_with("/switch "):
 		var next_actor := action.trim_prefix("/switch ").strip_edges()
 		if state.combat.is_empty() and next_actor in state.party and state.party[next_actor].hp > 0:
@@ -349,6 +387,11 @@ func send_view(peer: int,path: Array,notice: String,moved := ""):
 	if path.size() > 1:
 		snapshot.mover = moved
 	snapshot.can_fork = peer == 1 and can_fork()
+	snapshot.can_loom = peer == 1
+	var provider = game.director.models if game and game.director else null
+	snapshot.live_models = provider != null
+	if peer == 1:
+		snapshot.model_config = provider.config.duplicate() if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {})
 	snapshot.can_switch = peer == 1 and "--host" not in args and "--server" not in args and state.combat.is_empty() and state.party.size() > 1
 	snapshot.hosting = peer == 1 and "--host" in args
 	if snapshot.current:
