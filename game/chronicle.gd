@@ -42,8 +42,9 @@ const CLAUSE_VERBS = ["agree","arrive","attack","come","draw","enter","fall","fi
 const SPEECH_VERBS = ["ask","say","tell","wonder","shout","yell","reply","answer","explain"]
 const COORDINATORS = ["and","but","or","then"]
 const SUBORDINATORS = ["if","unless","when","once"]
-const OBJECT_ADVERBS = ["again","once","twice","thrice","now","first","next","immediately","quickly","slowly",
-	"carefully","quietly","loudly","deliberately","gently","forcefully","repeatedly","directly","swiftly","suddenly"]
+const COMPOUND_NOUNS = ["actor","apprentice","assassin","child","clone","copy","corpse","costume","decoy","delver",
+	"double","effigy","family","ghost","guard","heir","lookalike","mask","portrait","puppet","statue","substitute","uniform"]
+const NOUN_SUFFIXES = ["ator","izer","iser","ist","tion","ment","ness","ship"]
 const OBJECT_BOUNDARIES = COORDINATORS + ["with","using","at","in","on","to","for","from",
 	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
 	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","if","unless","when","until","instead"]
@@ -341,9 +342,9 @@ static func _guess(s: Dictionary, action: String) -> String:
 		shared.append_array(parts)
 	var here := present(s)
 	var full := here.filter(func(id):
-		return _heads_object(_words(s.residents[id].name),object))
+		return _reference_prefix(_words(s.residents[id].name),object))
 	if full:
-		return full[0] if full.size() == 1 else ""
+		return full[0] if full.size() == 1 and _heads_object(_words(s.residents[full[0]].name),object) else ""
 	if object[0] in shared:
 		return ""
 	var named := here.filter(func(id): return _matches_reference(s.residents[id],object))
@@ -353,9 +354,21 @@ static func _guess(s: Dictionary, action: String) -> String:
 		return here[0]
 	return ""
 
+static func _reference_prefix(reference: PackedStringArray, object: PackedStringArray) -> bool:
+	return not reference.is_empty() and object.slice(0,reference.size()) == reference
+
 static func _heads_object(reference: PackedStringArray, object: PackedStringArray) -> bool:
-	return not reference.is_empty() and object.slice(0,reference.size()) == reference and \
-		Array(object.slice(reference.size())).all(func(word): return word in OBJECT_ADVERBS)
+	if not _reference_prefix(reference,object):
+		return false
+	var end := reference.size()
+	if end == object.size():
+		return true
+	if object.slice(end,end+2) == PackedStringArray(["body","double"]):
+		return false
+	var noun := object[end].trim_suffix("s")
+	if noun.ends_with("ie"):
+		noun = noun.trim_suffix("ie") + "y"
+	return noun not in COMPOUND_NOUNS and not NOUN_SUFFIXES.any(func(suffix): return noun.ends_with(suffix))
 
 static func _matches_reference(person: Dictionary, object: PackedStringArray) -> bool:
 	var role := _words(person.role)
