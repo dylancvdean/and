@@ -71,11 +71,21 @@ func run():
 		assert(again and again.state.world.id == cellar and again.state.world.places.size() == 2)
 		var named_again := await game.turn(back.state,"host",named,"",-1)
 		assert(named_again and named_again.state.world.id == cellar and named_again.state.world.places.size() == 2)
+		var trapdoor_again := await game.turn(back.state,"host","Enter the trapdoor","",-1)
+		assert(trapdoor_again and trapdoor_again.state.world.id == cellar and not trapdoor_again.state.clarifications)
 	var fresh := await game.turn(s,"host","I go into the cave","",-1)
 	assert(fresh and fresh.state.world.id == "dyn_cave" and Campaign.valid(fresh.state))
 	var alternatives := await game.turn(s,"host","Enter the cellar or the cave","",-1)
 	assert(alternatives and alternatives.state.clarifications.host.options.size() == 2 and alternatives.state.world.places.size() == 1)
-	var unclear := await game.turn(s,"host","Enter the door","",-1)
+	var trapdoor := await game.turn(s,"host","Enter the trapdoor","",-1)
+	assert(trapdoor and trapdoor.state.world.id == via_name.state.world.id and not trapdoor.state.clarifications)
+	var no_hatch := s.duplicate(true)
+	for feature in no_hatch.world.places.court.features:
+		if feature.kind == "cellar_door":
+			feature.kind = "cache"
+	var not_a_trapdoor := await game.turn(no_hatch,"host","Enter the trapdoor","",-1)
+	assert(not not_a_trapdoor or not_a_trapdoor.state.world.id == "court")
+	var unclear := await game.turn(s,"host","Enter the entrance","",-1)
 	assert(unclear and unclear.state.turn == s.turn)
 	var pending: Dictionary = unclear.state.clarifications.host
 	var choice: int = pending.options.find(pending.options.filter(func(option): return option.target.begins_with("hatch_"))[0])

@@ -301,37 +301,43 @@ static func _cellar_reference(s: Dictionary, query: String) -> bool:
 	return query in ["cellar","cellar door","cellar trapdoor","basement",local_name,local_name.trim_prefix("the "),
 		full_name,full_name.trim_prefix("the ")]
 
+static func _cellar_entrances(s: Dictionary) -> Array:
+	var options := []
+	if not s.has("story"):
+		return options
+	var anchors: Dictionary = s.world.get("entrance_tiles",{}).get(s.world.id,{})
+	for feature in s.world.places[s.world.id].get("features",[]):
+		if feature.kind != "cellar_door":
+			continue
+		var linked = anchors.find_key(feature.at)
+		if linked != null:
+			options.append({"op":"enter","target":linked,"label":"Enter " + _name(s.world,linked)})
+		else:
+			options.append({"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"})
+	return options
+
 static func entry_options(s: Dictionary, query: String) -> Array:
-	var cellar := _cellar_reference(s,query)
-	if s.has("story") and cellar:
-		var anchors: Dictionary = s.world.get("entrance_tiles",{}).get(s.world.id,{})
-		for feature in s.world.places[s.world.id].get("features",[]):
-			if feature.kind != "cellar_door":
-				continue
-			for id in anchors:
-				if anchors[id] == feature.at:
-					return [{"op":"enter","target":id,"label":"Enter " + _name(s.world,id)}]
-			return [{"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"}]
+	var by_kind := query in ["trapdoor","hatch","door","doorway"]
+	var hatch_options := _cellar_entrances(s)
+	if by_kind or (_cellar_reference(s,query) and hatch_options):
+		return hatch_options
 	if query in ["cellar door","cellar trapdoor","basement"]:
 		query = "cellar"
 	var options := []
 	var exits := _exits(s.world,s.world.id,s.scene)
-	var door := query in ["door","doorway","entrance","trapdoor"]
+	var any_entrance := query == "entrance"
 	for id in exits:
 		var name := _name(s.world,id)
 		var words := Architect._words(name)
-		if query == str(id) or (query and (" " + query + " ") in (" " + " ".join(words) + " ")) or door:
+		if query == str(id) or (query and (" " + query + " ") in (" " + " ".join(words) + " ")) or any_entrance:
 			options.append({"op":"enter","target":id,"label":"Enter " + name})
+	if any_entrance:
+		for hatch in hatch_options:
+			if hatch not in options:
+				options.append(hatch)
 	if not s.has("story"):
 		return options
-	var anchored: Array = s.world.get("entrance_tiles",{}).get(s.world.id,{}).values()
-	if query in ["cellar","trapdoor","door","doorway","entrance"]:
-		if not door and options:
-			return options
-		for feature in s.world.places[s.world.id].get("features",[]):
-			if feature.kind == "cellar_door" and feature.at not in anchored:
-				options.append({"op":"enter","target":"hatch_" + str(feature.at),"label":"Enter the cellar through the trapdoor"})
-	if options or door or query.is_empty() or _spare(s,s.world.id) <= 0:
+	if options or any_entrance or query.is_empty() or _spare(s,s.world.id) <= 0:
 		return options
 	for id in s.story.sites:
 		if id == query or (" " + query + " ") in (" " + " ".join(Architect._words(_name(s.world,id))) + " "):
