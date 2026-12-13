@@ -374,18 +374,19 @@ func request(action: String, target: String, tile: int, revision: int):
 	if not Campaign.valid(candidate) or not store.write(candidate):
 		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
-	publish(result.path,"",actor)
+	publish(result.path,"",actor,result.get("motion",""))
 
-func publish(path: Array, notice := "", moved := ""):
+func publish(path: Array, notice := "", moved := "", motion := ""):
 	busy = false
 	admit()
 	for peer in seats.peers:
-		send_view(peer,path,notice,moved)
+		send_view(peer,path,notice,moved,motion)
 
-func send_view(peer: int,path: Array,notice: String,moved := ""):
+func send_view(peer: int,path: Array,notice: String,moved := "",motion := ""):
 	var snapshot := Campaign.snapshot(state,seats.peers[peer])
 	if path.size() > 1:
 		snapshot.mover = moved
+		snapshot.motion = motion
 	snapshot.can_fork = peer == 1 and can_fork()
 	snapshot.can_loom = peer == 1
 	var provider = game.director.models if game and game.director else null

@@ -150,7 +150,147 @@ static func neighbors(scene: Dictionary, tile: int) -> Array:
 	return geo.edges[tile] if cell(tile, geo.points.size()) else []
 
 static func path(scene: Dictionary, start: int, end: int, extra := []) -> Array:
-	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]))
+	return geometry(scene).shortest(start,end,scene.rocks + extra,scene.get("rooms",[]),_terrain_cost(scene))
 
 static func distances(scene: Dictionary, start: int, extra := [], budget := -1) -> Dictionary:
-	return geometry(scene).flood(start,scene.rocks + extra,scene.get("rooms",[]),budget)
+	return geometry(scene).flood(start,scene.rocks + extra,scene.get("rooms",[]),budget,-1,{},_terrain_cost(scene))
+
+const EDGE_KINDS = ["climb", "stairs", "ledge"]
+const FEET_PER_HEX = 5
+const HIGH_GROUND_BONUS = 2
+
+static func terrain_valid(scene: Dictionary) -> bool:
+	var limit := count(scene)
+	if scene.has("elevation"):
+		var levels = scene.elevation
+		if not levels is Array or levels.size() != limit or not levels.all(func(n): return cell(n, 61)):
+			return false
+	var features = scene.get("edges", [])
+	if not features is Array:
+		return false
+	var used := {}
+	for edge in features:
+		if not edge is Array or edge.size() != 3 or not cell(edge[0],limit) or not cell(edge[1],limit) or edge[2] not in EDGE_KINDS:
+			return false
+		var a := int(edge[0])
+		var b := int(edge[1])
+		if b not in neighbors(scene,a) or elevation(scene,a) == elevation(scene,b):
+			return false
+		var key := Vector2i(mini(a,b),maxi(a,b))
+		if key in used:
+			return false
+		used[key] = true
+	return true
+
+static func elevation(scene: Dictionary, tile: int) -> int:
+	return int(scene.elevation[tile]) if scene.has("elevation") else 0
+
+static func edge_kind(scene: Dictionary, a: int, b: int) -> String:
+	for edge in scene.get("edges", []):
+		if (edge[0] == a and edge[1] == b) or (edge[1] == a and edge[0] == b):
+			return edge[2]
+	return ""
+
+static func _terrain_cost(scene: Dictionary) -> Callable:
+	return func(a,b): return step_cost(scene,a,b) if scene.has("elevation") else 1
+
+static func step_cost(scene: Dictionary, a: int, b: int) -> int:
+	var rise := elevation(scene,b) - elevation(scene,a)
+	var kind := edge_kind(scene,a,b)
+	if kind == "stairs":
+		return 1
+	if kind == "climb":
+		return 1 + ceili(absi(rise) / float(FEET_PER_HEX))
+	if rise > FEET_PER_HEX or (rise > 0 and kind == "ledge"):
+		return -1
+	return 1
+
+static func path_cost(scene: Dictionary, route: Array) -> int:
+	var total := 0
+	for i in range(1,route.size()):
+		total += step_cost(scene,route[i-1],route[i])
+	return total
+
+static func fall_dice(scene: Dictionary, a: int, b: int, jumping := false) -> int:
+	if not jumping and edge_kind(scene,a,b) in ["stairs","climb"]:
+		return 0
+	return clampi((elevation(scene,a) - elevation(scene,b)) / 10,0,20)
+
+static func occupiable(scene: Dictionary, tile) -> bool:
+	return cell(tile,count(scene)) and tile not in scene.rocks
+
+static func _cube(p: Vector2i) -> Vector3:
+	var q := p.x - (p.y - (p.y & 1)) / 2
+	return Vector3(q,-q-p.y,p.y)
+
+static func _uncube(p: Vector3) -> Vector2i:
+	var r := p.round()
+	var e := (r-p).abs()
+	if e.x >= e.y and e.x >= e.z:
+		r.x = -r.y-r.z
+	elif e.y >= e.z:
+		r.y = -r.x-r.z
+	else:
+		r.z = -r.x-r.y
+	var y := int(r.z)
+	return Vector2i(int(r.x) + (y - (y & 1)) / 2,y)
+
+static func hex_distance(scene: Dictionary, a: int, b: int) -> int:
+	var delta := (_cube(point(a,scene)) - _cube(point(b,scene))).abs()
+	return int(maxf(delta.x,maxf(delta.y,delta.z)))
+
+static func melee_reach(scene: Dictionary, a: int, b: int) -> bool:
+	if b not in neighbors(scene,a) or absi(elevation(scene,a)-elevation(scene,b)) > FEET_PER_HEX:
+		return false
+	return step_cost(scene,a,b) >= 0 and step_cost(scene,b,a) >= 0 and _clear_ray(scene,a,b,5.0)
+
+static func _clear_ray(scene: Dictionary, a: int, b: int, eye: float, arc := 0.0) -> bool:
+	var start := _cube(point(a,scene))
+	var end := _cube(point(b,scene))
+	var samples := hex_distance(scene,a,b) * 4
+	var rooms: Array = scene.get("rooms",[])
+	var previous := a
+	for i in range(1,samples+1):
+		var t := float(i) / samples
+		var tile := find(scene,_uncube(start.lerp(end,t)))
+		if tile < 0:
+			if rooms:
+				return false
+			continue
+		if rooms and tile != previous and rooms[tile] != rooms[previous]:
+			var pa := point(previous,scene)
+			var pb := point(tile,scene)
+			if pa.x != pb.x and pa.y != pb.y:
+				return false
+		previous = tile
+		if tile == a or tile == b:
+			continue
+		var top := elevation(scene,tile) + (FEET_PER_HEX if tile in scene.rocks else 0)
+		var height := lerpf(elevation(scene,a),elevation(scene,b),t) + eye + 4.0 * arc * t * (1.0-t)
+		if top > height or (tile in scene.rocks and is_equal_approx(top,height)):
+			return false
+	return true
+
+static func line_of_sight(scene: Dictionary, a: int, b: int) -> bool:
+	return occupiable(scene,a) and occupiable(scene,b) and _clear_ray(scene,a,b,5.0)
+
+static func high_ground(scene: Dictionary, a: int, b: int) -> int:
+	return HIGH_GROUND_BONUS if elevation(scene,a)-elevation(scene,b) >= FEET_PER_HEX else 0
+
+static func jump_plan(scene: Dictionary, a: int, b: int, strength: int, budget: int, blocked: Array, running := false) -> Dictionary:
+	if a == b or not occupiable(scene,b) or b in blocked:
+		return {}
+	var gap := hex_distance(scene,a,b)
+	var rise := maxi(0,elevation(scene,b) - elevation(scene,a))
+	var long_feet := strength if running else strength / 2
+	var high_feet := maxi(0,3 + floori((strength-10)/2.0))
+	if not running:
+		high_feet /= 2
+	var distance := gap * FEET_PER_HEX
+	var over := maxi(distance-long_feet,rise-high_feet)
+	var cost := maxi(gap,ceili(rise/float(FEET_PER_HEX)))
+	if over > FEET_PER_HEX or cost > budget and budget >= 0:
+		return {}
+	if not _clear_ray(scene,a,b,0.0,maxf(4.0,high_feet + float(maxi(0,over)))):
+		return {}
+	return {"cost":cost,"dc":10 + over if over > 0 else 0}

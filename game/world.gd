@@ -179,6 +179,8 @@ DM:""" % s.scene.name)
 	else:
 		bp = await Architect.design(s.scene.name, desc, biome, "court", models if s.has("story") else null)
 	s.world.places.court.blueprint = bp
+	if s.has("story"):
+		Architect.raise_terrain(s.scene,bp)
 	Sites.populate(s.scene,s.world.places.court,bp)
 	if s.scene.has("shape"):
 		reveal(s)
@@ -348,6 +350,8 @@ DM:""" % [world.region.premise,title,desc,title])
 		var shape: int = Architect.shape_id(bp) if s.has("story") else 1+(int(s.scene.shape)+world.places.size()-1)%3
 		var limit: int = Architect.obstacle_count(bp) if s.has("story") else 26
 		Sites.expand(scene, shape, limit)
+		if s.has("story"):
+			Architect.raise_terrain(scene,bp)
 	return {"scene":scene, "description":desc, "blueprint":bp}
 
 static func _absence(s: Dictionary, id: String, models) -> String:
@@ -422,6 +426,7 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 	s.at = w.arrival
 	for member in s.party.values():
 		member.at = w.arrival
+		member.runup = 0
 	if s.scene.has("shape"):
 		reveal(s)
 	return text
