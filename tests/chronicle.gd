@@ -109,6 +109,10 @@ func run():
 	assert(heir != keeper and Chronicle.alive(s, "keeper") and keeper in Chronicle.dead_names(s))
 	assert(s.story.sites.court.npc == heir and Campaign.valid(s))
 	assert(Chronicle._guess(s, "I stab %s the %s" % [keeper, s.residents.keeper.role]) == "")
+	var fallen_name: String = s.chronicle.fates.keeper[0]
+	s.chronicle.fates.keeper[0] = heir.split(" ")[0] + " Coal-Eye"
+	assert(Chronicle._guess(s, "I stab %s" % heir) == "keeper" and Chronicle._guess(s, "I stab %s Coal-Eye" % heir.split(" ")[0]) == "")
+	s.chronicle.fates.keeper[0] = fallen_name
 	assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == "keeper" and f.cause == fact.id and heir in f.text))
 	assert(Director.narration_defect(s, "%s waves you over and pours an ale by the hearth." % keeper, "look around") == "dead")
 	assert(Chronicle.check(s, "host", "I kill " + keeper, {"kind":"killed","target":keeper}).error == "dead")

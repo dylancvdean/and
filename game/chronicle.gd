@@ -242,10 +242,13 @@ static func _named(s: Dictionary, resident: String, text: String) -> bool:
 
 static func _guess(s: Dictionary, action: String) -> String:
 	var words := _words(action)
+	var living := []
+	for person in s.get("residents", {}).values():
+		living.append_array(_words(str(person.name)))
 	for name in dead_names(s):
-		var parts := _words(str(name))
-		if parts and parts[0].length() >= 3 and parts[0] in words:
-			return ""
+		for token in _words(str(name)):
+			if token.length() >= 3 and token in words and token not in living:
+				return ""
 	var here := present(s)
 	var named := here.filter(func(id): return _named(s, id, action))
 	if named.size() > 1:
