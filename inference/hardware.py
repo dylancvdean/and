@@ -77,9 +77,14 @@ def vulkan_gpus(report):
         if not vendor_id or (vendor := VENDORS.get(int(vendor_id[1], 16))) is None:
             continue
         if "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" in block:
-            heaps = re.findall(r"size\s*=\s*(\d+)[^\n]*\n\s*flags:[^\n]*\n\s*MEMORY_HEAP_DEVICE_LOCAL_BIT", block)
+            heaps = []
+            memory = re.split(r"(?m)^[ \t]*memoryTypes:", block, maxsplit=1)[0]
+            for heap in re.split(r"(?m)^[ \t]*memoryHeaps\[\d+\]:[^\n]*", memory)[1:]:
+                size = re.search(r"(?m)^[ \t]*size[ \t]*=[ \t]*(\d+)", heap)
+                if size and re.search(r"\bMEMORY_HEAP_DEVICE_LOCAL_BIT\b", heap):
+                    heaps.append(int(size[1]))
             if heaps:
-                yield GPU(vendor, max(map(int, heaps)))
+                yield GPU(vendor, max(heaps))
 
 
 def windows_gpus():

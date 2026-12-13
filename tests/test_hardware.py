@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from inference.hardware import GIB, GPU, Host, MODELS, RUNTIMES, TIERS, catalog
+from inference.hardware import GIB, GPU, Host, MODELS, RUNTIMES, TIERS, catalog, vulkan_gpus
 from inference.launcher import Controller, launch_options, launch_runtime
 from inference.provision import fetch, runtime
 
@@ -28,6 +28,41 @@ class LauncherTest(unittest.TestCase):
 
 
 class HardwareTest(unittest.TestCase):
+    def test_vulkan_device_local_heaps_with_and_without_budget(self):
+        report = """GPU0:
+    vendorID = 0x1002
+    deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+VkPhysicalDeviceMemoryProperties:
+    memoryHeaps: count = 3
+        memoryHeaps[0]:
+            size   = 34359738368 (32.00 GiB)
+            flags: count = 0
+        memoryHeaps[1]:
+            size   = 12884901888 (12.00 GiB)
+            budget = 10737418240 (10.00 GiB)
+            usage  = 1073741824 (1.00 GiB)
+            flags: count = 2
+                MEMORY_HEAP_MULTI_INSTANCE_BIT
+                MEMORY_HEAP_DEVICE_LOCAL_BIT
+        memoryHeaps[2]:
+            size   = 268435456 (256.00 MiB)
+            flags: count = 1
+                MEMORY_HEAP_DEVICE_LOCAL_BIT
+    memoryTypes: count = 3
+GPU1:
+    vendorID = 0x8086
+    deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+    memoryHeaps: count = 1
+        memoryHeaps[0]:
+            size = 8589934592 (8.00 GiB)
+            flags: count = 1
+                MEMORY_HEAP_DEVICE_LOCAL_BIT
+"""
+        gpus = tuple(vulkan_gpus(report))
+        self.assertEqual(gpus, (GPU("amd", 12 * GIB), GPU("intel", 8 * GIB)))
+        result = catalog(Host("linux", "x64", 32 * GIB, gpus))
+        self.assertEqual((result["backend"], result["recommended"]), ("vulkan", "gpu-12"))
+
     def test_apple(self):
         for size in (8, 16, 24, 32, 64, 128, 192):
             with self.subTest(size=size):
