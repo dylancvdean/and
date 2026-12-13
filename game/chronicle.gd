@@ -32,9 +32,10 @@ const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","s
 # A dead resident's post is taken up by the first free name.
 const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
 const PRONOUNS = ["him","her","them"]
-const ACTION_PREFIXES = ["i","we","do","please"]
+const ACTION_PREFIXES = ["i","we","do","please","just","now","again","very","quite","rather","really","actually","still"]
 const OBJECT_BOUNDARIES = ["and","but","then","with","using","at","in","on","to","for","from",
-	"beside","near","by","behind","before","after","next","while","without","who","that"]
+	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
+	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","unless","until","instead"]
 static var _pending := PackedStringArray()
 
 const DEATH = ["dead","death","died","slain","grave","corpse","body","buried","killed","murdered","late","mourn","remains","memory","ghost"]
@@ -244,11 +245,16 @@ static func intent(action: String) -> String:
 
 static func _predicate(action: String) -> PackedStringArray:
 	var words := _words(action)
-	while words and words[0] in ACTION_PREFIXES:
-		words = words.slice(1)
-	if words.size() > 2 and words[0] in ["try","attempt"] and words[1] == "to":
-		words = words.slice(2)
-	return words
+	var i := 0
+	while i < words.size():
+		var word := words[i]
+		if word in ACTION_PREFIXES or (word.length() > 3 and word.ends_with("ly")):
+			i += 1
+		elif word in ["try","attempt"] and i + 1 < words.size() and words[i + 1] == "to":
+			i += 2
+		else:
+			break
+	return words.slice(i)
 
 static func _verb_kind(word: String) -> String:
 	for kind in PROPOSALS:
@@ -259,7 +265,7 @@ static func _verb_kind(word: String) -> String:
 
 static func _guess(s: Dictionary, action: String) -> String:
 	var words := _predicate(action)
-	if words.is_empty() or _verb_kind(words[0]).is_empty():
+	if words.is_empty() or intent(action).is_empty():
 		return ""
 	var object := PackedStringArray()
 	for word in words.slice(1):
@@ -268,27 +274,35 @@ static func _guess(s: Dictionary, action: String) -> String:
 		if object.is_empty() and word in ["the","a","an"]:
 			continue
 		object.append(word)
-	if object.is_empty():
+	if object.is_empty() or Array(object).any(func(word): return word.ends_with("'s")):
 		return ""
-	var phrase := " ".join(object)
+	var phrase := " " + " ".join(object) + " "
 	var shared := []
 	for name in dead_names(s):
 		var parts := _words(str(name))
-		if parts and (phrase + " ").begins_with(" ".join(parts) + " "):
+		if parts and (" " + " ".join(parts) + " ") in phrase:
 			return ""
 		shared.append_array(parts)
 	var here := present(s)
-	var named := here.filter(func(id):
-		var person: Dictionary = s.residents[id]
-		var name := _words(person.name)
-		var role := _words(person.role)
-		return object == name or object == role or (object.size() == 1 and object[0].length() >= 3
-			and object[0] not in shared and object[0] in name))
-	if named.size() == 1:
-		return named[0]
-	if here.size() == 1 and phrase in PRONOUNS:
+	var full := here.filter(func(id):
+		return phrase.begins_with(" " + " ".join(_words(s.residents[id].name)) + " "))
+	if full:
+		return full[0] if full.size() == 1 else ""
+	if object[0] in shared:
+		return ""
+	var named := here.filter(func(id): return _matches_reference(s.residents[id],object,phrase))
+	if named:
+		return named[0] if named.size() == 1 else ""
+	if here.size() == 1 and object.size() == 1 and object[0] in PRONOUNS:
 		return here[0]
 	return ""
+
+static func _matches_reference(person: Dictionary, object: PackedStringArray, phrase: String) -> bool:
+	var role := _words(person.role)
+	for i in role.size():
+		if phrase.begins_with(" " + " ".join(role.slice(i)) + " "):
+			return true
+	return object[0].length() >= 3 and object[0] in _words(person.name)
 
 # Validates a proposed consequence against the ledger. Returns
 # {"kind","target"} or {"error": reason}.

@@ -20,6 +20,10 @@ class Liar:
 func _initialize():
 	run.call_deferred()
 
+func _check_action(s: Dictionary, row: Array):
+	assert(Chronicle.intent(row[0]) == row[1], "Wrong intent: " + row[0])
+	assert(Chronicle._guess(s,row[0]) == row[2], "Wrong target: " + row[0])
+
 func travel(game, s: Dictionary, dest: String) -> Dictionary:
 	var walked = await game.turn(s, "host", "walk", "", int(World.public_view(s).exits[dest]))
 	assert(walked)
@@ -43,12 +47,54 @@ func run():
 	assert(padded.world.region.guild.begins_with("  "))
 	# Killing the Lantern Reach keeper cannot leave the court without a keeper.
 	var iona: String = reach.residents.keeper.name
+	var actions := [
+		["I stab the keeper","harmed","keeper"],
+		["I stab Iona Reed twice","harmed","keeper"],
+		["I quickly stab Iona Reed","harmed","keeper"],
+		["Please, I very suddenly try to quietly stab Reed twice","harmed","keeper"],
+		["I helpfully bandage Iona twice","aided","keeper"],
+		["I stab the bandit beside Iona Reed","harmed",""],
+		["I kill the bandit beside Iona Reed","killed",""],
+		["I stab the bandit guarding Iona Reed","harmed",""],
+		["I stab Iona Reed beside the bandit","harmed","keeper"],
+		["I stab Iona Reed without killing them","harmed","keeper"],
+		["I disarm Iona Reed without killing them","",""],
+		["I stab the bandit and help Iona Reed","harmed",""],
+		["I deliberately do not kill Iona Reed","",""],
+		["I never stab Iona Reed","",""],
+		["I carefully avoid killing Iona Reed","",""],
+		["I bandage Iona Reed without hurting them","aided","keeper"],
+		["Can I help you?","",""],
+	]
+	var at_iona := reach.duplicate(true)
+	at_iona.at = at_iona.scene.keeper
+	at_iona.party.host.at = at_iona.at
+	var rejected := PackedStringArray()
+	for row in actions.slice(0,3):
+		var harmed := {}
+		for seed in 40:
+			game.rng.seed = seed
+			var tried := await game.turn(at_iona,"host",row[0],"",-1)
+			if tried and tried.state.chronicle.facts.any(func(f): return f.kind == "harmed" and f.target == "keeper"):
+				harmed = tried.state
+				break
+		if not harmed or harmed.factions.folk.standing >= 0 or "Success" not in harmed.journal.back():
+			rejected.append(row[0])
+	assert(rejected.is_empty(), "Attacks did not roll and record harm: " + ", ".join(rejected))
+	for row in actions:
+		_check_action(reach,row)
 	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
 	Chronicle.take_notes(reach)
 	assert(Residents.public_view(reach, "host").is_empty())
 	Chronicle._simulate(reach, "court")
 	Chronicle.take_notes(reach)
 	assert(Chronicle.alive(reach, "keeper") and reach.residents.keeper.name != iona and Residents.public_view(reach, "host").size() == 1)
+	for row in [
+		["I stab Iona Reed twice","harmed",""],
+		["I quickly stab Iona the gate keeper","harmed",""],
+		["I quickly stab the keeper twice","harmed","keeper"],
+	]:
+		_check_action(reach,row)
 	assert(Campaign.valid(reach))
 
 	var s: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
