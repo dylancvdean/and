@@ -619,12 +619,12 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var pending: Dictionary = original.get("clarifications",{}).get(seat,{})
 	var parts := action.split(" ",false,2)
 	var mode := parts[0] if parts else ""
-	var context := {}
 	var chosen := {}
+	var replying := false
 	if tile == -1 and mode in ["/clarify_pick","/clarify_reply","/clarify_cancel"]:
 		if pending.is_empty() or parts.size() < 2 or parts[1] != pending.id:
 			return {}
-		if mode == "/clarify_cancel":
+		if mode == "/clarify_cancel" or (mode == "/clarify_reply" and parts.size() == 3 and parts[2].strip_edges().to_lower().rstrip(".!") == "cancel"):
 			var cleared := original.duplicate(true)
 			clear_clarification(cleared,seat)
 			return {"state":cleared,"path":[]}
@@ -639,42 +639,17 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			action = parts[2].strip_edges()
 			if not Reach.text_ok(action,450) or action.begins_with("/"):
 				return {}
-			context = {"question":pending.question,"original_request":pending.request,
-				"options":pending.options.map(func(option): return option.label)}
+			replying = true
 	var local := scope(original,actor)
-	var result := {}
-	if context:
-		var remaining := Rulings.remaining_options(local,action,pending.options)
-		if remaining != pending.options:
-			var legal := Rulings.clarification_actions(local,actor)
-			remaining = remaining.filter(func(option): return option in legal)
-			if remaining.size() == 1:
-				chosen = remaining[0]
-			else:
-				var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
-				result = {"clarification":{"question":question,"options":remaining}}
-				action = pending.request
-		elif Chronicle.rejected_reference(action):
+	var result: Dictionary
+	if replying:
+		result = await resolve_reply(local,actor,action,target,pending)
+		if result.is_empty():
 			return {"state":original.duplicate(true),"path":[]}
-		else:
-			chosen = Rulings.clarification_reply(local,action,pending.options)
-	if result.is_empty():
-		result = await _turn(local,actor,action,target,tile,context) if not chosen else await resolve_clarification(local,actor,chosen)
-	if result.has("choice"):
-		for option in pending.options:
-			if option.label == result.choice:
-				result = await resolve_clarification(local,actor,option)
-				break
-	if not result and context:
-		var reply := action.to_lower()
-		for prefix in ["i meant to target ","i meant ","i mean ","at "]:
-			if reply.begins_with(prefix):
-				var option := Rulings.clarification_target(local,reply.trim_prefix(prefix),pending.options)
-				if option:
-					result = await resolve_clarification(local,actor,option)
-				break
-		if not result:
-			return {"state":original.duplicate(true),"path":[]}
+	elif chosen:
+		result = await resolve_clarification(local,actor,chosen)
+	else:
+		result = await _turn(local,actor,action,target,tile)
 	if result.has("clarification"):
 		if seat not in original.claims:
 			return {}
@@ -682,7 +657,7 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 		if not next.has("clarifications"):
 			next.clarifications = {}
 		var item: Dictionary = result.clarification
-		item.merge({"id":Crypto.new().generate_random_bytes(16).hex_encode(),"actor":actor,"site":local.world.id,"request":action})
+		item.merge({"id":Crypto.new().generate_random_bytes(16).hex_encode(),"actor":actor,"site":local.world.id,"request":result.get("request",action)})
 		next.clarifications[seat] = item
 		return {"state":next,"path":[]}
 	if result:
@@ -694,6 +669,46 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			settle(result.state,Chronicle.digest(local),actor)
 		resume_encounter(result.state,original)
 	return result
+
+func resolve_reply(s: Dictionary, actor: String, text: String, target: String, pending: Dictionary) -> Dictionary:
+	var options: Array = pending.options
+	var reference := Rulings.clarification_reply(s,text,options)
+	if reference.has("remaining"):
+		if reference.remaining == options:
+			return {}
+		var legal := Rulings.clarification_actions(s,actor)
+		var remaining: Array = reference.remaining.filter(func(option): return option in legal)
+		if remaining.size() == 1:
+			return await resolve_clarification(s,actor,remaining[0])
+		var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
+		return {"clarification":{"question":question,"options":remaining},"request":pending.request}
+	if reference.has("chosen"):
+		return await resolve_clarification(s,actor,reference.chosen)
+	var reply := text.to_lower().strip_edges().rstrip(".!?")
+	if reply in ["wait","ready","do nothing"]:
+		var legal := Rulings.clarification_actions(s,actor)
+		var op := "guard" if s.combat else "wait"
+		for option in legal:
+			if option.op == op:
+				return await resolve_clarification(s,actor,option)
+		return {}
+	var context := {"question":pending.question,"original_request":pending.request,
+		"options":options.map(func(option): return option.label)}
+	var result := await _turn(s,actor,text,target,-1,context)
+	if result.has("choice"):
+		for option in options:
+			if option.label == result.choice:
+				return await resolve_clarification(s,actor,option)
+		return {}
+	if result:
+		return result
+	for prefix in ["i meant to target ","i meant ","i mean ","at "]:
+		if reply.begins_with(prefix):
+			var matches := Rulings.matching_options(s,reply.trim_prefix(prefix),options)
+			if matches.size() == 1:
+				return await resolve_clarification(s,actor,matches[0])
+			break
+	return {}
 
 func resolve_clarification(s: Dictionary, actor: String, chosen: Dictionary) -> Dictionary:
 	var legal := Rulings.clarification_actions(s,actor)

@@ -73,7 +73,7 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(answered and Chronicle.alive(answered,"keeper") and "Knock out Iona Reed" in answered.journal.back())
 	var replied := await game.turn(loaded,"host","/clarify_reply %s I bandage Iona Reed" % token,"",-1)
 	assert(replied and "DC " in replied.state.journal.back() and replied.state.turn == start.turn + 1 and not replied.state.has("clarifications"))
-	for answer in ["second","option 2","The second one?"]:
+	for answer in ["second","option 2","The second one?","Can I go with option 2?"]:
 		var selected := await game.turn(loaded,"host","/clarify_reply %s %s" % [token,answer],"",-1)
 		assert(selected and "Knock out Iona Reed" in selected.state.journal.back() and not selected.state.has("clarifications"),answer)
 	var knockout := await game.turn(loaded,"host","/clarify_reply %s knock her out" % token,"",-1)
@@ -99,6 +99,11 @@ func clarifications(game: Campaign, start: Dictionary):
 	var neither := await game.turn(loaded,"host","/clarify_reply %s Not Iona Reed" % token,"",-1)
 	assert(neither and neither.state.turn == start.turn and neither.state.clarifications.host.options.is_empty())
 	assert(Campaign.valid(neither.state))
+	var replacement_prefix: String = "/clarify_reply %s " % neither.state.clarifications.host.id
+	for action in ["Wait","Ready","Cancel"]:
+		var replacement := await game.turn(neither.state,"host",replacement_prefix + action,"",-1)
+		assert(replacement and not replacement.state.has("clarifications"),action)
+		assert(replacement.state.turn == start.turn + (0 if action == "Cancel" else 1),action)
 	var risk_preserved := false
 	for seed in 40:
 		game.rng.seed = seed
@@ -140,10 +145,11 @@ func clarifications(game: Campaign, start: Dictionary):
 		{"op":"kill","target":"keeper"},{"op":"aid","target":"keeper"},{"op":"wait","target":""}]}
 	var three := await live.turn(start,"host","I'm deciding what to do","",-1)
 	var three_token: String = three.state.clarifications.host.id
-	var narrowed := await live.turn(three.state,"host","/clarify_reply %s Not the second one" % three_token,"",-1)
-	assert(narrowed and narrowed.state.turn == start.turn and narrowed.state.clarifications.host.id != three_token)
-	assert(narrowed.state.clarifications.host.options.map(func(option): return option.op) == ["kill","wait"])
-	assert(narrowed.state.clarifications.host.request == three.state.clarifications.host.request)
+	for rejection in ["Not the second one","Not option 2","Not 2","Not Aid Iona Reed"]:
+		var narrowed := await live.turn(three.state,"host","/clarify_reply %s %s" % [three_token,rejection],"",-1)
+		assert(narrowed and narrowed.state.turn == start.turn and narrowed.state.clarifications.host.id != three_token,rejection)
+		assert(narrowed.state.clarifications.host.options.map(func(option): return option.op) == ["kill","wait"],rejection)
+		assert(narrowed.state.clarifications.host.request == three.state.clarifications.host.request,rejection)
 	var company := start.duplicate(true)
 	assert(Campaign.add_member(company,"p2","Cora","Guardian",true))
 	var companion := await game.turn(company,"p2",cases[0][0],"",-1,"host")
@@ -165,6 +171,11 @@ func clarifications(game: Campaign, start: Dictionary):
 	liar.target = "Iona Reed"
 	liar.kind = "harmed"
 	assert(await Chronicle.propose(start,"host",bystander,"Iona Reed falls.",liar) == "")
+	var coordinated := "attack the keeper but tell Iona Reed to surrender"
+	assert(Chronicle.excluded_residents(start,coordinated).is_empty())
+	var proof := start.duplicate(true)
+	assert(await Chronicle.propose(proof,"host",coordinated,"",null))
+	assert(proof.chronicle.facts.any(func(fact): return fact.kind == "harmed" and fact.target == "keeper"))
 	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():
@@ -208,6 +219,7 @@ func run():
 		["I kill anyone other than Iona Reed","killed",""],
 		["I kill anyone but Iona Reed","",""],
 		["I kill not Iona Reed","killed",""],
+		["attack the keeper but tell Iona Reed to surrender","harmed","keeper"],
 		["I stab the bandit beside Iona Reed","harmed",""],
 		["I kill the bandit beside Iona Reed","killed",""],
 		["I stab the bandit guarding Iona Reed","harmed",""],

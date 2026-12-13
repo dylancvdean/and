@@ -53,34 +53,28 @@ static func clarification(proposal, legal: Array) -> Dictionary:
 
 static func clarification_reply(s: Dictionary, text: String, options: Array) -> Dictionary:
 	var reply := text.to_lower().strip_edges().rstrip(".!?").strip_edges()
+	for prefix in ["can i go with ","can we go with ","i'll go with ","i choose "]:
+		if reply.begins_with(prefix):
+			reply = reply.trim_prefix(prefix)
+			break
+	var rejected := Chronicle.rejected_reference(reply)
+	var matches := matching_options(s,rejected if rejected else reply,options)
+	if rejected:
+		return {"remaining":options.filter(func(option): return option not in matches)}
+	return {"chosen":matches[0]} if matches.size() == 1 else {}
+
+static func matching_options(s: Dictionary, reply: String, options: Array) -> Array:
 	var ordinal := reply.trim_prefix("option ").trim_prefix("the ").trim_suffix(" one")
 	var index := ["first","second","third","fourth"].find(ordinal)
 	if ordinal.is_valid_int():
 		index = int(ordinal) - 1
 	if index in range(options.size()):
-		return options[index]
+		return [options[index]]
 	for option in options:
 		if reply == option.label.to_lower() or (option.op == "wait" and reply in ["wait","do nothing"]):
-			return option
-	return clarification_target(s,reply,options)
-
-static func remaining_options(s: Dictionary, text: String, options: Array) -> Array:
-	var rejected := Chronicle.rejected_reference(text)
-	if rejected.is_empty():
-		return options
-	var target := Chronicle.clarification_reference(s,rejected)
-	if target:
-		return options.filter(func(option): return option.op not in RESIDENT_ACTIONS or option.target != target)
-	var option := clarification_reply(s,rejected,options)
-	return options.filter(func(candidate): return candidate != option) if option else options
-
-static func clarification_target(s: Dictionary, reply: String, options: Array) -> Dictionary:
+			return [option]
 	var target := Chronicle.clarification_reference(s,reply)
-	if target:
-		var matches := options.filter(func(option): return option.op in RESIDENT_ACTIONS and option.target == target)
-		if matches.size() == 1:
-			return matches[0]
-	return {}
+	return options.filter(func(option): return option.op in RESIDENT_ACTIONS and option.target == target) if target else []
 
 static func clarified_resident(s: Dictionary, actor: String, option: Dictionary, adjustment: int, rng) -> String:
 	var action := str(option.label)

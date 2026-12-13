@@ -354,28 +354,30 @@ static func clarification_reference(s: Dictionary, text: String) -> String:
 	return ""
 
 static func rejected_reference(text: String) -> String:
-	var words := _predicate(text)
+	var words := text.strip_edges().split(" ",false)
 	if words:
 		var length := _exclusion_length(words,0)
 		if length and words.size() > length:
-			return " ".join(words.slice(length)).rstrip(".!?")
+			return " ".join(words.slice(length))
 	return ""
 
 static func excluded_residents(s: Dictionary, text: String) -> Array:
 	var words := _predicate(text)
 	var excluded := []
 	for i in words.size():
+		if words[i] in COORDINATORS + [",","to","by","while"] and _speech_after(words,i+1):
+			break
 		var length := _exclusion_length(words,i)
-		if length:
+		if length and i+length < words.size() and not _speech_after(words,i+length) and not _verb_kind(words[i+length]):
 			var ref := _read_target(s,words.slice(i + length - 1))
 			if ref.has("target"):
 				excluded.append(ref.target)
 	return excluded
 
 static func _exclusion_length(words: PackedStringArray, index: int) -> int:
-	if words[index] in ["not","never","except","but","don't","cannot","can't"]:
+	if words[index] in ["not","never","except","don't","cannot","can't"]:
 		return 1
-	if words[index] == "other" and index+1 < words.size() and words[index+1] == "than":
+	if index+1 < words.size() and ((words[index] == "other" and words[index+1] == "than") or (words[index] == "but" and words[index+1] == "not")):
 		return 2
 	return 0
 
