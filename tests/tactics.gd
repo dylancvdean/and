@@ -429,4 +429,19 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 			hurt = true
 			break
 	assert(hurt)
+
+	# 16. Director v2 defect filter (opener, ngram, leak, ghost, ramble) and sentence trimming
+	assert(Director.narration_defect(stunt_s, "Something stirs below the surface of the old courtyard.") == "opener")
+	assert(Director.narration_defect(stunt_s, "You take 4 HP damage from the fall.") == "leak")
+	stunt_s.journal.append("Rowan: Listen\nDM: Cold sea fog curls around the iron rim of the old stone well.")
+	assert(Director.narration_defect(stunt_s, "Rain falls while sea fog curls around the iron rim tonight.") == "ngram")
+	assert(Director._trim_sentences("First sentence. Second sentence. Third sentence. Fourth sentence.", 3) == "First sentence. Second sentence. Third sentence.")
+	var ghost_s := stunt_s.duplicate(true)
+	ghost_s.world = {"id": "quay"}
+	ghost_s.story = {"sites": {
+		"court": {"name": "Taproom", "description": "Warm tavern.", "npc": "Maren", "role": "barkeep"},
+		"quay": {"name": "Quay", "description": "Wet pier.", "npc": "Voss", "role": "ferryman"}
+	}}
+	assert(Director.narration_defect(ghost_s, "Maren pours an ale beside the wet pilings.", "I inspect the pier") == "ghost")
+	assert(Director.narration_defect(ghost_s, "Voss coils a wet hawser beside the creaking pilings.", "I inspect the pier") == "")
 	return true

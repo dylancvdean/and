@@ -99,16 +99,128 @@ static func is_narration(s: Dictionary, prose: String) -> bool:
 					return false
 	return true
 
-const STORY_EXAMPLES = """
-Example exchanges (match this grounded, earthy, 2-3 sentence tabletop DM voice):
+const STORY_EXAMPLE = """
+Example (match this grounded, earthy, 2-3 sentence tabletop DM voice):
 Player: I pry up the loose floorboard beside the hearth.
 Table: Investigation · d20 (15) + 2 vs DC 12 · Success.
 DM: The warped oak plank gives with a dry crack, kicking up a puff of peat-dust and ash. Tucked between the joists lies a wax-wrapped bundle smelling faintly of tar and bitter herbs.
-
-Player: I swing my halberd at the warg's flank.
-Table: Rowan hits Barrow warg for 9 damage (d20 (16) + 5 vs AC 12 · Flanking).
-DM: Your blade bites deep behind the beast's shoulder as it lunges at your companion. Dark blood spatters the wet flagstones and the warg snarls, skidding back on hooked claws.
 """
+
+static func _words(text: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	var cur := ""
+	var low := text.to_lower()
+	for i in low.length():
+		var ch := low.substr(i, 1)
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "'":
+			cur += ch
+		else:
+			if not cur.is_empty():
+				out.append(cur)
+				cur = ""
+	if not cur.is_empty():
+		out.append(cur)
+	return out
+
+static func _recent_dm_lines(s: Dictionary, limit := 8) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var recent: Array = s.get("journal", []).slice(-limit)
+	for entry in recent:
+		for line in str(entry).split("\n"):
+			if line.begins_with("DM: "):
+				var body := line.substr(4).strip_edges()
+				if not body.is_empty():
+					lines.append(body)
+	return lines
+
+static func _has_ngram_overlap(w: PackedStringArray, prev_w: PackedStringArray, n := 6) -> bool:
+	if w.size() < n or prev_w.size() < n:
+		return false
+	var seen := {}
+	for i in range(prev_w.size() - n + 1):
+		var key := ""
+		for k in n:
+			key += prev_w[i + k] + " "
+		seen[key] = true
+	for i in range(w.size() - n + 1):
+		var key := ""
+		for k in n:
+			key += w[i + k] + " "
+		if seen.has(key):
+			return true
+	return false
+
+static func _has_mech_leak(prose: String) -> bool:
+	var rx := RegEx.new()
+	rx.compile("(?i)\\b(\\d+/\\d+\\s*hp|\\d+\\s*hp|dc\\s*\\d+|ac\\s*\\d+|d20)\\b")
+	return rx.search(prose) != null
+
+static func _is_ramble(prose: String) -> bool:
+	var w := _words(prose)
+	if w.size() > 70:
+		return true
+	var rx := RegEx.new()
+	rx.compile("[.!?]+")
+	for chunk in rx.sub(prose, "\n", true).split("\n"):
+		if _words(chunk).size() > 40:
+			return true
+	return false
+
+static func _has_ghost_npc(s: Dictionary, prose: String, action: String) -> bool:
+	if not s.has("story") or not s.has("world"):
+		return false
+	var cur_id: String = str(s.world.get("id", ""))
+	var sites_map: Dictionary = s.story.get("sites", {})
+	var cur_npc: String = str(sites_map.get(cur_id, {}).get("npc", "")).to_lower()
+	var prose_w := {}
+	for tok in _words(prose):
+		prose_w[tok] = true
+	var act_w := {}
+	for tok in _words(action):
+		act_w[tok] = true
+	for sid in sites_map.keys():
+		if str(sid) == cur_id:
+			continue
+		var npc_name: String = str(sites_map[sid].get("npc", "")).strip_edges()
+		if npc_name.is_empty():
+			continue
+		var first := npc_name.get_slice(" ", 0).to_lower()
+		if first.length() >= 4 and first != cur_npc.get_slice(" ", 0) and prose_w.has(first) and not act_w.has(first):
+			return true
+	return false
+
+static func narration_defect(s: Dictionary, prose: String, action := "") -> String:
+	if not is_narration(s, prose):
+		return "invalid"
+	var w := _words(prose)
+	if w.size() < 4:
+		return "short"
+	if _has_ghost_npc(s, prose, action):
+		return "ghost"
+	if _is_ramble(prose):
+		return "ramble"
+	if _has_mech_leak(prose):
+		return "leak"
+	var prior := _recent_dm_lines(s, 8)
+	if prior.size() > 0:
+		var last_w := _words(prior[prior.size() - 1])
+		if last_w.size() >= 2 and w.size() >= 2 and w[0] == last_w[0] and w[1] == last_w[1]:
+			return "opener"
+	for prev in prior:
+		if _has_ngram_overlap(w, _words(prev), 6):
+			return "ngram"
+	return ""
+
+static func _trim_sentences(text: String, max_sents := 3) -> String:
+	var rx := RegEx.new()
+	rx.compile("[^.!?]+[.!?][\"']?")
+	var matches := rx.search_all(text)
+	if matches.is_empty():
+		return text
+	var kept := PackedStringArray()
+	for i in mini(matches.size(), max_sents):
+		kept.append(matches[i].get_string().strip_edges())
+	return " ".join(kept)
 
 static func _clean_prose(raw: String) -> String:
 	var kept := PackedStringArray()
@@ -124,7 +236,28 @@ static func _clean_prose(raw: String) -> String:
 		kept.append(line)
 		if kept.size() >= 2:
 			break
-	return " ".join(kept).left(1200)
+	return _trim_sentences(" ".join(kept).strip_edges(), 3).left(1200)
+
+static func _is_high_stakes(result: String) -> bool:
+	if result.is_empty() or result == "No mechanical change.":
+		return false
+	for marker in ["d20", "damage", "mishap", "Failure", "Success", "Critical", "Slain", "hits ", "misses "]:
+		if marker in result:
+			return true
+	return false
+
+func _judge_pair(facts: String, action: String, result: String, c1: String, c2: String) -> int:
+	if not models or not models.has_method("generate_with"):
+		return 1
+	var jprompt := """Pick the better DM narration (1 or 2) matching the Table ruling, present characters, and gritty tone. Reply ONLY 1 or 2.
+Scene: %s
+Action: %s
+Table: %s
+1: %s
+2: %s
+Best:""" % [facts.get_slice("\n", 0), action, result, c1, c2]
+	var ans: String = await models.generate_with(true, jprompt, {"max_tokens": 4, "temperature": 0.0})
+	return 2 if "2" in ans else 1
 
 func narrate(s, action, result) -> String:
 	if not models:
@@ -188,7 +321,7 @@ func narrate(s, action, result) -> String:
 	# approved facts. The public transcript uses a separately editable guide.
 	var prompt: String = "DM Notebook\nTone & rules: " + s.get("guide",Reach.NOTES) + "\n" + facts
 	if s.has("story"):
-		prompt += STORY_EXAMPLES
+		prompt += STORY_EXAMPLE
 	else:
 		prompt += """
 Player: I wet my fingers in the shallows.
@@ -197,26 +330,49 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 """
 	var suffix: String = "\nPlayer: " + action + "\nTable: " + result + "\nDM: "
 	var guard_on: bool = true
+	var base_temp: float = 0.72
 	if models and "config" in models and models.config is Dictionary:
 		guard_on = bool(models.config.get("review_guard", true))
-	for attempt in 2:
-		var try_suffix := suffix if attempt == 0 else suffix + "In response, "
-		var raw_prose = await Memory.request(s,models,false,prompt,try_suffix)
-		var prose := _clean_prose(("In response, " + raw_prose) if attempt > 0 and raw_prose else raw_prose)
-		if not is_narration(s,prose):
-			continue
-		if not guard_on:
-			return prose
-		var review = await models.structured("""Review this DM narration against the mechanical Table ruling.
-APPROVE rich sensory atmosphere, weather, body language, and natural NPC dialogue.
-REJECT ONLY if the narration directly contradicts the roll outcome (success vs failure), invents un-earned items/gold/healing, or kills/maims a character not killed by the ruling.
-Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
-Context: %s
-Ruling: %s
-Narration: %s""" % [facts, result, prose])
-		if review.get("verdict") == "accept":
-			return prose
-	return ""
+		base_temp = float(models.config.get("base_temp", 0.72))
+	var alt_ov := {"temperature": clampf(base_temp + 0.06, 0.0, 1.8), "top_p": 0.92}
+
+	# Low-stakes or unguarded turns: fast 1x Base with context-flush rescue on any defect.
+	if not guard_on or not _is_high_stakes(result):
+		var raw1 = await Memory.request(s, models, false, prompt, suffix, 2)
+		var c1 := _clean_prose(str(raw1))
+		var d1 := narration_defect(s, c1, action)
+		if d1.is_empty():
+			return c1
+		var raw_flush = await Memory.request(s, models, false, prompt, suffix, 0, alt_ov)
+		var cf := _clean_prose(str(raw_flush))
+		if narration_defect(s, cf, action).is_empty():
+			return cf
+		return c1 if is_narration(s, c1) else (cf if is_narration(s, cf) else "")
+
+	# High-stakes turns (rolls, combat, mishaps): Adaptive Best-of-2 + context-flush rescue.
+	var raw_a = await Memory.request(s, models, false, prompt, suffix, 2)
+	var ca := _clean_prose(str(raw_a))
+	var da := narration_defect(s, ca, action)
+	var raw_b = await Memory.request(s, models, false, prompt, suffix, 2, alt_ov)
+	var cb := _clean_prose(str(raw_b))
+	var db := narration_defect(s, cb, action)
+
+	if da.is_empty() and not db.is_empty():
+		return ca
+	if db.is_empty() and not da.is_empty():
+		return cb
+	if not da.is_empty() and not db.is_empty():
+		var raw_c = await Memory.request(s, models, false, prompt, suffix, 0, alt_ov)
+		var cc := _clean_prose(str(raw_c))
+		if narration_defect(s, cc, action).is_empty():
+			return cc
+		if is_narration(s, ca):
+			return ca
+		return cb if is_narration(s, cb) else (cc if is_narration(s, cc) else "")
+
+	# Both candidates are defect-free: ultra-fast 4-token Instruct picker.
+	var pick := await _judge_pair(facts, action, result, ca, cb)
+	return cb if pick == 2 else ca
 
 func loom(s: Dictionary, count := 3) -> Array:
 	var n := clampi(count, 2, 5)

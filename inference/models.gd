@@ -4,20 +4,20 @@ const CONFIG_PATH = "user://model_config.json"
 const DEFAULTS = {
 	"base_temp": 0.72,
 	"base_min_p": 0.06,
-	"base_top_p": 0.92,
-	"base_rep_penalty": 1.12,
-	"base_rep_window": 128,
-	"base_presence": 0.15,
-	"base_max_tokens": 160,
+	"base_top_p": 0.90,
+	"base_rep_penalty": 1.05,
+	"base_rep_window": 96,
+	"base_presence": 0.00,
+	"base_max_tokens": 100,
 	"instruct_temp": 0.10,
 	"loom_branches": 3,
 	"review_guard": true
 }
 const PRESETS = {
-	"Balanced DM":    {"base_temp":0.72,"base_min_p":0.06,"base_top_p":0.92,"base_rep_penalty":1.12,"base_rep_window":128,"base_presence":0.15,"base_max_tokens":160,"instruct_temp":0.10,"loom_branches":3,"review_guard":true},
-	"Tight & Grounded":{"base_temp":0.55,"base_min_p":0.08,"base_top_p":0.88,"base_rep_penalty":1.15,"base_rep_window":160,"base_presence":0.10,"base_max_tokens":144,"instruct_temp":0.08,"loom_branches":3,"review_guard":true},
-	"Wild Loom":      {"base_temp":0.95,"base_min_p":0.04,"base_top_p":0.96,"base_rep_penalty":1.10,"base_rep_window":128,"base_presence":0.25,"base_max_tokens":220,"instruct_temp":0.10,"loom_branches":4,"review_guard":false},
-	"Deterministic":  {"base_temp":0.20,"base_min_p":0.10,"base_top_p":0.85,"base_rep_penalty":1.05,"base_rep_window":96, "base_presence":0.00,"base_max_tokens":144,"instruct_temp":0.00,"loom_branches":2,"review_guard":true}
+	"Balanced DM":    {"base_temp":0.72,"base_min_p":0.06,"base_top_p":0.90,"base_rep_penalty":1.05,"base_rep_window":96, "base_presence":0.00,"base_max_tokens":100,"instruct_temp":0.10,"loom_branches":3,"review_guard":true},
+	"Tight & Grounded":{"base_temp":0.60,"base_min_p":0.07,"base_top_p":0.88,"base_rep_penalty":1.04,"base_rep_window":96, "base_presence":0.00,"base_max_tokens":96, "instruct_temp":0.08,"loom_branches":3,"review_guard":true},
+	"Wild Loom":      {"base_temp":0.92,"base_min_p":0.04,"base_top_p":0.95,"base_rep_penalty":1.06,"base_rep_window":128,"base_presence":0.05,"base_max_tokens":160,"instruct_temp":0.10,"loom_branches":4,"review_guard":false},
+	"Deterministic":  {"base_temp":0.20,"base_min_p":0.10,"base_top_p":0.85,"base_rep_penalty":1.02,"base_rep_window":96, "base_presence":0.00,"base_max_tokens":96, "instruct_temp":0.00,"loom_branches":2,"review_guard":true}
 }
 
 var context_full := false
@@ -60,6 +60,9 @@ func setting(key: String, fallback: String) -> String:
 	return OS.get_environment(key) if OS.has_environment(key) else fallback
 
 func generate(chat: bool, prompt: String) -> String:
+	return await generate_with(chat, prompt, {})
+
+func generate_with(chat: bool, prompt: String, overrides: Dictionary = {}) -> String:
 	context_full = false
 	var role := "INSTRUCT" if chat else "BASE"
 	var url := setting(role + "_URL", "http://127.0.0.1:8291/v1")
@@ -67,10 +70,12 @@ func generate(chat: bool, prompt: String) -> String:
 	var headers := PackedStringArray(["Content-Type: application/json"])
 	if OS.has_environment(role + "_KEY"):
 		headers.append("Authorization: Bearer " + OS.get_environment(role + "_KEY"))
+	var temp: float = float(overrides.get("temperature", config.instruct_temp if chat else config.base_temp))
+	var max_tok: int = int(overrides.get("max_tokens", 400 if chat else config.base_max_tokens))
 	var body := {
 		"model": model,
-		"temperature": config.instruct_temp if chat else config.base_temp,
-		"max_tokens": 400 if chat else config.base_max_tokens
+		"temperature": clampf(temp, 0.0, 1.8),
+		"max_tokens": clampi(max_tok, 1, 800)
 	}
 	if chat:
 		body.messages = [{"role":"user","content":prompt}]
@@ -78,13 +83,15 @@ func generate(chat: bool, prompt: String) -> String:
 	else:
 		body.prompt = prompt
 		body.stop = ["\nPlayer", "\nDM:", "\n\n", "\nGM:", "\nTable:"]
-		body.top_p = config.base_top_p
-		body.min_p = config.base_min_p
-		body.repetition_penalty = config.base_rep_penalty
-		body.repeat_penalty = config.base_rep_penalty
-		body.repetition_context_size = config.base_rep_window
-		body.repeat_last_n = config.base_rep_window
-		body.presence_penalty = config.base_presence
+		body.top_p = float(overrides.get("top_p", config.base_top_p))
+		body.min_p = float(overrides.get("min_p", config.base_min_p))
+		var rep_p: float = float(overrides.get("repetition_penalty", config.base_rep_penalty))
+		var rep_w: int = int(overrides.get("repetition_context_size", config.base_rep_window))
+		body.repetition_penalty = rep_p
+		body.repeat_penalty = rep_p
+		body.repetition_context_size = rep_w
+		body.repeat_last_n = rep_w
+		body.presence_penalty = float(overrides.get("presence_penalty", config.base_presence))
 		url += "/completions"
 	var http := HTTPRequest.new()
 	add_child(http)

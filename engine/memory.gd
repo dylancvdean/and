@@ -31,20 +31,72 @@ Earlier: """ + s.summary + "\nEvents: " + batch)
 		count = count >> 1
 	return false
 
+static func _is_room_boundary(entry: String) -> bool:
+	return (
+		entry.begins_with("/travel ")
+		or "\nTable: Arrived at " in entry
+		or "\nTable: Returned to " in entry
+		or "\nTable: Crossed to " in entry
+		or "\nTable: Entered " in entry
+		or "You arrive at " in entry
+		or "You return to " in entry
+	)
+
+static func _short_note(entry: String) -> String:
+	var first := entry.get_slice("\n", 0).strip_edges()
+	var table_idx := entry.find("\nTable: ")
+	if table_idx >= 0:
+		var tline := entry.substr(table_idx + 8).get_slice("\n", 0).strip_edges()
+		if tline and tline != "No mechanical change.":
+			return (first.left(60) + " — " + tline.left(70)).strip_edges()
+	return first.left(90)
+
 # Ask the adapter to check the complete tokenized prompt including reply space.
 # Only retry a capacity rejection. Never advance the cursor on a failed summary.
-static func request(s: Dictionary, models, chat: bool, prefix: String, suffix: String):
+# When max_recent >= 0, keep only the last max_recent turns from the current continuous
+# room visit verbatim, folding older turns into a concise Earlier: recap (0 = context flush).
+static func request(s: Dictionary, models, chat: bool, prefix: String, suffix: String, max_recent := -1, overrides: Dictionary = {}):
 	while true:
 		var history := entries(s)
 		if history.is_empty() and s.get("summary_turn",0) < s.get("pages",[]).size() * Store.PAGE_SIZE + s.journal.size():
 			break
-		var recap: String = "\nEarlier in this campaign: " + str(s.summary) if not str(s.get("summary","")).is_empty() else ""
-		var prompt: String = prefix + recap + "\n\n--- Session Transcript ---\n" + "\n".join(history) + suffix
+		var recap_parts := PackedStringArray()
+		var base_summary := str(s.get("summary","")).strip_edges()
+		if not base_summary.is_empty():
+			recap_parts.append(base_summary)
+		var shown: Array = history
+		if max_recent >= 0:
+			var visit_start := history.size()
+			for idx in range(history.size() - 1, -1, -1):
+				visit_start = idx
+				if _is_room_boundary(str(history[idx])):
+					break
+			var earlier_notes := PackedStringArray()
+			if max_recent == 0:
+				for item in history.slice(maxi(0, history.size() - 6)):
+					var note := _short_note(str(item))
+					if note:
+						earlier_notes.append(note)
+				shown = []
+			else:
+				var cut := maxi(visit_start, history.size() - max_recent)
+				for item in history.slice(maxi(0, cut - 6), cut):
+					var note := _short_note(str(item))
+					if note:
+						earlier_notes.append(note)
+				shown = history.slice(cut)
+			if earlier_notes.size() > 0:
+				recap_parts.append("; ".join(earlier_notes))
+		var recap: String = "\nEarlier in this campaign: " + " | ".join(recap_parts) if recap_parts.size() > 0 else ""
+		var body_str: String = "\n".join(shown)
+		var prompt: String = prefix + recap + "\n\n--- Session Transcript ---\n" + body_str + suffix
 		var result
 		if chat:
 			result = await models.structured(prompt)
+		elif not overrides.is_empty() and models.has_method("generate_with"):
+			result = await models.generate_with(false, prompt, overrides)
 		else:
-			result = await models.generate(false,prompt)
+			result = await models.generate(false, prompt)
 		if result or not ("context_full" in models and models.context_full):
 			return result
 		if history.size() < 2 or not await compact(s,models,history):
