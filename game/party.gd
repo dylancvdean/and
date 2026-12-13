@@ -893,11 +893,14 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			_advance(s,rng,log,before_cleanup)
 			return " ".join(log)
 		"rest":
+			var resting := PackedStringArray()
 			for p in local(s).values():
 				Character.long_rest(p)
 				p.focus = p.max_focus
+				resting.append(p.name)
 			var camp := _camp_banter(s)
-			return (camp + " " if camp else "") + "After a long rest the party recovers health, focus and spell slots."
+			return (camp + " " if camp else "") + "After a long rest at %s, the following recover health, focus and spell slots: %s." % [
+				s.scene.get("name","the current site"),", ".join(resting)]
 		"short_rest":
 			var gained := Character.short_rest(member, STATS[member.role].die, rng)
 			return "%s spends one Hit Die during a short rest and recovers %d HP." % [member.name, gained]

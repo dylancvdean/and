@@ -117,6 +117,14 @@ func run():
 		assert(trapdoor_again and trapdoor_again.state.world.id == cellar and not trapdoor_again.state.get("clarifications",{}))
 	var fresh := await game.turn(s,"host","I go into the cave","",-1)
 	assert(fresh and fresh.state.world.id == "dyn_cave" and Campaign.valid(fresh.state))
+	var rest: Dictionary = fresh.state.duplicate(true)
+	for member in rest.party.values():
+		member.hp -= 2
+	var rested := await game.turn(rest,"host","/op rest","",-1)
+	assert(rested and rested.state.party.host.hp == rest.party.host.max_hp and rested.state.party.p3.hp == rest.party.p3.hp)
+	var rest_outcome: String = rested.state.journal.back().split("After a long rest",false)[-1]
+	assert(rest.scene.name in rest_outcome and rest.party.host.name in rest_outcome and rest.party.p2.name in rest_outcome)
+	assert(not rest.party.p3.name in rest_outcome)
 	var alternatives := await game.turn(s,"host","Enter the cellar or the cave","",-1)
 	assert(alternatives and alternatives.state.clarifications.host.options.size() == 2 and alternatives.state.world.places.size() == 1)
 	var pending_entry: Dictionary = alternatives.state.clarifications.host
