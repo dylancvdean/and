@@ -364,11 +364,13 @@ func request(action: String, target: String, tile: int, revision: int):
 	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
 		result = await game.revise(state,action)
 	elif action == "/ai" and tile == -1:
-		var key := Party.current(state) if state.combat else Campaign.companion(state)
-		if key and not actively_controlled(key):
-			var copy := state.duplicate(true)
+		var scoped := Campaign.scope(state,actor)
+		var key := companion_for(scoped)
+		if key:
+			var copy := scoped.duplicate(true)
 			var moves := []
 			if await game.ai_turn(copy,key,moves):
+				Campaign.resume_encounter(copy,state)
 				result = {"state":copy,"path":[],"motions":moves}
 	else:
 		result = await game.turn(state,actor,action,target,tile)
@@ -378,6 +380,8 @@ func request(action: String, target: String, tile: int, revision: int):
 	var moves: Array = result.get("motions",[])
 	# A bounded batch prevents an all-companion initiative loop from blocking the host.
 	for step in 8:
+		if state.combat and state.party[actor].site != state.world.id:
+			break
 		var key := Party.current(candidate)
 		if not key or not candidate.party[key].ai or actively_controlled(key):
 			break
@@ -397,6 +401,13 @@ func controlled_actor(peer: int) -> String:
 
 func actively_controlled(id: String) -> bool:
 	return id in seats.peers.values() or seats.peers.keys().any(func(peer): return controlled_actor(peer) == id)
+
+func companion_for(scoped: Dictionary) -> String:
+	if scoped.combat:
+		var current := Party.current(scoped)
+		return "" if actively_controlled(current) else current
+	var excluded: Array = scoped.party.keys().filter(actively_controlled)
+	return Campaign.companion(scoped,excluded)
 
 func publish(path: Array, notice := "", moved := "", motion := "", motions := [], origin := ""):
 	busy = false
@@ -421,8 +432,7 @@ func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",mot
 	snapshot.switchable = state.party.keys().filter(func(id): return Campaign.can_direct(state,seats.peers[peer],id) and state.party[id].hp > 0)
 	snapshot.can_switch = snapshot.switchable.any(func(id): return id != actor)
 	snapshot.hosting = peer == 1 and "--host" in args
-	if snapshot.current:
-		snapshot.can_ai = not actively_controlled(snapshot.current)
+	snapshot.can_ai = not companion_for(snapshot).is_empty()
 	if peer == 1:
 		display(snapshot,path,notice)
 	else:

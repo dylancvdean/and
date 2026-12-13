@@ -7,6 +7,7 @@ const World = Campaign.World
 const Grid = Campaign.Grid
 const Store = Reach.Store
 const View = preload("res://client/view.gd")
+const Main = preload("res://main.tscn")
 
 func _initialize():
 	run.call_deferred()
@@ -50,6 +51,7 @@ func run():
 	s = Store.normalized(JSON.parse_string(JSON.stringify(travel.state)))
 	assert(Campaign.valid(s))
 	assert(Campaign.snapshot(s,"p2").world.id == "court")
+	await switched_companion_order(s)
 	var remote := await game.turn(s,"p2","walk","",57)
 	assert(remote.state.party.p2.at == 57 and remote.state.party.host.site == "quay")
 	var fight := await game.turn(remote.state,"host","/op challenge","",-1)
@@ -77,6 +79,25 @@ func chained_follow(game: Campaign, original: Dictionary):
 	var travel := await game.turn(link.state,"host","/travel quay","",-1)
 	assert(travel and travel.state.party.p3.site == "quay","A nested follower did not cross")
 	assert(Campaign.valid(travel.state))
+
+func switched_companion_order(original: Dictionary):
+	var app = Main.instantiate()
+	app.args = PackedStringArray(["--slot=party_orders_" + str(OS.get_process_id())])
+	root.add_child(app)
+	app.state = original.duplicate(true)
+	assert(Campaign.add_member(app.state,"p4","Astarion","Rogue",true))
+	app.state.party.p4.site = "court"
+	app.state.party.p4.at = 56
+	var revision: int = app.state.turn
+	var remote_hex: int = app.state.party.p3.at
+	await app.request("/switch p2","",-1,revision)
+	assert(app.controlled_actor(1) == "p2" and app.state.world.id == "quay")
+	await app.request("/ai","",-1,revision)
+	assert(app.state.party.p4.at == original.party.p2.at and app.state.party.p3.at == remote_hex,
+		"An order at Court did not move the Court companion")
+	assert(app.state.turn == revision+1 and Campaign.valid(app.state))
+	DirAccess.remove_absolute(app.store.path)
+	app.queue_free()
 
 func terrain_follow(rng: RandomNumberGenerator) -> bool:
 	var scene := {"rocks":[],"elevation":[],"edges":[[56,57,"climb"],[57,58,"ledge"]]}

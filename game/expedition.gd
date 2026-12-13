@@ -291,9 +291,9 @@ static func snapshot(s, actor: String) -> Dictionary:
 					"asset":s.pack.assets.get(entity.asset,""),"lit":entity.properties.get("lit") == "yes"})
 	return data
 
-static func companion(s) -> String:
-	for key in s.party:
-		if s.party[key].ai and s.party[key].hp > 0 and s.party[key].get("site",s.world.id) == s.world.id:
+static func companion(s, excluded := []) -> String:
+	for key in Party.local(s):
+		if key not in excluded and s.party[key].ai and s.party[key].hp > 0:
 			return key
 	return ""
 
@@ -533,13 +533,15 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 	var result := await _turn(local,actor,action,target,tile)
 	if result:
 		result.origin = local.world.id
-	if result and local.has("blocked_site"):
-		var next: Dictionary = result.state
-		World.activate(next,original.world.id)
-		next.combat = original.combat.duplicate(true)
-		next.at = next.party[Party.current(next)].at
-		next.erase("blocked_site")
+		resume_encounter(result.state,original)
 	return result
+
+static func resume_encounter(s: Dictionary, original: Dictionary):
+	if s.has("blocked_site"):
+		World.activate(s,original.world.id)
+		s.combat = original.combat.duplicate(true)
+		s.at = s.party[Party.current(s)].at
+		s.erase("blocked_site")
 
 func _turn(original: Dictionary, actor: String, action: String, target: String, tile: int) -> Dictionary:
 	var s := original.duplicate(true)
