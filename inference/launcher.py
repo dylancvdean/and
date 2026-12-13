@@ -249,7 +249,7 @@ def default_cache(host):
 
 
 def launch_options(argv):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tier", default=os.environ.get("AND_TIER"))
     parser.add_argument("--backend", choices=("cuda", "vulkan", "rocm", "cpu"), default=os.environ.get("AND_BACKEND"))
     parser.add_argument("--llama-server", default=os.environ.get("LLAMA_SERVER"))

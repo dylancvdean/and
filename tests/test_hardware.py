@@ -17,6 +17,16 @@ from inference.provision import fetch, runtime
 
 
 class LauncherTest(unittest.TestCase):
+    def test_launcher_option_prefixes_keep_argparse_behavior(self):
+        _, args, forwarded = launch_options(["--creative", "--cach=/models", "--cach-other", "--", "--cach=/game"])
+        self.assertEqual(args.cache, Path("/models"))
+        self.assertEqual(forwarded, ["--creative", "--cach-other", "--cach=/game"])
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                launch_options(["--l", "--creative"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("ambiguous option: --l", stderr.getvalue())
+
     def test_preserves_game_options_with_or_without_separator(self):
         game = ["--creative", '--story={"title":"A place"}', "--notes=private notes", "--strict",
                 "--profile=north", "--live"]
