@@ -24,6 +24,7 @@ func run():
 		pc.erase("site")
 		pc.erase("following")
 	assert(Campaign.upgrade(s) and s.version == 4 and s.party.p2.following == "host")
+	await chained_follow(game,s)
 	var walk := await game.turn(s,"host","walk","",59)
 	assert(walk.motions.size() == 2 and walk.motions[0].path == [56,57,58])
 	assert(walk.state.party.p2.at == 58 and walk.state.party.p3.at == 57)
@@ -62,6 +63,20 @@ func run():
 	assert(terrain_follow(game.rng))
 	print("PASS party formation, named orders, split saves, scoped encounters, cross-site regroup and terrain")
 	quit()
+
+func chained_follow(game: Campaign, original: Dictionary):
+	var s := original.duplicate(true)
+	s.party.p2.following = ""
+	s.party.p3.following = "p2"
+	var link := await game.turn(s,"host","/link p2","",-1)
+	assert(link and Campaign.valid(link.state))
+	var walk := await game.turn(link.state,"host","walk","",59)
+	assert(walk.motions.map(func(track): return track.id) == ["p2","p3"],"A nested follower did not walk")
+	link.state.open = true
+	link.state.party.host.at = link.state.scene.gate
+	var travel := await game.turn(link.state,"host","/travel quay","",-1)
+	assert(travel and travel.state.party.p3.site == "quay","A nested follower did not cross")
+	assert(Campaign.valid(travel.state))
 
 func terrain_follow(rng: RandomNumberGenerator) -> bool:
 	var scene := {"rocks":[],"elevation":[],"edges":[[56,57,"climb"],[57,58,"ledge"]]}

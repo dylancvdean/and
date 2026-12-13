@@ -269,7 +269,8 @@ static func snapshot(s, actor: String) -> Dictionary:
 	data.can_create = can_create(s,actor)
 	data.can_recruit = s.party.size() < 4 and s.combat.is_empty()
 	data.can_ai = not companion(s).is_empty()
-	data.linked = s.party.values().any(func(pc): return pc.get("following","") == actor)
+	data.followers = Party.followers(s,actor)
+	data.linked = not data.followers.is_empty()
 	data.controllable = s.party.keys().filter(func(id): return can_direct(s,actor,id))
 	data.sites = {}
 	for id in s.world.places:

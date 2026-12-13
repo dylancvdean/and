@@ -2,6 +2,7 @@ extends RefCounted
 
 const Reach = preload("res://game/reach.gd")
 const Grid = preload("res://game/board.gd")
+const Party = preload("res://game/party.gd")
 const Stories = preload("res://game/stories.gd")
 const Sites = preload("res://game/sites.gd")
 const Architect = preload("res://engine/architect.gd")
@@ -449,11 +450,12 @@ static func travel(s: Dictionary, destination: String, models, travelers := [], 
 	var ids: Array = travelers
 	if ids.is_empty():
 		ids = s.party.keys()
+	var linked := Party.followers(s,leader)
 	ids = ids.filter(func(id):
 		if id not in s.party:
 			return false
 		var pc: Dictionary = s.party[id]
-		return not pc.has("site") or (pc.site == origin and (id == leader or pc.get("following","") == leader)))
+		return not pc.has("site") or (pc.site == origin and (id == leader or id in linked)))
 	var text: String
 	var next: Dictionary
 	if destination in w.places:

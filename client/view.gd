@@ -1500,10 +1500,9 @@ func draw_path():
 		return
 	if combat.is_empty() and snapshot.get("linked",true) and party.size() > 1 and actor in party:
 		var lead_pt := map_pos(int(party[actor].at))
-		for id in party:
-			if id != actor and party[id].hp > 0 and party[id].get("following","") == actor and party[id].get("site",world.id) == world.id:
-				var ally_pt := map_pos(int(party[id].at))
-				draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
+		for id in snapshot.get("followers",[]):
+			var ally_pt := map_pos(int(party[id].at))
+			draw_line(ally_pt, lead_pt, Color(GOLD, 0.25), 1.4, true)
 	var points := PackedVector2Array()
 	if traversal == "jump":
 		for i in range(17):

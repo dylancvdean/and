@@ -1419,13 +1419,16 @@ static func grant_xp(p: Dictionary, amount: int) -> bool:
 	return false
 
 static func followers(s: Dictionary, actor: String) -> Array:
-	var ids := []
-	for id in local(s):
-		var pc: Dictionary = s.party[id]
-		if id != actor and pc.hp > 0 and pc.get("following",actor if pc.ai else "") == actor:
-			ids.append(id)
+	var present := local(s)
+	var ids: Array = s.party.keys()
 	ids.sort()
-	return ids
+	var chain := [actor]
+	for leader in chain:
+		for id in ids:
+			var pc: Dictionary = s.party[id]
+			if id not in chain and pc.get("following",actor if pc.get("ai",false) else "") == leader:
+				chain.append(id)
+	return chain.slice(1).filter(func(id): return id in present and present[id].hp > 0)
 
 static func march_leg(scene: Dictionary, pc: Dictionary, dest: int, rng: RandomNumberGenerator, motion: Dictionary, prefer_jump := false) -> bool:
 	var source: int = pc.at
