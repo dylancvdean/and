@@ -163,7 +163,75 @@ static func public_view(s: Dictionary, actor: String) -> Array:
 	var scores := _bonds(s,id)
 	return [{"id":id,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
 		"voice":person.voice,"appearance":person.appearance,
-		"rapport":int(scores.get(actor,0)),"met":actor in scores}]
+		"rapport":int(scores.get(actor,0)),"met":actor in scores,"invite":invite_refusal(s,actor,id).is_empty()}]
+
+const RECRUIT_RAPPORT = 2
+const INVITATIONS = ["join us","join me","join the party","join our","join my","join the company","join the expedition",
+	"come with us","come with me","travel with us","travel with me","ride with us","fight with us","fight alongside us","recruit","invite"]
+const NEGATIONS = ["not","don't","dont","never","no","won't","wont"]
+const CLASS_HINTS = [["priest","Paladin"],["templar","Paladin"],["apothec","Healer"],["heal","Healer"],["herb","Healer"],
+	["archiv","Mage"],["scholar","Mage"],["chart","Mage"],["sage","Mage"],["pilot","Ranger"],["tender","Ranger"],
+	["hunt","Ranger"],["scout","Ranger"],["smith","Guardian"],["keep","Guardian"],["guard","Guardian"],["soldier","Guardian"],
+	["merchant","Rogue"],["thief","Rogue"],["fence","Rogue"]]
+
+static func recruit_class(role: String) -> String:
+	var lower := role.to_lower()
+	for hint in CLASS_HINTS:
+		if hint[0] in lower:
+			return hint[1]
+	return "Rogue"
+
+static func is_invitation(action: String) -> bool:
+	var lower := " " + action.to_lower().replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ") + " "
+	if NEGATIONS.any(func(word): return " " + word + " " in lower):
+		return false
+	return INVITATIONS.any(func(phrase): return " " + phrase + " " in lower)
+
+# Empty means the resident at this post would join now; otherwise the reason they decline.
+static func invite_refusal(s: Dictionary, actor: String, id: String) -> String:
+	if s.combat or actor not in s.party or id not in s.residents or not Chronicle.alive(s, id):
+		return "Not now."
+	var person: Dictionary = s.residents[id]
+	if s.party.size() >= 4:
+		return "The company is already full."
+	if Factions.attitude(s, id) < 0:
+		return "%s will not walk with a company their people distrust." % person.name
+	if int(_bonds(s,id).get(actor,0)) < RECRUIT_RAPPORT:
+		return "%s does not trust you enough to leave their post." % person.name
+	if Chronicle.heir(s).is_empty():
+		return "%s has no one to take over as %s." % [person.name, str(person.role).to_lower()]
+	return ""
+
+static func invite(s: Dictionary, actor: String, id: String) -> String:
+	if s.combat or actor not in s.party or id != local_id(s) or id not in s.residents or s.party[actor].at != s.scene.keeper:
+		return ""
+	var refusal := invite_refusal(s, actor, id)
+	if refusal:
+		return refusal
+	var person: Dictionary = s.residents[id]
+	var member := Party.create(person.name, recruit_class(person.role), true)
+	if member.is_empty():
+		return ""
+	var key := ""
+	for i in range(2, 10):
+		if "p%d" % i not in s.party:
+			key = "p%d" % i
+			break
+	var site: String = s.party[actor].get("site", s.world.id)
+	member.at = s.party[actor].at
+	member.site = site
+	member.following = actor
+	member.appearance = person.appearance
+	member.voice = person.voice
+	member.bio = ("Once %s at %s. %s" % [str(person.role).to_lower(), World.public_view(s).name, person.goal]).left(240)
+	if not Party.bio_ok(member.bio):
+		member.erase("bio")
+	s.party[key] = member
+	var text := "%s leaves the post of %s to join %s." % [person.name, str(person.role).to_lower(), s.party[actor].name]
+	var fact := Chronicle.record(s, "recruited", {"site":site, "actors":[actor, key], "target":id,
+		"faction":Factions.of_resident(s, id), "text":text})
+	Chronicle._succeed(s, id, int(fact.get("id", -1)))
+	return text
 
 static func _topic(action: String) -> String:
 	var lower := action.to_lower()
