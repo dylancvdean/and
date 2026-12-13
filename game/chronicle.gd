@@ -389,6 +389,7 @@ static func clarification(s: Dictionary, action: String) -> Dictionary:
 			clauses[-1] += " " + word
 	var options := []
 	var prior := ""
+	var unmatched := false
 	for clause in clauses:
 		var parts := _predicate(clause)
 		if not parts:
@@ -410,14 +411,15 @@ static func clarification(s: Dictionary, action: String) -> Dictionary:
 			targets = [prior]
 		if targets.size() == 1:
 			prior = targets[0]
-		if targets.is_empty() and not reference.has("dead"):
+		unmatched = unmatched or reference.has("unmatched")
+		if targets.is_empty() and reference.is_empty():
 			targets = present(s)
 		for id in targets.slice(0,3):
 			options.append({"op":op,"target":id})
 	if conditional or not alternatives or options.size() < 2:
 		options.append({"op":"wait","target":""})
 	var question := "Which action do you mean?" if alternatives else "Act now, or wait?" if conditional else "Who do you mean? Choose a person or wait."
-	return {"question":question,"options":options}
+	return {"question":question,"options":options,"unmatched":unmatched}
 
 static func _knock_out(words: PackedStringArray) -> bool:
 	return words.size() >= 3 and words[0] == "knock" and words.find("out") > 0
@@ -462,7 +464,7 @@ static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 		return {"target":id} if _modifier_tail(object.slice(matches[id])) else {"blocked":true,"matches":[id]}
 	if here.size() == 1 and normalized[0] in PRONOUNS and _modifier_tail(object.slice(1)):
 		return {"target":here[0]}
-	return {}
+	return {} if normalized[0] in PRONOUNS else {"unmatched":true}
 
 static func _reference_words(text: String) -> PackedStringArray:
 	return _normalize_reference(_words(text,true))
@@ -543,8 +545,8 @@ static func commit(s: Dictionary, actor: String, verdict: Dictionary, source: St
 static func propose(s: Dictionary, actor: String, action: String, narration: String, models) -> String:
 	if not s.get("chronicle") is Dictionary:
 		return ""
-	var parsed := read_action({} if models else s,action)
-	if not parsed.has("kind") or present(s).is_empty():
+	var parsed := read_action(s,action)
+	if not parsed.has("kind") or parsed.has("unmatched") or parsed.has("dead") or present(s).is_empty():
 		return ""
 	var proposal = {}
 	var source := "engine"

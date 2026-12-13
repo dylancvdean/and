@@ -14,8 +14,9 @@ const Grid = Campaign.Grid
 
 class Liar:
 	var target := ""
+	var kind := "killed"
 	func structured(_prompt):
-		return {"kind":"killed","target":target}
+		return {"kind":kind,"target":target}
 
 class Clarifier:
 	var proposal: Dictionary
@@ -114,6 +115,17 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(not await game.turn(resumed,"p2",answer,"",-1,"p2"))
 	var from_hero := await game.turn(resumed,"host",answer,"",-1,"host")
 	assert(from_hero and from_hero.actor == "p2" and from_hero.state.journal.back().begins_with("Cora: Wait"))
+	var bystander := "I stab the bandit beside Iona Reed"
+	var tried := await game.turn(start,"host",bystander,"",-1)
+	assert(tried and tried.state.turn == start.turn + 1 and bystander in tried.state.journal.back())
+	assert("DC " in tried.state.journal.back() and not tried.state.has("clarifications"))
+	assert(tried.state.chronicle.facts == start.chronicle.facts)
+	var choices := Chronicle.clarification(start,bystander)
+	assert(choices.unmatched and choices.options == [{"op":"wait","target":""}])
+	var liar := Liar.new()
+	liar.target = "Iona Reed"
+	liar.kind = "harmed"
+	assert(await Chronicle.propose(start,"host",bystander,"Iona Reed falls.",liar) == "")
 	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():

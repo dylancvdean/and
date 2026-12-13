@@ -789,6 +789,9 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			choices.append_array(tools.keys())
 		var present: bool = not s.combat and s.at == s.scene.keeper
 		var legal := Rulings.clarification_actions(s,actor) if director.models or ambiguity else []
+		if ambiguity.get("unmatched",false):
+			var candidates: Array = ambiguity.options.map(func(option): return option.target)
+			legal = legal.filter(func(option): return option.op not in Rulings.RESIDENT_ACTIONS or option.target in candidates)
 		var op = await director.interpret(s,action,target,choices,orders,legal,context)
 		if op is Dictionary:
 			if op.has("choice"):
