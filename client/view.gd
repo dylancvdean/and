@@ -715,6 +715,9 @@ func spawn_vfx(kind: String, from_cell: int, to_cell: int, color: Color):
 		vfx.append({"kind":kind, "from":from_cell, "to":to_cell, "color":color, "age":0.0})
 
 func present(data: Dictionary, notice: String):
+	var old_question: Dictionary = snapshot.get("clarification",{})
+	var question: Dictionary = data.get("clarification",{})
+	var reopen_question := waiting and not question.is_empty()
 	var prev_party := party.duplicate(true)
 	var prev_foes := foes.duplicate(true)
 	var changed: bool = world.get("id","") != data.get("world",{}).get("id","") or centers.size() != Grid.count(data.scene) or snapshot.get("scene",{}).get("shape") != data.scene.get("shape")
@@ -798,7 +801,14 @@ func present(data: Dictionary, notice: String):
 	refresh_actions()
 	if notice:
 		hint.text = notice
-	if dashboard.visible:
+	if question and (question != old_question or reopen_question):
+		history.hide()
+		loom.hide()
+		dashboard.show_page("Clarification",snapshot,actor,audio)
+	elif dashboard.visible and dashboard.page == "Clarification":
+		if question.is_empty():
+			dashboard.hide()
+	elif dashboard.visible:
 		dashboard.show_page(dashboard.page,snapshot,actor,audio)
 	if history.visible:
 		history.show_page(snapshot,actor)
@@ -806,7 +816,7 @@ func present(data: Dictionary, notice: String):
 		loom.show_page(snapshot)
 	if party:
 		audio.update(data)
-	if not prologue_seen and data.turn == 0 and not DisplayServer.get_name().to_lower().contains("headless"):
+	if not prologue_seen and question.is_empty() and data.turn == 0 and not DisplayServer.get_name().to_lower().contains("headless"):
 		prologue_seen = true
 		prologue.open(data)
 	filter_log(channel)

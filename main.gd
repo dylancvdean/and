@@ -174,6 +174,7 @@ func start_game(options: PackedStringArray):
 		saved.timeline = Store.timeline_id()
 	if dedicated and saved.claims.get("host") == "local":
 		saved.claims.erase("host")
+		Campaign.clear_clarification(saved,"host")
 	if not dedicated:
 		seats.peers[1] = "host"
 		if not saved.claims.has("host"):
@@ -308,6 +309,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	if view:
 		view.status("Resolving…")
 	var actor := controlled_actor(sender)
+	var seat: String = seats.peers[sender]
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
 	if sender == 1 and action.begins_with("/fork "):
 		return publish([],fork_campaign(action.trim_prefix("/fork ")))
@@ -352,6 +354,7 @@ func request(action: String, target: String, tile: int, revision: int):
 		var next_actor := action.trim_prefix("/switch ").strip_edges()
 		if Campaign.can_direct(state,seats.peers[sender],next_actor) and state.party[next_actor].hp > 0:
 			var next := state.duplicate(true)
+			Campaign.clear_clarification(next,seat)
 			if not state.combat:
 				Campaign.lead(next,actor,next_actor)
 			if Campaign.valid(next) and store.write(next):
@@ -374,14 +377,16 @@ func request(action: String, target: String, tile: int, revision: int):
 				Campaign.resume_encounter(copy,state)
 				result = {"state":copy,"path":[],"motions":moves,"origin":source.world.id}
 	else:
-		result = await game.turn(state,actor,action,target,tile)
+		result = await game.turn(state,actor,action,target,tile,seat)
 	if not result:
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	var candidate: Dictionary = result.state
+	if candidate.turn > state.turn:
+		Campaign.clear_clarification(candidate,seat)
 	var moves: Array = result.get("motions",[])
 	var origin: String = result.get("origin",state.party[actor].site)
 	# A bounded batch prevents an all-companion initiative loop from blocking the host.
-	for step in 8:
+	for step in range(8 if candidate.turn > state.turn else 0):
 		if state.combat and origin != state.world.id:
 			break
 		var key := Party.current(candidate)
@@ -422,6 +427,10 @@ func publish(path: Array, notice := "", moved := "", motion := "", motions := []
 func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",motions := [],origin := ""):
 	var actor := controlled_actor(peer)
 	var snapshot := Campaign.snapshot(state,actor)
+	var clarification: Dictionary = state.get("clarifications",{}).get(seats.peers[peer],{})
+	if clarification:
+		snapshot.clarification = {"id":clarification.id,"question":clarification.question,
+			"options":clarification.options.map(func(option): return option.label)}
 	snapshot.motions = motions
 	if path.size() > 1:
 		snapshot.mover = moved

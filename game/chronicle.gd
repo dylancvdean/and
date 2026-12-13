@@ -258,11 +258,14 @@ static func read_action(s: Dictionary, action: String) -> Dictionary:
 		return {}
 	if words[0] in SUBORDINATORS or (words[0] == "once" and not _frequency_once(words,1)):
 		return {"blocked":true}
-	var kind := _verb_kind(words[0])
+	var knockout := _knock_out(words)
+	var kind := "harmed" if knockout else _verb_kind(words[0])
 	if kind.is_empty():
 		return {}
 	if not _single_action(words):
 		return {"blocked":true}
+	if knockout:
+		words.remove_at(words.find("out"))
 	var target := _read_target(s,words) if s.has("world") else {}
 	if not target.has("blocked"):
 		target.kind = kind
@@ -335,6 +338,72 @@ static func _verb_kind(word: String) -> String:
 static func _guess(s: Dictionary, action: String) -> String:
 	return str(read_action(s,action).get("target",""))
 
+static func clarification(s: Dictionary, action: String) -> Dictionary:
+	var parsed := read_action(s,action)
+	if parsed.has("target"):
+		return {}
+	var words := _predicate(action)
+	if words.is_empty() or (not parsed and not (_verb_kind(words[0]) or _knock_out(words))):
+		return {}
+	if action.strip_edges().ends_with("?") and not action.strip_edges().to_lower().begins_with("i "):
+		return {}
+	var conditional := false
+	var alternatives := false
+	var clauses := [""]
+	if words[0] in SUBORDINATORS or words[0] == "once":
+		conditional = true
+		var boundary := words.find(",")
+		words = words.slice(boundary + 1) if boundary >= 0 else PackedStringArray()
+		if words and words[0] == "then":
+			words = words.slice(1)
+	for i in words.size():
+		var word := words[i]
+		if word in SUBORDINATORS or (word == "once" and not _frequency_once(words,i+1)):
+			conditional = true
+			break
+		if word == "or":
+			alternatives = true
+			clauses.append("")
+		elif word in COORDINATORS or word in [",",";","."]:
+			conditional = conditional or words.slice(i + 1).has("if") or words.slice(i + 1).has("unless")
+			break
+		else:
+			clauses[-1] += " " + word
+	var options := []
+	var prior := ""
+	for clause in clauses:
+		var parts := _predicate(clause)
+		if not parts:
+			continue
+		if " ".join(parts) in ["nothing","do nothing","wait"]:
+			options.append({"op":"wait","target":""})
+			continue
+		var op: String = {"killed":"kill","harmed":"harm","aided":"aid"}.get(_verb_kind(parts[0]),"")
+		if _knock_out(parts):
+			op = "knock_out"
+			parts.remove_at(parts.find("out"))
+		if not op:
+			continue
+		var reference := _read_target(s,parts)
+		var targets: Array = reference.get("matches",[])
+		if reference.has("target"):
+			targets = [reference.target]
+		elif prior and parts.size() == 2 and parts[1] in PRONOUNS:
+			targets = [prior]
+		if targets.size() == 1:
+			prior = targets[0]
+		if targets.is_empty() and not reference.has("dead"):
+			targets = present(s)
+		for id in targets.slice(0,3):
+			options.append({"op":op,"target":id})
+	if conditional or not alternatives or options.size() < 2:
+		options.append({"op":"wait","target":""})
+	var question := "Which action do you mean?" if alternatives else "Act now, or wait?" if conditional else "Who do you mean? Choose a person or wait."
+	return {"question":question,"options":options}
+
+static func _knock_out(words: PackedStringArray) -> bool:
+	return words.size() >= 3 and words[0] == "knock" and words.find("out") > 0
+
 static func _object_boundary(word: String) -> bool:
 	return word in OBJECT_BOUNDARIES or word in COORDINATORS or word in SUBORDINATORS or word in PUNCTUATION or word == "or"
 
@@ -354,7 +423,7 @@ static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 	for name in dead_names(s):
 		var parts := _reference_words(str(name))
 		if parts and (" " + " ".join(parts) + " ") in phrase:
-			return {}
+			return {"dead":true}
 		shared.append_array(parts)
 	var here := present(s)
 	var matches := {}
@@ -369,10 +438,10 @@ static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 			if length > 0:
 				matches[id] = length
 	if matches.size() > 1:
-		return {"blocked":true}
+		return {"blocked":true,"matches":matches.keys().filter(func(id): return _modifier_tail(object.slice(matches[id])))}
 	if matches:
 		var id: String = matches.keys()[0]
-		return {"target":id} if _modifier_tail(object.slice(matches[id])) else {"blocked":true}
+		return {"target":id} if _modifier_tail(object.slice(matches[id])) else {"blocked":true,"matches":[id]}
 	if here.size() == 1 and normalized[0] in PRONOUNS and _modifier_tail(object.slice(1)):
 		return {"target":here[0]}
 	return {}

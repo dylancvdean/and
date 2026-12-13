@@ -150,7 +150,28 @@ func show_page(which: String, data: Dictionary, id: String, audio: Speech):
 			region()
 		"Voices":
 			audio_settings()
+		"Clarification":
+			clarify()
 	show()
+
+func clarify():
+	var item: Dictionary = snapshot.clarification
+	note(item.question,GOLD,20)
+	for i in item.options.size():
+		var button := action(body,item.options[i],submit.bind("/clarify_pick %s %d" % [item.id,i]))
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var line := row()
+	var answer := LineEdit.new()
+	answer.placeholder_text = "Or describe what you mean…"
+	answer.max_length = 450
+	answer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(answer)
+	var reply := func():
+		if not answer.text.strip_edges().is_empty():
+			submit("/clarify_reply %s %s" % [item.id,answer.text.strip_edges()])
+	action(line,"Reply",reply)
+	answer.text_submitted.connect(func(_text): reply.call())
+	action(body,"Cancel clarification",submit.bind("/clarify_cancel " + item.id))
 
 func submit(op: String):
 	hide()

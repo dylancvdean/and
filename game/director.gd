@@ -9,6 +9,7 @@ const World = preload("res://game/world.gd")
 const Party = preload("res://game/party.gd")
 const Quests = preload("res://game/quests.gd")
 const Chronicle = preload("res://game/chronicle.gd")
+const Rulings = preload("res://game/rulings.gd")
 var models
 
 func _init(provider):
@@ -67,7 +68,7 @@ static func terrain_facts(s: Dictionary) -> Dictionary:
 			"walk_cost":Reach.Grid.step_cost(scene,origin,tile)}
 	return {"hex":origin,"elevation_ft":height,"adjacent":nearby}
 
-func interpret(s, action, target, choices := [], orders := {}) -> String:
+func interpret(s, action, target, choices := [], orders := {}, legal := [], clarification_context := {}) -> Variant:
 	if action.to_lower().begins_with("dm:"):
 		return "ask"
 	var words := _words(action)
@@ -116,8 +117,18 @@ func interpret(s, action, target, choices := [], orders := {}) -> String:
 	if ledger:
 		context.ledger = ledger
 	var special := "" if s.has("story") else "take (obtain pearl), open (any attempt to release the gate), "
-	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. Return exactly {"op":"one value"}.
-Other legal operations if explicitly requested: """ + str(choices) + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
+	var contract := ""
+	if legal.size() >= 2:
+		contract = "\nIf the request cannot be resolved to a single action, ask a clarifying question instead. Return {\"question\":\"...\",\"options\":[{\"op\":\"...\",\"target\":\"...\"}, ...]} with 2 to 4 distinct options from this list (copy op and target exactly). Do not state any outcome. Legal clarification actions: " + JSON.stringify(legal)
+	if clarification_context:
+		context.clarification = clarification_context
+	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
+Other legal operations if explicitly requested: """ + str(choices) + contract + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
+	var clarification := Rulings.clarification(proposal,legal)
+	if clarification:
+		return clarification
+	if proposal is Dictionary and proposal.has("options"):
+		return "talk" if speaking else "ask"
 	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:
 		return proposal.op
 	return ""

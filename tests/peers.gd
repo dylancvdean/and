@@ -36,6 +36,7 @@ func test():
 	var expected := "host" if app.option("--profile","") == "north" else "p2"
 	var deadline := Time.get_ticks_msec() + 10000
 	var joined := false
+	var asked := false
 	while Time.get_ticks_msec() < deadline:
 		await process_frame
 		var s: Dictionary = app.view.snapshot
@@ -46,6 +47,7 @@ func test():
 		var payload := JSON.stringify(s)
 		for secret in [PRIVATE_MARKER, '"notes"', '"claims"', '"private_event"', '"places"']:
 			check(not payload.contains(secret),"Leaked server data")
+		check(not s.has("clarifications") and (expected == "host" or not s.has("clarification")),"Leaked another seat's clarification")
 		check(s.at == s.party[expected].at,"Another member's position in personal snapshot")
 		if not joined:
 			check(s.turn == initial,"Joined at wrong revision")
@@ -76,6 +78,13 @@ func test():
 			quit()
 			return
 		if not sent and s.turn == initial + (0 if expected == first else 1):
+			if not resumed and expected == "host" and not asked:
+				asked = true
+				app.view.send("I stab the keeper unless she surrenders")
+				continue
+			if not resumed and expected == "host":
+				check(s.has("clarification") and s.clarification.options.size() == 2,"Host never received a private clarification")
+				print("PASS host received a private clarification")
 			sent = true
 			app.view.walk(positions[s.turn+1][0 if expected == "host" else 1])
 	push_error("Timeout waiting for "+expected+" after "+app.view.hint.text)
