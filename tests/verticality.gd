@@ -14,6 +14,7 @@ func run():
 	advance_fall()
 	await ai_fall(game)
 	await legacy_roles(game)
+	await generated_return_routes(game)
 	foe_routes_to_melee()
 	foe_avoids_unaffordable_climb()
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
@@ -84,6 +85,29 @@ func run():
 	assert(Grid.distances(raised,56).size() == flat_count)
 	print("PASS weighted terrain, targeted jumps, falls, LOS, migration and authored elevations")
 	quit()
+
+func generated_return_routes(game: Campaign):
+	var s := await game.begin_story(Campaign.Stories.TEMPLATES[0])
+	s.scene.shape = 1
+	s.scene.rocks = [3,12,28,41,50,54,289,121,281,299,232,189,185,241,171,260,245,240,151,266,110,204,276,248,168,145]
+	s.story_blueprint.relief = "plateau"
+	assert(await game.initialize(s,false,"standard"))
+	var scene: Dictionary = s.scene
+	var exit: int = Campaign.World.public_view(s).exits.quay
+	assert(scene.has("elevation") and not Grid.path(scene,56,120).is_empty())
+	assert(not Grid.path(scene,120,exit).is_empty(), "Generated ledges must not strand party members below them")
+
+	scene.elevation.fill(0)
+	for tile in [108,109,112,113]:
+		scene.elevation[tile] = 5
+	scene.edges = [[108,64,"stairs"],[109,114,"climb"],[109,64,"ledge"],[109,65,"ledge"],[112,120,"ledge"],[113,114,"ledge"]]
+	s.party.host.at = 120
+	s.at = 120
+	assert(Campaign.valid(s) and Grid.path(scene,120,exit).is_empty())
+	assert(Campaign.upgrade(s) and scene.elevation[112] == 5 and Grid.edge_kind(scene,109,65) == "ledge")
+	assert(Grid.edge_kind(scene,112,120) == "climb")
+	var walked := await game.turn(s,"host","walk","",exit)
+	assert(walked and walked.state.party.host.at == exit)
 
 func encounter(cells: Array, heights: Dictionary, edges: Array) -> Dictionary:
 	var scene := {"name":"Cliff","keeper":19,"gate":4,"relic":36,"rocks":[],

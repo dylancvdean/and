@@ -139,6 +139,9 @@ static func upgrade(s: Dictionary) -> bool:
 			court.rooms = layout.rooms
 	elif not court.has("shore") and not s.has("story"):
 		court.shore = "wreck"
+	if s.has("story"):
+		for site in s.world.places:
+			Architect.restore_return_routes(World.scene_at(s,site))
 	if not s.has("survey") or not s.has("residents"):
 		if not valid(s,true):
 			return false
