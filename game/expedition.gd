@@ -541,6 +541,7 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			s.customized.append(key)
 			if recruit:
 				s.party[key].following = actor
+				Chronicle.record(s,"recruited",{"actors":[actor,key],"text":"%s the %s joins the expedition." % [s.party[key].name,parts[1]]})
 			return "%s the %s joins the expedition." % [s.party[key].name,parts[1]]
 		"/prepare":
 			if parts.size() == 2 and not s.combat and actor in s.party:
