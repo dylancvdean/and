@@ -39,9 +39,9 @@ static func create(s: Dictionary) -> Dictionary:
 		var region: Dictionary = s.world.region
 		out.folk = {"name":"Ferry folk", "goal":"See families and trade cross the water safely.",
 			"members":["keeper"], "sites":["court"]}
-		out.guild = {"name":str(region.guild), "goal":"Keep the ferry channel open for every crew.",
+		out.guild = {"name":str(region.guild).replace("\n"," ").strip_edges(), "goal":"Keep the ferry channel open for every crew.",
 			"members":["pilot","tender"], "sites":["quay","fen"]}
-		out.rival = {"name":str(region.rival), "goal":"Win exclusive access to the safe channel.",
+		out.rival = {"name":str(region.rival).replace("\n"," ").strip_edges(), "goal":"Win exclusive access to the safe channel.",
 			"members":["archivist"], "sites":["archive"]}
 		out.threat = {"name":"Mist-born", "goal":"Drown the valley roads in mist.", "members":[], "sites":[]}
 	for id in out:

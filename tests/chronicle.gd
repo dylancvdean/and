@@ -33,6 +33,14 @@ func run():
 	var reach := Campaign.authored("res://content/harbor.xml")
 	assert(await game.initialize(reach, false, "standard"))
 	assert(Chronicle.valid(reach) and reach.factions.guild.name == reach.world.region.guild)
+	var padded := reach.duplicate(true)
+	padded.erase("chronicle")
+	padded.erase("factions")
+	padded.world.region.guild = "  " + reach.world.region.guild + "  "
+	padded.world.region.rival = "\t" + reach.world.region.rival + "\n"
+	assert(World.valid(padded) and Campaign.upgrade(padded) and Campaign.valid(padded))
+	assert(padded.factions.guild.name == reach.world.region.guild and padded.factions.rival.name == reach.world.region.rival)
+	assert(padded.world.region.guild.begins_with("  "))
 	# Killing the Lantern Reach keeper cannot leave the court without a keeper.
 	var iona: String = reach.residents.keeper.name
 	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
