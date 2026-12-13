@@ -190,7 +190,16 @@ static func _invitation_sentences(action: String) -> PackedStringArray:
 	return action.replace("!","\n").replace("?","\n").replace(".","\n").replace(";","\n").split("\n",false)
 
 static func _invitation_blocked(words: PackedStringArray) -> bool:
-	return words.is_empty() or words[0] in NOT_INVITING or NEGATIONS.any(func(word): return word in words) or _deferred_invitation(words)
+	return words.is_empty() or words[0] in NOT_INVITING or _negated_invitation(words) or _deferred_invitation(words)
+
+static func _negated_invitation(words: PackedStringArray) -> bool:
+	return NEGATIONS.any(func(word): return word in words)
+
+static func _withdraws_invitation(words: PackedStringArray) -> bool:
+	var phrase := " ".join(words).trim_prefix("actually ").trim_prefix("please ")
+	if phrase in ["never mind","nevermind","forget it"]:
+		return true
+	return _negated_invitation(words) and (_matches_invitation(phrase) or words[-1] == "join")
 
 static func _deferred_invitation(words: PackedStringArray) -> bool:
 	for i in words.size():
@@ -201,21 +210,27 @@ static func _deferred_invitation(words: PackedStringArray) -> bool:
 static func can_propose_invitation(action: String, evidence := "") -> bool:
 	var cited := _invitation_words(evidence)
 	var candidate := PackedStringArray()
+	var found_citation := false
 	for sentence in _invitation_sentences(action):
 		var words := _invitation_words(sentence)
+		if _withdraws_invitation(words) and (found_citation or cited.is_empty()):
+			return false
 		if not cited.is_empty() and words == cited:
 			candidate = words
-			break
-		if words.size() > 1 or candidate.is_empty():
+			found_citation = true
+		elif not found_citation and (words.size() > 1 or candidate.is_empty()):
 			candidate = words
-	return not candidate.is_empty() and not _deferred_invitation(candidate) and not NEGATIONS.any(
-		func(word): return word in candidate)
+	return not candidate.is_empty() and not _deferred_invitation(candidate) and not _negated_invitation(candidate)
 
 static func is_invitation(action: String) -> bool:
+	var invited := false
 	for sentence in _invitation_sentences(action):
-		if _sentence_invites(_invitation_words(sentence)):
-			return true
-	return false
+		var words := _invitation_words(sentence)
+		if _withdraws_invitation(words):
+			invited = false
+		elif _sentence_invites(words):
+			invited = true
+	return invited
 
 static func _sentence_invites(words: PackedStringArray) -> bool:
 	var phrase := " ".join(words)
@@ -226,6 +241,9 @@ static func _sentence_invites(words: PackedStringArray) -> bool:
 		return false
 	if phrase.trim_prefix("please ").trim_suffix(" please") in ["recruit her","recruit him","recruit them"]:
 		return true
+	return _matches_invitation(phrase)
+
+static func _matches_invitation(phrase: String) -> bool:
 	return INVITATIONS.any(func(invite): return " " + invite + " " in " " + phrase + " ")
 
 # Empty means the resident at this post would join now; otherwise the reason they decline.

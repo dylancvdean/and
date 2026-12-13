@@ -56,6 +56,12 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 		assert(not Residents.is_invitation(phrase),phrase)
 		var talked: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(talked and talked.state.party.size() == size,phrase)
+	for phrase in ["Join us. Actually, don't join us.","Come with us. Actually, don't join.",
+		"Join us. Never mind.","Join us. Forget it."]:
+		assert(not Residents.is_invitation(phrase),phrase)
+		var withdrawn: Dictionary = await game.turn(s,"host",phrase,id,-1)
+		assert(withdrawn and withdrawn.state.party.size() == size,phrase)
+	assert(Residents.is_invitation("Join us. I have no map."))
 	var model := InvitationModel.new()
 	var live := Campaign.new(model)
 	for rephrased in ["Would you consider signing on as our guide?","How about you sign on as our guide?",
@@ -70,6 +76,8 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	model.sentence = "How about you sign on as our guide?"
 	var cited := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
 	assert(cited and cited.state.party.size() == size + 1)
+	var withdrawn_citation := await live.turn(s,"host",model.sentence + " Never mind.","",-1)
+	assert(withdrawn_citation and withdrawn_citation.state.party.size() == size)
 	model.sentence = "Don't sign on as our guide."
 	var cited_negation := await live.turn(s,"host",model.sentence + " I have a map.","",-1)
 	assert(cited_negation and cited_negation.state.party.size() == size)
