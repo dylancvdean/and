@@ -245,10 +245,35 @@ static func raise_terrain(scene: Dictionary, bp: Dictionary):
 			continue
 		scene.elevation = levels
 		scene.edges = edges
-		if Board.distances(scene,56).size() == baseline.size():
+		if Board.distances(scene,56).size() == baseline.size() and restore_return_routes(scene):
 			return
 		scene.erase("elevation")
 		scene.erase("edges")
+
+static func restore_return_routes(scene: Dictionary) -> bool:
+	if not scene.has("shape") or not scene.has("elevation"):
+		return true
+	var geo = Board.geometry(scene)
+	var rooms: Array = scene.get("rooms",[])
+	var outbound := Board.distances(scene,56)
+	while true:
+		var inbound: Dictionary = geo.flood(56,scene.rocks,rooms,-1,-1,{},
+			func(a,b): return Board.step_cost(scene,b,a))
+		if outbound.keys().all(func(tile): return tile in inbound):
+			return true
+		var opened := false
+		for edge in scene.get("edges",[]):
+			if edge[2] != "ledge":
+				continue
+			var low: int = edge[0] if Board.elevation(scene,edge[0]) < Board.elevation(scene,edge[1]) else edge[1]
+			var high: int = edge[1] if low == edge[0] else edge[0]
+			if low in outbound and low not in inbound and high in inbound and geo.allows_room_edge(low,high,rooms):
+				edge[2] = "climb"
+				opened = true
+				break
+		if not opened:
+			return false
+	return false
 
 static func feature_kinds(bp: Dictionary) -> Array:
 	var arch: String = bp.get("archetype", "wilds")
