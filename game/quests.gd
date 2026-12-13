@@ -202,17 +202,25 @@ static func on_fact(s: Dictionary, fact: Dictionary, ctx: Dictionary) -> String:
 	if q.is_empty():
 		return ""
 	var room: bool = q.leads.size() < 16
+	if not room and fact.kind in ["killed","agenda"]:
+		for i in q.leads.size():
+			var old: Dictionary = q.leads[i]
+			if old.status == "done" and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_")):
+				q.leads.remove_at(i)
+				room = true
+				break
 	match fact.kind:
 		"killed":
 			var blood := "blood_" + str(fact.faction)
 			if fact.faction and _lead_status(q, blood) != "active":
 				var lead := _lead(q, blood)
-				if lead.is_empty() and room:
-					q.leads.append({"id":blood, "title":"Answer for %s" % ctx.target_name, "status":"active",
-						"site":fact.site, "trigger":"amends",
-						"note":"%s want blood-price for %s. Pay amends (/amends) where they gather, or expect hostility." % [ctx.faction_name, ctx.target_name]})
-				else:
-					lead.status = "active"
+				if lead.is_empty():
+					if not room:
+						return ""
+					lead = {"id":blood, "trigger":"amends"}
+					q.leads.append(lead)
+				lead.merge({"title":"Answer for %s" % ctx.target_name, "status":"active", "site":fact.site,
+					"note":"%s want blood-price for %s. Pay amends (/amends) where they gather, or expect hostility." % [ctx.faction_name, ctx.target_name]}, true)
 				return "[Quest Updated: %s demand answers for %s.]" % [ctx.faction_name, ctx.target_name]
 		"amends":
 			if _lead_status(q, "blood_" + str(fact.faction)) == "active":

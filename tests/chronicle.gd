@@ -116,6 +116,12 @@ func run():
 	s = paid.state
 	assert(s.factions.folk.standing == 0 and Quests.blood_owed(s, "court").is_empty())
 
+	assert(Chronicle.intent("How do we stop the attacks?") == "" and Chronicle.intent("I attack the guard") == "harmed")
+	var again := Quests.on_fact(s, {"kind":"killed","faction":"folk","site":"fen"}, {"target_name":"Ash","faction_name":"Folk","site_name":"Fen"})
+	var reopened: Dictionary = s.quests.leads.filter(func(l): return l.id == "blood_folk")[0]
+	assert(again and reopened.status == "active" and reopened.site == "fen" and "Ash" in reopened.title)
+	Quests._set_lead(s.quests, "blood_folk", "done")
+
 	# Threat agendas create leads; engine victories close them.
 	s.factions.threat.progress = Factions.AGENDA - 1
 	s.cleared = false
