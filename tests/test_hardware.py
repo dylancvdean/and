@@ -225,5 +225,56 @@ class DownloadTest(unittest.TestCase):
         controller.thread.join(timeout=2)
         self.assertEqual(controller.info()["active"], "gpu-6")
         self.assertEqual(controller.info()["loom"], 0)
-        self.assertEqual(json.loads(controller.saved.read_text()), "gpu-6")
+        self.assertEqual(json.loads(controller.saved.read_text()), {"tier": "gpu-6", "oversize": None})
         self.assertEqual(Controller(host, self.root, None, None, 8124).preference, "gpu-6")
+
+    @patch("inference.launcher.launch_runtime", return_value=(["python"], {}))
+    @patch("inference.launcher.subprocess.Popen")
+    @patch("inference.launcher.urlopen")
+    def test_reuse_oversize_consent_only_for_same_fit(self, health, popen, launch):
+        host = Host("linux", "x64", 32 * GIB, (GPU("nvidia", dedicated=8 * GIB),))
+        controller = Controller(host, self.root, None, None, 8123)
+        self.addCleanup(controller.close)
+        controller.saved.write_text(json.dumps("gpu-48"))
+        legacy = Controller(host, self.root, None, None, 8124)
+        legacy.select_startup("gpu-48", False, True)
+        self.assertEqual(legacy.info()["stage"], "confirmation")
+        self.assertEqual(legacy.info()["tier"], "gpu-48")
+        self.assertIn("GiB available", legacy.info()["message"])
+        with self.assertRaisesRegex(ValueError, r"Local Models.*--allow-oversize"):
+            legacy.select_startup("gpu-48", False, False)
+        launch.assert_not_called()
+
+        popen.return_value.poll.return_value = None
+        health.return_value.__enter__.return_value = SimpleNamespace(status=204)
+        controller.select_startup("gpu-48", True, False)
+        controller.thread.join(timeout=2)
+        self.assertEqual(controller.info()["active"], "gpu-48")
+        resumed = Controller(host, self.root, None, None, 8125)
+        self.addCleanup(resumed.close)
+        resumed.select_startup(resumed.preference, False, False)
+        resumed.thread.join(timeout=2)
+        self.assertEqual(resumed.info()["active"], "gpu-48")
+
+        smaller = Host("linux", "x64", 32 * GIB, (GPU("nvidia", dedicated=6 * GIB),))
+        changed = Controller(smaller, self.root, None, None, 8126)
+        changed.select_startup(changed.preference, False, True)
+        self.assertEqual(changed.info()["stage"], "confirmation")
+        self.assertIsNone(changed.thread)
+
+    @patch("inference.launcher.launch_runtime")
+    @patch("inference.launcher.subprocess.call", return_value=0)
+    def test_oversized_startup_opens_menu_but_refuses_direct_launch(self, call, launch):
+        host = Host("linux", "x64", 32 * GIB, (GPU("nvidia", dedicated=8 * GIB),))
+        (self.root / "tier.json").write_text(json.dumps("gpu-48"), encoding="utf-8")
+        command = ["launcher", "--godot", "fake-godot", "--cache", str(self.root)]
+        with patch("inference.launcher.detect", return_value=host), patch.dict(os.environ, {"AND_TIER": ""}):
+            with patch.object(sys, "argv", [*command, "--menu", "--creative"]):
+                self.assertEqual(main(), 0)
+                self.assertEqual(call.call_args.args[0][-3:], ["--", "--menu", "--creative"])
+            call.reset_mock()
+            with patch.object(sys, "argv", [*command, "--slot=direct"]), patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(main(), 1)
+                self.assertIn("--allow-oversize", stderr.getvalue())
+        call.assert_not_called()
+        launch.assert_not_called()

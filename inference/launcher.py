@@ -19,13 +19,14 @@ from urllib.request import urlopen
 from zipfile import BadZipFile
 
 if __package__:
-    from .hardware import HERE, TIERS, catalog, detect
+    from .hardware import GIB, HERE, TIERS, catalog, detect
     from .provision import model, runtime
 else:
-    from hardware import HERE, TIERS, catalog, detect
+    from hardware import GIB, HERE, TIERS, catalog, detect
     from provision import model, runtime
 
 BASE, RULES = "and/base", "and/instruct"
+OVERSIZE_HELP = "Choose a smaller preset, or confirm in Home → Local Models or with --allow-oversize."
 
 
 def free_port():
@@ -78,12 +79,34 @@ class Controller:
         self.child = None
         self.saved = cache / "tier.json"
         self.preference = ""
+        self.oversize = None
         try:
             value = json.loads(self.saved.read_text(encoding="utf-8"))
-            if value in self.rows:
-                self.preference = value
+            if isinstance(value, str):
+                value = {"tier": value}
+            if isinstance(value, dict) and value.get("tier") in self.rows:
+                self.preference = value["tier"]
+                self.oversize = value.get("oversize")
         except (OSError, ValueError, TypeError):
             pass
+
+    def fit_details(self, tier):
+        row = self.rows[tier]
+        return {"backend": self.catalog["backend"], "available": row["available"], "need": row["need"]}
+
+    def select_startup(self, tier, allow_oversize, desktop):
+        if tier in self.rows and self.rows[tier]["fit"] == "too big":
+            confirmed = tier == self.preference and self.oversize == self.fit_details(tier)
+            if not (allow_oversize or confirmed):
+                row = self.rows[tier]
+                message = (f"{row['title']} is too big for this machine: "
+                           f"{row['need'] / GIB:.1f} GiB needed / "
+                           f"{row['available'] / GIB:.1f} GiB available.")
+                if desktop:
+                    self.update(stage="confirmation", tier=tier, message=message + " Confirm here or choose another preset.")
+                    return
+                raise ValueError(f"{message} {OVERSIZE_HELP}")
+        self.select(tier, confirm=True)
 
     def info(self):
         with self.lock:
@@ -144,18 +167,21 @@ class Controller:
                 try:
                     with urlopen(f"http://127.0.0.1:{self.port}/v1/health", timeout=0.5) as response:
                         if response.status == 204:
-                            self.saved.parent.mkdir(parents=True, exist_ok=True)
-                            pending = self.saved.with_suffix(".partial")
-                            pending.write_text(json.dumps(tier), encoding="utf-8")
-                            pending.replace(self.saved)
-                            with self.lock:
-                                self.preference = tier
-                                self.status.update(stage="ready", active=tier, message="Both models ready")
-                            return
+                            break
                 except OSError:
                     pass
                 self.stop.wait(0.2)
-            raise OSError("Local runtime did not start; see launcher logs")
+            else:
+                raise OSError("Local runtime did not start; see launcher logs")
+            oversize = self.fit_details(tier) if self.rows[tier]["fit"] == "too big" else None
+            self.saved.parent.mkdir(parents=True, exist_ok=True)
+            pending = self.saved.with_suffix(".partial")
+            pending.write_text(json.dumps({"tier": tier, "oversize": oversize}), encoding="utf-8")
+            pending.replace(self.saved)
+            with self.lock:
+                self.preference = tier
+                self.oversize = oversize
+                self.status.update(stage="ready", active=tier, message="Both models ready")
         except (OSError, RuntimeError, ValueError, HTTPException, TarError, BadZipFile) as exc:
             if self.status["stage"] == "loading":
                 self.clear_child()
@@ -262,7 +288,7 @@ def main():
     host = detect()
     cache = (args.cache or default_cache(host)).expanduser().resolve()
     controller = Controller(host, cache, args.backend, args.llama_server, free_port())
-    desktop = not game or game == ["--menu"]
+    desktop = not game or ("--menu" in game and "--server" not in game) or game == ["--live"]
     url = f"http://127.0.0.1:{controller.port}/v1"
     env.update(BASE_URL=url, INSTRUCT_URL=url, BASE_MODEL=BASE, INSTRUCT_MODEL=RULES)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as control:
@@ -274,17 +300,16 @@ def main():
         try:
             tier = args.tier or controller.preference or ("" if desktop else controller.catalog["recommended"])
             if tier:
-                try:
-                    controller.select(tier, args.allow_oversize)
-                except ValueError:
-                    if not desktop or args.tier:
-                        raise
+                controller.select_startup(tier, args.allow_oversize, desktop)
             if not desktop and controller.thread:
                 controller.thread.join()
                 if controller.info()["stage"] != "ready":
                     return 1
                 env["AND_LOOM_BRANCHES"] = str(controller.info()["loom"])
-            argv += ["--menu"] if desktop else ["--live", *game]
+            if desktop:
+                argv += game or ["--menu"]
+            else:
+                argv += game if "--live" in game else ["--live", *game]
             return subprocess.call(argv, env=env)
         except (OSError, ValueError) as exc:
             print(exc, file=sys.stderr)

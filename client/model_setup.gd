@@ -52,12 +52,13 @@ func configure(data: Dictionary):
 	if entries != rows:
 		rows = entries
 		options.clear()
+		var preferred = current.get("tier") if current.get("stage") == "confirmation" else current.get("preference")
 		for i in rows.size():
 			var row: Dictionary = rows[i]
 			var mark := "  ·  Recommended" if row.id == current.get("recommended") else ""
 			options.add_item("%s  ·  %s%s" % [row.title,row.fit.capitalize(),mark])
 			options.set_item_tooltip(i,"%s + %s" % [row.base,row.rules])
-			if row.id == current.get("preference",current.get("recommended")) or (not current.get("preference") and mark):
+			if row.id == preferred or (not preferred and mark):
 				options.select(i)
 	describe()
 
