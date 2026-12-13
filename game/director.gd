@@ -401,15 +401,16 @@ static func outcome_facts(s: Dictionary) -> Dictionary:
 	var company := {}
 	for id in s.party:
 		var member: Dictionary = s.party[id]
-		company[member.name] = {"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
+		company[id] = {"name":member.name,"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
 			"hp":member.hp,"focus":member.focus,"conditions":member.conditions}
 	var gates := {}
 	for prop in Sites.props(s):
 		gates[prop.label] = {"kind":prop.kind,"used":prop.lit}
 	var resident_id := Residents.local_id(s)
+	var resident := Chronicle.resident_name(s,resident_id) if resident_id in Chronicle.present(s) else ""
 	return {"site":s.world.id,"map":s.scene.name,"exits":World.public_view(s).destinations,
 		"company":company,"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
-		"resident":s.get("residents",{}).get(resident_id,{}).get("name",""),"dead_residents":Chronicle.dead_names(s),
+		"resident":resident,"dead_residents":Chronicle.dead_names(s),
 		"combat":s.combat,"turn":s.turn,"time":World.atmosphere(int(s.turn)).label,"quests":Quests.public_view(s),
 		"survey":Survey.public_view(s)}
 

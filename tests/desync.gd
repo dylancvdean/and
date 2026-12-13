@@ -59,6 +59,12 @@ func run():
 		assert(Campaign.valid(serial))
 	assert(not Chronicle.alive(serial,"keeper") and serial.chronicle.fates.keeper.size() == Chronicle.SUCCESSORS.size() + 1)
 	assert(Campaign.add_member(s,"p2","Follower","Guardian",true))
+	var shared_name := serial.duplicate(true)
+	assert(Campaign.add_member(shared_name,"p2","Follower","Guardian",true))
+	shared_name.party.p2.name = shared_name.party.host.name
+	var grounded := Director.outcome_facts(shared_name)
+	assert(grounded.resident == "" and shared_name.residents.keeper.name in grounded.dead_residents)
+	assert(grounded.company.keys().size() == 2 and grounded.company.host.name == grounded.company.p2.name)
 	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
 	s.party.p3.following = ""
 	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
