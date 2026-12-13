@@ -62,7 +62,7 @@ static func _trim(tree: Dictionary) -> bool:
 	var head: Dictionary = tree.nodes[tree.head]
 	var protected := [tree.head,head.parent] if head.request else [tree.head]
 	while tree.order.size() > MAX_NODES or JSON.stringify(tree).to_utf8_buffer().size() > MAX_BYTES:
-		var evictable := tree.order.filter(func(id): return id not in protected)
+		var evictable: Array = tree.order.filter(func(id): return id not in protected)
 		if evictable.is_empty():
 			return false
 		var removed: String = evictable[0]
