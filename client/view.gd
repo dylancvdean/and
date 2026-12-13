@@ -303,9 +303,9 @@ func _ready():
 			else:
 				walk(local_npc.at)
 	)
-	for panel in [dashboard,history]:
+	for panel in [dashboard,history,prologue]:
 		panel.visibility_changed.connect(func():
-			var open := dashboard.visible or history.visible
+			var open := dashboard.visible or history.visible or prologue.visible
 			for group in [ops,tools,nearby,rail,initiative]:
 				for control in group.get_children():
 					control.disabled = open or waiting
@@ -784,7 +784,7 @@ func fit_map():
 		set_camera(fit_scale,Vector2.ZERO)
 
 func zoom_at(factor: float, anchor: Vector2):
-	if waiting or dashboard.visible or history.visible:
+	if waiting or dashboard.visible or history.visible or prologue.visible:
 		return
 	var next := clampf(map_scale*factor,fit_scale,1.65)
 	var mouse := anchor - MAP_CENTER
@@ -871,7 +871,7 @@ func _unhandled_input(event):
 			elif key == KEY_ENTER:
 				input.grab_focus()
 		return
-	if not snapshot or waiting or dashboard.visible or history.visible:
+	if not snapshot or waiting or dashboard.visible or history.visible or prologue.visible:
 		return
 	if event is InputEventMagnifyGesture and MAP_RECT.has_point(event.position):
 		zoom_at(event.factor,event.position)
