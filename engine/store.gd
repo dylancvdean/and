@@ -36,13 +36,29 @@ func read():
 
 static func read_path(source: String):
 	var value = normalized(JSON.parse_string(FileAccess.get_file_as_string(source)))
-	if value is Dictionary and value.has("pages"):
-		if not value.pages is Array:
+	if value is Dictionary:
+		var checked := {}
+		if not _pages_ok(value,checked):
 			return null
-		for digest in value.pages:
-			if page(digest).is_empty():
-				return null
+		var tree = value.get("loom_history",{})
+		if tree is Dictionary and tree.get("nodes") is Dictionary:
+			for node in tree.nodes.values():
+				if node is Dictionary and node.get("state") is Dictionary and not _pages_ok(node.state,checked):
+					return null
 	return value
+
+static func _pages_ok(state: Dictionary, checked: Dictionary) -> bool:
+	var pages = state.get("pages",[])
+	if not pages is Array:
+		return false
+	for digest in pages:
+		if not digest is String:
+			return false
+		if digest not in checked:
+			if page(digest).is_empty():
+				return false
+			checked[digest] = true
+	return true
 
 static func page(digest) -> Array:
 	if not digest is String or digest.length() != 64 or not digest.is_valid_hex_number(false):

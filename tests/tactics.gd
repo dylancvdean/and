@@ -676,36 +676,9 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert(Architect.prop_name(bp_lib, "secret") == "False bookcase")
 	assert("trap" not in Architect.feature_kinds(bp_tavern))
 	assert("trap" in Architect.feature_kinds(bp_crypt))
-	# 12. Base-Model Coherence Config & DM Loom branching/commit
+	# 12. Base-Model Coherence Config
 	var cfg := Models.sanitize({"base_temp": 9.9, "base_min_p": -1.0, "base_rep_penalty": 1.15, "loom_branches": 99, "review_guard": false})
 	assert(cfg.base_temp == 1.8 and cfg.base_min_p == 0.0 and is_equal_approx(cfg.base_rep_penalty, 1.15) and cfg.loom_branches == 5 and not cfg.review_guard)
-	var loom := Expedition.new(null)
-	var loom_state := {"scene": {"name": "The Drowned Stag"}, "journal": ["Hero1: Look around\nTable: You scan the taproom.\nDM: Smoke curls near the rafters."]}
-	var rolled := await loom.weave_loom(loom_state, 3)
-	assert(rolled.size() == 3)
-	assert(not loom.apply_loom(loom_state, "You teleport and receive a pearl."))
-	var later := loom_state.duplicate(true)
-	later.journal.append("Table: Time passes.")
-	assert(not loom.apply_loom(later, rolled[0].id))
-	var committed := loom.apply_loom(loom_state, rolled[0].id)
-	assert(committed and rolled[0].prose in committed.state.journal.back())
-	assert(not loom.apply_loom(loom_state, rolled[0].id))
-	# Also appends DM line if latest entry only had a Table ruling
-	var table_only := {"scene": {"name": "The Drowned Stag"}, "journal": ["Table: You light the hearth."]}
-	var table_branches := await loom.weave_loom(table_only, 2)
-	var appended := loom.apply_loom(table_only, table_branches[0].id)
-	assert(appended and appended.state.journal.back().ends_with("\nDM: " + table_branches[0].prose))
-	var successive: Dictionary = table_only.duplicate(true)
-	var seen_prose := []
-	for available in [2,2,2,2,1,0]:
-		var choices := await loom.weave_loom(successive,2)
-		assert(choices.size() == available)
-		for choice in choices:
-			assert(choice.prose not in seen_prose)
-		if choices:
-			seen_prose.append(choices[0].prose)
-			successive = loom.apply_loom(successive,choices[0].id).state
-			successive.journal.append("Table: Time passes.")
 	# 13. Rogue, Paladin, Firebolt (Burning), Entangle (Restrained), Radiance
 	var rp := _state(["Rogue", "Paladin", "Mage", "Healer"])
 	rp.party.p3.build = {"base": Party.STATS.Mage.array, "dice": [], "gear": "Iron brooch", "kit": "Mystic kit", "spells": ["firebolt", "shimmer"]}

@@ -506,7 +506,7 @@ static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 			return false
 	return true
 
-static func _generate(s: Dictionary, id: String, models) -> Dictionary:
+static func _generate(s: Dictionary, id: String, models, rng: RandomNumberGenerator) -> Dictionary:
 	var world: Dictionary = s.world
 	var title := _name(world,id)
 	var desc: String = SITES.get(id, "A newly discovered place.")
@@ -535,7 +535,7 @@ DM:""" % [world.region.premise,title,desc,title])
 	if s.scene.has("shape"):
 		var shape: int = Architect.shape_id(bp) if s.has("story") else 1+(int(s.scene.shape)+world.places.size()-1)%3
 		var limit: int = Architect.obstacle_count(bp) if s.has("story") else 26
-		Sites.expand(scene, shape, limit)
+		Sites.expand(scene,shape,limit,rng)
 		if s.has("story"):
 			Architect.raise_terrain(scene,bp)
 	return {"scene":scene, "description":desc, "blueprint":bp}
@@ -632,7 +632,7 @@ static func known_route(s: Dictionary, start: String, destination: String) -> Ar
 				queue.append(next)
 	return []
 
-static func travel(s: Dictionary, destination: String, models, travelers := [], leader := "host") -> String:
+static func travel(s: Dictionary, destination: String, models, travelers := [], leader := "host", rng: RandomNumberGenerator = null) -> String:
 	var w: Dictionary = s.world
 	var origin: String = w.id
 	var departures := _exits(w,origin,s.scene)
@@ -655,13 +655,13 @@ static func travel(s: Dictionary, destination: String, models, travelers := [], 
 		next = w.places[destination].away
 		w.places[destination].erase("away")
 	else:
-		var generated := await _generate(s,destination,models)
+		var generated := await _generate(s,destination,models,rng)
 		next = {"scene":generated.scene, "open":true, "inventory":[], "cleared":false}
 		text = "%s. %s" % [next.scene.name,generated.description]
 		w.places[destination] = _place()
 		var bp: Dictionary = generated.get("blueprint", Architect.infer(next.scene.name, generated.description, s.story.get("biome","") if s.has("story") else "", destination))
 		w.places[destination].blueprint = bp
-		Sites.populate(next.scene,w.places[destination],bp)
+		Sites.populate(next.scene,w.places[destination],bp,rng)
 	_store_site(s)
 	w.id = destination
 	w.arrival = _exits(w,destination,next.scene)[origin]

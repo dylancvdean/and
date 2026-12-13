@@ -418,9 +418,9 @@ func send(action):
 		if action == input.text:
 			input.clear()
 			input.release_focus()
-		var keep_loom: bool = loom.visible and (action == "/loom" or action.begins_with("/guide ") or action.begins_with("/model_config "))
+		var keep_loom: bool = loom.visible and (action in ["/loom","/loom_history"] or action.begins_with("/guide ") or action.begins_with("/model_config "))
 		status("Weaving branches…" if action == "/loom" else "Waiting for the table…", keep_loom)
-		command.emit(action,"" if action.begins_with("/") else selected,-1,snapshot.turn)
+		command.emit(action,"" if action.begins_with("/") else selected,-1,snapshot.get("revision",snapshot.turn))
 
 func select_traversal(op: String):
 	traversal = "" if traversal == op else op
@@ -1064,7 +1064,7 @@ func _unhandled_input(event):
 				var tile := hover
 				traversal = ""
 				status("Resolving %s…" % op)
-				command.emit("/"+op,"",tile,snapshot.turn)
+				command.emit("/"+op,"",tile,snapshot.get("revision",snapshot.turn))
 			return
 		if not combat and pick(hover):
 			return
@@ -1078,7 +1078,7 @@ func walk(tile: int):
 		return
 	selected = target_at(tile)
 	status("Walking…")
-	command.emit("Walk to " + LABELS.get(selected,"tile " + str(tile)), selected, tile, snapshot.turn)
+	command.emit("Walk to " + LABELS.get(selected,"tile " + str(tile)), selected, tile, snapshot.get("revision",snapshot.turn))
 
 func _process(dt):
 	if hover >= 0 and get_local_mouse_position().x >= 922:

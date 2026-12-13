@@ -170,11 +170,21 @@ const TAVERN_INSPECT = {
 const NUMBER = 16
 
 # Expand only fresh scenes. Existing boards retain their exact footprints.
-static func expand(scene: Dictionary, shape: int, obstacle_limit := 26):
+static func _shuffle(items: Array, rng: RandomNumberGenerator) -> void:
+	if not rng:
+		items.shuffle()
+		return
+	for i in range(items.size()-1,0,-1):
+		var j := rng.randi_range(0,i)
+		var item = items[i]
+		items[i] = items[j]
+		items[j] = item
+
+static func expand(scene: Dictionary, shape: int, obstacle_limit := 26, rng: RandomNumberGenerator = null):
 	scene.shape = shape
 	var reserved := Grid.perimeter_tiles(scene)
 	var tiles := range(108,Grid.count(scene))
-	tiles.shuffle()
+	_shuffle(tiles,rng)
 	var reachable := Grid.distances(scene,56)
 	for tile in tiles:
 		if scene.rocks.size() >= obstacle_limit:
@@ -186,13 +196,13 @@ static func expand(scene: Dictionary, shape: int, obstacle_limit := 26):
 			scene.rocks.append(tile)
 			reachable = after
 
-static func populate(scene:Dictionary,place:Dictionary,bp = {}):
+static func populate(scene:Dictionary,place:Dictionary,bp = {}, rng: RandomNumberGenerator = null):
 	if not scene.has("shape") or place.has("features"):
 		return
 	var reserved := [scene.gate,scene.keeper,scene.relic] + Grid.perimeter_tiles(scene)
 	var available := Grid.distances(scene,56)
 	var tiles := available.keys().filter(func(t): return t >= 108 and t not in reserved)
-	tiles.shuffle()
+	_shuffle(tiles,rng)
 	var kinds: Array
 	if bp is Dictionary and not bp.is_empty():
 		kinds = Architect.feature_kinds(bp)
@@ -200,7 +210,7 @@ static func populate(scene:Dictionary,place:Dictionary,bp = {}):
 		kinds = Architect.feature_kinds({"archetype":"tavern"})
 	else:
 		kinds = KINDS.keys() + ["crystal","cache","trap"]
-	kinds.shuffle()
+	_shuffle(kinds,rng)
 	var chosen := []
 	var spare := []
 	# Spread points of interest across distant branches.

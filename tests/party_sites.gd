@@ -92,9 +92,9 @@ func switched_companion_order(original: Dictionary):
 	app.state.party.p4.at = 56
 	var revision: int = app.state.turn
 	var remote_hex: int = app.state.party.p3.at
-	await app.request("/switch p2","",-1,revision)
+	await app.request("/switch p2","",-1,app.request_revision)
 	assert(app.controlled_actor(1) == "p2" and app.state.world.id == "quay")
-	await app.request("/ai","",-1,revision)
+	await app.request("/ai","",-1,app.request_revision)
 	assert(app.state.party.p4.at == original.party.p2.at and app.state.party.p3.at == remote_hex,
 		"An order at Court did not move the Court companion")
 	assert(app.state.turn == revision+1 and Campaign.valid(app.state))

@@ -78,4 +78,18 @@ round north south
 # Reverse the order so fresh first-come assignments cannot accidentally pass.
 round south north --resume
 round north south --split-disconnect
+round_dir=$(mktemp -d "$dir/round.XXXXXXXX")
+launch server --host --slot=loom --state-loom --barrier="$round_dir/loom" >"$round_dir/server.log" 2>&1 &
+server=$!
+await_line "$server" "$round_dir/server.log" "SERVER READY"
+launch clients --join=127.0.0.1 --profile=south --state-loom --barrier="$round_dir/loom" >"$round_dir/guest.log" 2>&1 &
+a=$!
+await_line "$a" "$round_dir/guest.log" "PASS"
+await_line "$server" "$round_dir/server.log" "PASS"
+wait "$a"
+a=""
+stop_peer "$server"
+server=""
+if grep -q 'SCRIPT ERROR' "$round_dir"/*.log; then exit 1; fi
+grep '^PASS' "$round_dir/server.log" "$round_dir/guest.log" | cut -d: -f2-
 echo "PASS two client seats, independent movement, private projection and restart"

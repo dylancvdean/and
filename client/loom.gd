@@ -12,6 +12,7 @@ const SEA = Dashboard.SEA
 var snapshot: Dictionary = {}
 var tab := "loom"
 var branches: Array = []
+var branch_revision := -1
 var body := VBoxContainer.new()
 var scroller := ScrollContainer.new()
 var heading := Label.new()
@@ -65,13 +66,16 @@ func _ready():
 	hide()
 
 func show_page(data: Dictionary):
+	if branch_revision != data.get("revision",-1):
+		branches.clear()
 	snapshot = data
 	draft_cfg = Models.sanitize(data.get("model_config", Models.DEFAULTS))
 	show()
 	rebuild()
 
-func receive(candidates: Array):
+func receive(candidates: Array, revision: int):
 	branches = candidates.duplicate()
+	branch_revision = revision
 	tab = "loom"
 	show()
 	rebuild()
@@ -118,8 +122,7 @@ func rebuild():
 		_build_xml()
 
 func _build_loom():
-	var live: bool = snapshot.get("live_models", false)
-	_note("Roll grounded continuations for the latest turn and pick a branch, or edit the DM Notes." if live else "Scripted preview mode: roll stylistic branches or tune Model Config for your next live session.", SEA, 14)
+	_note("Replay the latest turn with new dice or restore a saved branch. Choosing restores the whole table: map, party, ledger, and journal.", SEA, 14)
 	var latest: String = snapshot.journal.back() if snapshot.get("journal", []) else ""
 	var latest_box := PanelContainer.new()
 	latest_box.add_theme_stylebox_override("panel", Dashboard.style(Color("120e0b"), 10, Color("5c462c")))
@@ -129,13 +132,15 @@ func _build_loom():
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 10)
 	body.add_child(controls)
-	_btn(controls, "Weave %d Branches" % int(draft_cfg.loom_branches), func():
-		status_label.text = "Weaving branches from the Base Model…"
+	var weave := _btn(controls, "Weave %d Branches" % int(draft_cfg.loom_branches), func():
+		status_label.text = "Replaying the turn…"
 		requested.emit("/loom")
 	, true)
-	status_label = _note("" if branches else "Click 'Weave Branches' to generate parallel DM continuations.", GOLD, 13)
+	weave.disabled = not snapshot.get("loom_replay",false)
+	var history := _btn(controls,"Saved Outcomes",func(): requested.emit("/loom_history"))
+	history.disabled = not snapshot.get("loom_ready",false)
+	status_label = _note("Finish a turn with no pending clarification to use Loom." if history.disabled else "", GOLD, 13)
 	if branches:
-		_note("ROLLED BRANCHES", GOLD, 13)
 		for i in branches.size():
 			var branch: Dictionary = branches[i]
 			var card := PanelContainer.new()
@@ -144,12 +149,13 @@ func _build_loom():
 			var vbox := VBoxContainer.new()
 			vbox.add_theme_constant_override("separation", 6)
 			card.add_child(vbox)
-			var prose_lbl := _note("Branch %d  ·  %s" % [i + 1, branch.prose], WHITE, 15, vbox)
+			var title := "Saved outcome" if branch.kind == "history" else "Replay %d" % [i + 1]
+			var prose_lbl := _note("%s · Turn %d\n%s" % [title, branch.turn, branch.prose], WHITE, 15, vbox)
 			prose_lbl.add_theme_font_override("font", Dashboard.serif_font())
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)
 			vbox.add_child(row)
-			_btn(row, "Choose Branch", func():
+			_btn(row, "Restore Snapshot" if branch.kind == "history" else "Choose Branch", func():
 				requested.emit("/loom_pick " + branch.id)
 				hide()
 			, true)
@@ -217,7 +223,7 @@ func _build_config():
 	_slider_row("Presence Penalty", "base_presence", 0.0, 1.0, 0.05, "%.2f", "Encourages fresh imagery and vocabulary.")
 	_slider_row("Base Max Tokens", "base_max_tokens", 64, 400, 16, "%d tok", "Maximum length of each DM completion.")
 	_slider_row("Instruct Temperature", "instruct_temp", 0.0, 0.8, 0.02, "%.2f", "Keep low (0.0–0.15) for reliable JSON tool/blueprint extraction.")
-	_slider_row("Loom Branches", "loom_branches", 2, 5, 1, "%d", "Number of parallel DM continuations rolled when weaving in the Loom.")
+	_slider_row("Loom Branches", "loom_branches", 2, 5, 1, "%d", "Number of turn replays attempted when weaving in the Loom.")
 	var guard_toggle := CheckButton.new()
 	guard_toggle.text = "Instruct Guardrail Review (reject base-model contradictions of rules/state)"
 	guard_toggle.button_pressed = bool(draft_cfg.review_guard)

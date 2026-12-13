@@ -6,11 +6,13 @@ const Reach = preload("res://game/reach.gd")
 const Seats = preload("res://engine/seats.gd")
 const Store = preload("res://engine/store.gd")
 const Journal = preload("res://engine/journal.gd")
+const Loom = preload("res://engine/loom.gd")
 const Models = preload("res://inference/models.gd")
 const View = preload("res://client/view.gd")
 const Landing = preload("res://client/landing.gd")
 
 var state := {}
+var request_revision := 0
 var seats := Seats.new()
 var controls := {}
 var game: Campaign
@@ -170,6 +172,7 @@ func start_game(options: PackedStringArray):
 		saved.guide = guide
 	if branch:
 		saved.origin = {"slot":branch,"turn":saved.turn}
+		saved.erase("loom_history")
 	if branch or (can_fork() and not saved.has("timeline")):
 		saved.timeline = Store.timeline_id()
 	if dedicated and saved.claims.get("host") == "local":
@@ -184,6 +187,7 @@ func start_game(options: PackedStringArray):
 	if not Campaign.valid(saved) or not store.write(saved):
 		return fail("Cannot write campaign.")
 	state = saved
+	request_revision += 1
 	print("Ready: ", store.path)
 	publish([])
 
@@ -229,6 +233,7 @@ func admit():
 			refused.rpc_id(peer,"Could not save seat.")
 			continue
 		state = next
+		request_revision += 1
 
 @rpc("authority","call_remote","reliable")
 func refused(message: String):
@@ -288,10 +293,12 @@ func fork_campaign(arguments: String) -> String:
 		return "Checkpoint unavailable. Original slot still active."
 	candidate.origin = {"slot":store.path.get_file().get_basename(),"turn":turn}
 	candidate.timeline = Store.timeline_id()
+	candidate.erase("loom_history")
 	if not Campaign.upgrade(candidate) or not destination.write(candidate):
 		return "Could not save the branch. Original slot still active."
 	store = destination
 	state = candidate
+	request_revision += 1
 	controls.clear()
 	return "Continuing in %s. The original save is unchanged." % slot
 
@@ -303,7 +310,7 @@ func request(action: String, target: String, tile: int, revision: int):
 	if sender not in seats.peers:
 		return
 	var limit := 2100 if sender == 1 and (action.begins_with("/guide ") or action.begins_with("/model_config ")) else 500
-	if revision != state.turn or not Reach.text_ok(action,limit) or not (target == "" or target in Reach.TARGETS):
+	if revision != request_revision or not Reach.text_ok(action,limit) or not (target == "" or target in Reach.TARGETS):
 		return send_view(sender,[],"Action expired. Try again.")
 	busy = true
 	if view:
@@ -313,19 +320,24 @@ func request(action: String, target: String, tile: int, revision: int):
 	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
 	if sender == 1 and action.begins_with("/fork "):
 		return publish([],fork_campaign(action.trim_prefix("/fork ")))
-	if sender == 1 and action == "/loom":
+	if sender != 1 and (action in ["/loom","/loom_history"] or action.begins_with("/loom_pick ")):
+		busy = false
+		return send_view(sender,[],"Only the host can use Loom.")
+	if sender == 1 and action in ["/loom","/loom_history"]:
 		var provider = game.director.models if game and game.director else null
 		var count: int = provider.config.get("loom_branches", 3) if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {}).loom_branches
-		var branches := await game.weave_loom(state, count)
+		var branches := await game.weave_loom(state,count if action == "/loom" else 0)
 		busy = false
 		if view and view.loom:
-			view.loom.receive(branches)
-		return send_view(sender, [], "Loom wove %d branches." % branches.size())
+			view.loom.receive(branches,request_revision)
+		return send_view(sender, [], "Loom found %d choices." % branches.size())
 	if sender == 1 and action.begins_with("/loom_pick "):
 		var picked := game.apply_loom(state, action.trim_prefix("/loom_pick "))
 		if not picked or not Campaign.valid(picked.state) or not store.write(picked.state):
 			return publish([], "Could not commit Loom branch.")
 		state = picked.state
+		request_revision += 1
+		controls.clear()
 		return publish([], "Loom branch woven into the chronicle.")
 	if sender == 1 and action.begins_with("/guide "):
 		var next_guide := action.trim_prefix("/guide ").strip_edges()
@@ -336,6 +348,7 @@ func request(action: String, target: String, tile: int, revision: int):
 		if not Campaign.valid(next_state) or not store.write(next_state):
 			return publish([], "Could not save DM notes.")
 		state = next_state
+		request_revision += 1
 		return publish([], "DM notes updated for future narration.")
 	if sender == 1 and action.begins_with("/model_config "):
 		var parsed = JSON.parse_string(action.trim_prefix("/model_config "))
@@ -358,47 +371,35 @@ func request(action: String, target: String, tile: int, revision: int):
 				Campaign.lead(next,actor,next_actor)
 			if Campaign.valid(next) and store.write(next):
 				state = next
+				request_revision += 1
 				controls[sender] = next_actor
 				return publish([],"Now leading as %s (%s)." % [state.party[next_actor].name,state.party[next_actor].role])
 		busy = false
 		return send_view(sender,[],"Cannot switch party members right now.")
 	var result := {}
+	var form := {"actor":actor,"seat":seat,"action":action,"target":target,"tile":tile,
+		"controlled":state.party.keys().filter(actively_controlled)}
+	var before := Loom.snapshot(state)
 	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
-		result = await game.revise(state,action)
-	elif action == "/ai" and tile == -1:
-		var scoped := Campaign.scope(state,actor)
-		var key := companion_for(scoped)
-		if key:
-			var source := state if key == Party.current(state) else scoped
-			var copy := source.duplicate(true)
-			var moves := []
-			if await game.ai_turn(copy,key,moves):
-				Campaign.resume_encounter(copy,state)
-				result = {"state":copy,"path":[],"motions":moves,"origin":source.world.id}
+		result = await game.revise(before,action)
 	else:
-		result = await game.turn(state,actor,action,target,tile,seat)
+		result = await game.run_table_turn(before,form)
 	if not result:
 		return publish([],"Unavailable here or out of turn. Check the party and exits.")
 	actor = result.get("actor",actor)
 	var candidate: Dictionary = result.state
-	if candidate.turn > state.turn and not result.get("keep_clarification",false):
-		Campaign.clear_clarification(candidate,seat)
 	var moves: Array = result.get("motions",[])
 	var origin: String = result.get("origin",state.party[actor].site)
-	# A bounded batch prevents an all-companion initiative loop from blocking the host.
-	for step in range(8 if candidate.turn > state.turn else 0):
-		if state.combat and origin != state.world.id:
-			break
-		var key := Party.current(candidate)
-		if not key or not candidate.party[key].ai or actively_controlled(key):
-			break
-		if not await game.ai_turn(candidate,key,moves):
-			break
-	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(state):
+	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(before):
 		return publish([],"Could not write a Creative Mode checkpoint. Turn cancelled.")
+	if candidate.turn > state.turn and Campaign.valid(candidate):
+		Loom.record(state,candidate,form if Loom.safe(state) and Loom.safe(candidate) else {})
+	elif state.has("loom_history"):
+		candidate.loom_history = state.loom_history
 	if not Campaign.valid(candidate) or not store.write(candidate):
 		return publish([],"Validation or save failed. Turn cancelled.")
 	state = candidate
+	request_revision += 1
 	publish(result.path,"",actor,result.get("motion",""),moves,origin)
 
 func controlled_actor(peer: int) -> String:
@@ -410,13 +411,7 @@ func actively_controlled(id: String) -> bool:
 	return id in seats.peers.values() or seats.peers.keys().any(func(peer): return controlled_actor(peer) == id)
 
 func companion_for(scoped: Dictionary) -> String:
-	var current := Party.current(state)
-	if current and not actively_controlled(current):
-		return current
-	if scoped.combat:
-		return ""
-	var excluded: Array = scoped.party.keys().filter(actively_controlled)
-	return Campaign.companion(scoped,excluded)
+	return Campaign.delegated_companion(state,scoped,state.party.keys().filter(actively_controlled))
 
 func publish(path: Array, notice := "", moved := "", motion := "", motions := [], origin := ""):
 	busy = false
@@ -426,7 +421,8 @@ func publish(path: Array, notice := "", moved := "", motion := "", motions := []
 
 func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",motions := [],origin := ""):
 	var actor := controlled_actor(peer)
-	var snapshot := Campaign.snapshot(state,actor)
+	var snapshot := Campaign.snapshot(Loom.snapshot(state),actor)
+	snapshot.revision = request_revision
 	var clarification: Dictionary = state.get("clarifications",{}).get(seats.peers[peer],{})
 	if clarification:
 		snapshot.clarification = {"id":clarification.id,"question":clarification.question,
@@ -438,6 +434,8 @@ func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",mot
 		snapshot.motion_site = origin
 	snapshot.can_fork = peer == 1 and can_fork()
 	snapshot.can_loom = peer == 1
+	snapshot.loom_ready = peer == 1 and Loom.safe(state) and state.has("loom_history")
+	snapshot.loom_replay = snapshot.loom_ready and not Loom.replay_source(state).is_empty()
 	var provider = game.director.models if game and game.director else null
 	snapshot.live_models = provider != null
 	if peer == 1:
@@ -468,12 +466,12 @@ func display(snapshot: Dictionary, path: Array, notice: String):
 		if notice or "notes" in snapshot or "Narration unavailable" in snapshot.journal.back():
 			get_tree().quit(1)
 		elif snapshot.turn == 0:
-			submit.call_deferred("Walk to pearl", "relic", snapshot.scene.relic, 0)
+			submit.call_deferred("Walk to pearl", "relic", snapshot.scene.relic, snapshot.revision)
 		elif snapshot.turn == 1:
-			submit.call_deferred("I scoop up the pearl in my scarf.", "relic", -1, 1)
+			submit.call_deferred("I scoop up the pearl in my scarf.", "relic", -1, snapshot.revision)
 		elif snapshot.turn == 2 and "pearl" in snapshot.inventory:
-			submit.call_deferred("Walk to gate", "gate", snapshot.scene.gate, 2)
+			submit.call_deferred("Walk to gate", "gate", snapshot.scene.gate, snapshot.revision)
 		elif snapshot.turn == 3:
-			submit.call_deferred("I fit the pearl into the gate to open it.", "gate", -1, 3)
+			submit.call_deferred("I fit the pearl into the gate to open it.", "gate", -1, snapshot.revision)
 		else:
 			get_tree().quit(0 if snapshot.open and snapshot.inventory.is_empty() else 1)
