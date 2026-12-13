@@ -188,7 +188,7 @@ static func _invitation_words(action: String) -> PackedStringArray:
 	return PackedStringArray(Array(Chronicle._words(action,true)).filter(func(word): return word not in Chronicle.PUNCTUATION))
 
 static func _invitation_sentences(action: String) -> PackedStringArray:
-	return action.replace("!","\n").replace("?","\n").replace(".","\n").replace(";","\n").split("\n",false)
+	return action.replace("!","\n").replace("?","\n").replace(".","\n").split("\n",false)
 
 static func _invitation_blocked(words: PackedStringArray) -> bool:
 	return words.is_empty() or words[0] in NOT_INVITING or _negated_invitation(words) or _deferred_invitation(words)
@@ -235,7 +235,7 @@ static func can_propose_invitation(action: String, evidence := "") -> bool:
 
 static func is_invitation(action: String) -> bool:
 	var invited := false
-	for sentence in _invitation_sentences(action):
+	for sentence in _invitation_sentences(action.replace(";","\n")):
 		var words := _invitation_words(sentence)
 		if _withdraws_invitation(words):
 			invited = false

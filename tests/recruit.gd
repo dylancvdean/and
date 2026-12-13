@@ -53,7 +53,8 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 		var deferred: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(deferred and deferred.state.party.size() == size,phrase)
 	for phrase in ["They fought in the last fight. With us, the inn was safe.",
-		"Will they fight? With us, the inn was safe.","You can fight! With us, the inn is safe."]:
+		"Will they fight? With us, the inn was safe.","You can fight! With us, the inn is safe.",
+		"They fought in the last fight; with us, the inn was safe."]:
 		assert(not Residents.is_invitation(phrase),phrase)
 		var talked: Dictionary = await game.turn(s,"host",phrase,id,-1)
 		assert(talked and talked.state.party.size() == size,phrase)
@@ -81,6 +82,9 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	assert(reassured and reassured.state.party.size() == size + 1)
 	var withdrawn_citation := await live.turn(s,"host",model.sentence + " Never mind.","",-1)
 	assert(withdrawn_citation and withdrawn_citation.state.party.size() == size)
+	model.sentence = "The roads are quiet; would you sign on as our guide?"
+	var semicolon := await live.turn(s,"host",model.sentence + " I have no map.","",-1)
+	assert(semicolon and semicolon.state.party.size() == size + 1)
 	model.sentence = "Don't sign on as our guide."
 	var cited_negation := await live.turn(s,"host",model.sentence + " I have a map.","",-1)
 	assert(cited_negation and cited_negation.state.party.size() == size)
