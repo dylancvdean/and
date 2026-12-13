@@ -33,6 +33,8 @@ const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","s
 const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
 const PRONOUNS = ["him","her","them"]
 const ACTION_PREFIXES = ["i","we","do","please","just","now","again","very","quite","rather","really","actually","still"]
+const OBJECT_ADVERBS = ["again","once","twice","thrice","now","first","next","immediately","quickly","slowly",
+	"carefully","quietly","loudly","deliberately","gently","forcefully","repeatedly","directly","swiftly","suddenly"]
 const OBJECT_BOUNDARIES = ["and","but","then","with","using","at","in","on","to","for","from",
 	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
 	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","unless","until","instead"]
@@ -285,24 +287,28 @@ static func _guess(s: Dictionary, action: String) -> String:
 		shared.append_array(parts)
 	var here := present(s)
 	var full := here.filter(func(id):
-		return phrase.begins_with(" " + " ".join(_words(s.residents[id].name)) + " "))
+		return _heads_object(_words(s.residents[id].name),object))
 	if full:
 		return full[0] if full.size() == 1 else ""
 	if object[0] in shared:
 		return ""
-	var named := here.filter(func(id): return _matches_reference(s.residents[id],object,phrase))
+	var named := here.filter(func(id): return _matches_reference(s.residents[id],object))
 	if named:
 		return named[0] if named.size() == 1 else ""
 	if here.size() == 1 and object.size() == 1 and object[0] in PRONOUNS:
 		return here[0]
 	return ""
 
-static func _matches_reference(person: Dictionary, object: PackedStringArray, phrase: String) -> bool:
+static func _heads_object(reference: PackedStringArray, object: PackedStringArray) -> bool:
+	return not reference.is_empty() and object.slice(0,reference.size()) == reference and \
+		Array(object.slice(reference.size())).all(func(word): return word in OBJECT_ADVERBS)
+
+static func _matches_reference(person: Dictionary, object: PackedStringArray) -> bool:
 	var role := _words(person.role)
 	for i in role.size():
-		if phrase.begins_with(" " + " ".join(role.slice(i)) + " "):
+		if _heads_object(role.slice(i),object):
 			return true
-	return object[0].length() >= 3 and object[0] in _words(person.name)
+	return object[0].length() >= 3 and object[0] in _words(person.name) and _heads_object(object.slice(0,1),object)
 
 # Validates a proposed consequence against the ledger. Returns
 # {"kind","target"} or {"error": reason}.
