@@ -1242,6 +1242,8 @@ static func _push_tile(s: Dictionary, actor: String) -> int:
 	var dest := Grid.find(s.scene,Grid._uncube(2.0*Grid._cube(square)-Grid._cube(Grid.point(origin,s.scene))))
 	if not Grid.occupiable(s.scene,dest) or dest not in Grid.neighbors(s.scene,from) or Grid.elevation(s.scene,dest) > Grid.elevation(s.scene,from):
 		return -1
+	if not Grid.geometry(s.scene).allows_room_edge(from,dest,s.scene.get("rooms",[])):
+		return -1
 	if dest in _foe_tiles(s) or s.party.values().any(func(p): return p.at == dest):
 		return -1
 	return dest

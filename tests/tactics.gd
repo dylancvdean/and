@@ -38,6 +38,7 @@ func _initialize():
 	assert(_enemy_archetypes_and_atmosphere())
 	assert(_scaled_encounters_and_spell_tiers())
 	assert(_ledge_cover_and_reactions())
+	assert(_push_respects_room_edges())
 	assert(_stabilization_and_approval())
 	assert(await _intents_consumables_ai_and_landmarks())
 	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
@@ -133,6 +134,28 @@ func _ledge_cover_and_reactions() -> bool:
 	assert("p1" in s.combat.reactions and reaction[0] == "Opportunity attack!")
 	reaction.clear()
 	assert(not Party._ally_opportunity(s,s.combat,29,rng,reaction) and reaction.is_empty())
+	return true
+
+func _push_respects_room_edges() -> bool:
+	var s := _state(["Guardian","Ranger"])
+	var rng := RandomNumberGenerator.new()
+	s.scene.rocks = []
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 27
+	s.party.p2.at = 63
+	s.combat.at = 35
+	s.combat.order = ["p1","p2",Party.FOE]
+	s.combat.index = 0
+	s.scene.rooms = []
+	s.scene.rooms.resize(64)
+	s.scene.rooms.fill(0)
+	assert("push" in Party.actions(s,"p1"))
+	s.scene.rooms[42] = 1
+	assert(42 not in Grid.distances(s.scene,35,[],1))
+	assert("push" not in Party.actions(s,"p1"))
+	s.party.p1.at = 34
+	s.scene.rooms[36] = 1
+	assert(36 in Grid.distances(s.scene,35,[],1) and "push" in Party.actions(s,"p1"))
 	return true
 
 func _stabilization_and_approval() -> bool:
