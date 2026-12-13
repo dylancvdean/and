@@ -4,6 +4,7 @@ const Reach = preload("res://game/reach.gd")
 const World = preload("res://game/world.gd")
 const Survey = preload("res://game/survey.gd")
 const Sites = preload("res://game/sites.gd")
+const Quests = preload("res://game/quests.gd")
 
 const LOCAL = {"court":"keeper","quay":"pilot","archive":"archivist","fen":"tender"}
 const CAST = {
@@ -177,6 +178,25 @@ static func _scripted(person: Dictionary, pc: String, memory: Dictionary, score:
 		return "Good to see you, %s. %s" % [pc,advice]
 	return "I'm %s. %s" % [person.name,advice]
 
+static func _has_speaker_prefix(reply: String) -> bool:
+	var idx := reply.find(":")
+	if idx <= 0 or idx > 22:
+		return false
+	var head := reply.left(idx).strip_edges().to_lower()
+	return head in ["dm", "gm", "player", "table", "system", "narrator"]
+
+static func _trim_dialogue(text: String) -> String:
+	var cleaned := text.get_slice("\n", 0).strip_edges()
+	var rx := RegEx.new()
+	rx.compile("[^.!?]+[.!?][\"']?")
+	var matches := rx.search_all(cleaned)
+	if matches.is_empty():
+		return cleaned.left(320)
+	var kept := PackedStringArray()
+	for i in mini(matches.size(), 3):
+		kept.append(matches[i].get_string().strip_edges())
+	return " ".join(kept).left(320)
+
 # Supply only public local facts and the acting character's own previous
 # exchange. Never serialize the campaign, the private simulation or host notes.
 static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: String) -> Dictionary:
@@ -192,6 +212,8 @@ static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: Str
 		sheet += "\nRelevant truth: " + str(facts.advice)
 	if facts.get("clues_found", []):
 		sheet += "\nClues the visitor knows: " + " ".join(facts.clues_found)
+	if facts.get("quest_brief", ""):
+		sheet += "\nActive leads & evidence: " + str(facts.quest_brief)
 	var previous := ""
 	if memory:
 		previous = "\n%s: %s\n%s: %s" % [facts.visitor, memory.ask, facts.name, memory.reply]
@@ -205,17 +227,22 @@ Gareth: Mud up to your boot-tops and dead men who forgot how to stay buried. Kee
 --- Conversation ---%s
 %s: %s
 %s: """ % [sheet, previous, facts.visitor, action, facts.name]
-	var draft = await models.generate(false,prompt)
-	if not draft is String:
-		return {}
-	var reply: String = draft.get_slice("\n",0).strip_edges().trim_prefix(facts.name+":").strip_edges()
-	if not _line(reply,320) or ":" in reply or "<|" in reply or "dm notes" in reply.to_lower():
-		return {}
-	var review = await models.structured("""Review this in-character NPC line. Approve natural speech, personality, and local flavor. Reject only contradictions of established facts, invented rewards/items, or speaker changes. A friendly or hostile exchange can shift rapport by one step. Return only {"verdict":"accept" or "reject","bond":"warmer" or "cooler" or "steady"}.
+	for attempt in 2:
+		var draft
+		if attempt > 0 and models.has_method("generate_with"):
+			draft = await models.generate_with(false, prompt, {"temperature": 0.78, "max_tokens": 96})
+		else:
+			draft = await models.generate(false, prompt)
+		if not draft is String:
+			continue
+		var reply: String = _trim_dialogue(draft.strip_edges().trim_prefix(facts.name + ":").strip_edges())
+		if not _line(reply, 320) or _has_speaker_prefix(reply) or "<|" in reply or "dm notes" in reply.to_lower():
+			continue
+		var review = await models.structured("""Review this in-character NPC line. Approve natural speech, personality, rumors, and plausible local details (such as naming nearby shops, people, or roads). Reject ONLY direct contradictions of established facts, invented free mechanical rewards/items, or out-of-character speaker switches. A friendly or hostile exchange can shift rapport by one step. Return only {"verdict":"accept" or "reject","bond":"warmer" or "cooler" or "steady"}.
 """ + JSON.stringify({"facts":facts,"action":action,"reply":reply}))
-	if not review is Dictionary or review.size() != 2 or review.get("verdict") != "accept" or review.get("bond") not in SHIFTS:
-		return {}
-	return {"line":reply,"shift":SHIFTS[review.bond]}
+		if review is Dictionary and review.size() == 2 and review.get("verdict") == "accept" and review.get("bond") in SHIFTS:
+			return {"line":reply,"shift":SHIFTS[review.bond]}
+	return {}
 
 static func talk(s: Dictionary, actor: String, id: String, action: String, models) -> String:
 	if s.combat or actor not in s.party or id != LOCAL[s.world.id] or s.party[actor].at != s.scene.keeper:
@@ -248,6 +275,9 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 			var clues := Sites.discovered_lore(s)
 			if clues:
 				facts.clues_found = clues.slice(-3)
+			var qbrief := Quests.brief(s)
+			if qbrief:
+				facts.quest_brief = qbrief
 		facts.visitor_history = s.party[actor].get("bio","")
 		var proposal := await _dialogue(models,facts,memory,action)
 		if proposal:
@@ -264,4 +294,5 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 		shift = 0
 	scores[actor] = clampi(score+shift,-3,3)
 	person.contacts[actor] = {"ask":question,"reply":response,"topic":topic,"stage":quest.stage,"visits":world.visits}
-	return response
+	var q_note := Quests.on_talk(s, s.world.id, s.party[actor]) if s.has("story") else ""
+	return response + q_note

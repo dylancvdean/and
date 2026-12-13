@@ -7,6 +7,7 @@ const Survey = preload("res://game/survey.gd")
 const Residents = preload("res://game/residents.gd")
 const World = preload("res://game/world.gd")
 const Party = preload("res://game/party.gd")
+const Quests = preload("res://game/quests.gd")
 var models
 
 func _init(provider):
@@ -271,8 +272,11 @@ func narrate(s, action, result) -> String:
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("story"):
 		var site_info: Dictionary = s.story.sites[s.world.id]
-		facts = "Place: %s. %s Present here: %s (%s). Shards held: %d." % [
-			site_info.name, site_info.description, site_info.npc, site_info.role, Sites.balance(s)]
+		facts = "Place: %s. %s Present here: %s (%s)." % [
+			site_info.name, site_info.description, site_info.npc, site_info.role]
+		var qbrief := Quests.brief(s)
+		if qbrief:
+			facts += "\nQuest & leads: " + qbrief
 	var roster := PackedStringArray()
 	for pc in s.get("party",{}).values():
 		var bg: String = " (%s)" % pc.get("background","") if pc.get("background","") else ""

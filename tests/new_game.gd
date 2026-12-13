@@ -106,20 +106,15 @@ func run():
 	var data = C.snapshot(s,"host")
 	print("Start: ",s.scene.name," / ",data.npcs.front().name)
 	assert(not data.story.has("sites") and data.world.exits.size()==1 and "quay" in data.world.exits)
-	assert(not data.survey.props and data.props.size()==16 and not data.scene.has("shore"))
+	assert(not data.survey.props and data.props.size() in [6, 7] and not data.scene.has("shore"))
 	for item in data.interactions:
 		assert(item.id.begins_with("site_") and C.Grid.path(s.scene,56,item.at))
 	var game = app.game
-	var cache = data.interactions.filter(func(item): return item.kind == "cache")[0]
-	var shrine = data.interactions.filter(func(item): return item.kind == "shrine")[0]
-	assert(not await game.turn(s,"host","/use "+shrine.id+" offer","",-1))
-	var command = "/use "+cache.id+" search"
-	var got = await game.turn(s,"host",command,"",-1)
-	assert(C.valid(got.state) and C.Sites.balance(got.state)==1)
-	assert(not await game.turn(got.state,"host",command,"",-1))
-	var offered = await game.turn(got.state,"host","/use "+shrine.id+" offer","",-1)
-	assert(C.valid(offered.state) and C.Sites.balance(offered.state)==0)
-	s = offered.state
+	var scout = data.interactions.filter(func(item): return item.kind == "fallen")[0]
+	var tended = await game.turn(s,"host","/use "+scout.id+" examine","",-1)
+	assert(C.valid(tended.state) and C.Quests.has_key(tended.state))
+	assert(not await game.turn(tended.state,"host","/use "+scout.id+" examine","",-1))
+	s = tended.state
 	var visited = s.world.places.court.features.duplicate(true)
 	for dest in ["quay","archive","quay","fen","quay","court"]:
 		var tile = C.World.public_view(s).exits[dest]

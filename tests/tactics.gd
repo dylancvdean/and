@@ -458,12 +458,31 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 		var bp: Dictionary = Arch.DEFAULTS[arch]
 		assert(Arch.valid(bp))
 		var fk := Arch.feature_kinds(bp)
-		assert(fk.size() == Sites.NUMBER)
+		assert(fk.size() >= 6 and fk.size() <= Sites.NUMBER)
 		for kind in fk:
 			assert(kind in Sites.KINDS)
+			assert(kind not in ["crystal", "banner"])
 	assert(Arch.infer("Abbey of St. Jude", "Marble chapel with tall pews").archetype == "temple")
 	assert(Arch.infer("Sunken Cistern", "Flooded brick sewer and iron sluice").archetype == "sewer")
 	assert(Arch.infer("Apothecary Lab", "Bubbling alchemy workshop").archetype == "alchemist")
 	assert(Arch.infer("Old Gaol", "Iron dungeon cells and shackles").archetype == "prison")
 	assert(Arch.infer("Mistwood Cemetery", "Leaning headstones in wet dirt").archetype == "graveyard")
+
+	# 18. Connected Quest Web (Notice Board -> Key -> Cellar -> Evidence -> Confrontation + Barter)
+	const Quests = preload("res://game/quests.gd")
+	var qs := _state(["Guardian"])
+	qs.world = {"id": "court"}
+	qs.story = {"title": "Barrow of the Drowned King", "biome": "grove", "premise": "Test premise"}
+	var q := Quests.ensure(qs)
+	assert(q.gold == 12 and not Quests.has_key(qs))
+	assert("Quest Updated" in Quests.on_site(qs, "notice_board", qs.party.p1))
+	assert(qs.quests.gold == 17)
+	assert("Rusted Cellar Key" in Quests.on_site(qs, "fallen", qs.party.p1))
+	assert(Quests.has_key(qs))
+	assert("Aldric's Signet Letter" in Quests.on_site(qs, "cellar_door", qs.party.p1))
+	assert(Quests.has_evidence(qs) and qs.quests.gold == 32)
+	assert("Quest Completed" in Quests.on_talk(qs, "quay", qs.party.p1))
+	assert(qs.quests.gold == 57)
+	var bought := Quests.barter(qs, "p1", "oil")
+	assert("Whetstone oil" in bought and qs.quests.gold == 51 and Party.OIL in qs.party.p1.inventory)
 	return true

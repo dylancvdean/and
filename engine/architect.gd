@@ -203,33 +203,33 @@ static func feature_kinds(bp: Dictionary) -> Array:
 	var arch: String = bp.get("archetype", "wilds")
 	match arch:
 		"tavern":
-			return ["hearth","bar_counter","keg_rack","notice_board","cellar_door","chandelier","bedroll","hanging_sign","locked","secret","fallen","cache","weapon_rack","banner","alchemy_table","mirror"]
+			return ["notice_board","fallen","cellar_door","bar_counter","hearth","keg_rack"]
 		"crypt":
-			return ["sarcophagus","bone_pile","blood_altar","brazier_urn","gibbet","lever","portcullis","statue","trap","locked","secret","fallen","shrine","ruin","crystal","cache"]
+			return ["sarcophagus","bone_pile","lever","portcullis","trap","locked","secret"]
 		"library":
-			return ["bookshelf","lectern","scroll_rack","orrery","alchemy_table","mirror","runic_circle","chandelier","locked","secret","fallen","cache","ruin","banner","shrine","crystal"]
+			return ["bookshelf","lectern","scroll_rack","orrery","mirror","locked","secret"]
 		"forge":
-			return ["anvil_block","furnace","quench_trough","weapon_rack","armor_stand","ore_cart","brazier_urn","lever","trap","locked","secret","fallen","cache","crystal","banner","ruin"]
+			return ["anvil_block","furnace","quench_trough","weapon_rack","ore_cart","locked","lever"]
 		"castle":
-			return ["armor_stand","weapon_rack","chandelier","statue","portcullis","banner","hearth","lectern","lever","locked","secret","fallen","cache","fountain","mirror","bell_frame"]
+			return ["armor_stand","weapon_rack","hearth","lectern","portcullis","locked","secret"]
 		"market":
-			return ["merchant_cart","lantern_post","notice_board","keg_rack","fountain","bell_frame","hanging_sign","camp_cauldron","locked","secret","fallen","cache","tent","shrine","banner","sundial"]
+			return ["merchant_cart","notice_board","lantern_post","fountain","keg_rack","locked","fallen"]
 		"harbor":
-			return ["mooring_post","rowboat","lantern_post","bell_frame","keg_rack","merchant_cart","cellar_door","camp_cauldron","trap","locked","secret","fallen","cache","spring","banner","ruin"]
+			return ["mooring_post","rowboat","lantern_post","bell_frame","merchant_cart","locked","secret"]
 		"temple":
-			return ["shrine","fountain","statue","lectern","brazier_urn","chandelier","bell_frame","runic_circle","sarcophagus","scroll_rack","locked","secret","fallen","cache","banner","mirror"]
+			return ["fountain","statue","lectern","brazier_urn","bell_frame","sarcophagus","secret"]
 		"alchemist":
-			return ["alchemy_table","orrery","bookshelf","runic_circle","mirror","crystal","scroll_rack","brazier_urn","trap","locked","secret","fallen","cache","lectern","hearth","cellar_door"]
+			return ["alchemy_table","orrery","bookshelf","runic_circle","mirror","locked","cellar_door"]
 		"sewer":
-			return ["portcullis","lever","spring","bone_pile","mushroom_ring","spider_nest","cellar_door","brazier_urn","trap","locked","secret","fallen","cache","ruin","crystal","mooring_post"]
+			return ["portcullis","lever","spring","bone_pile","mushroom_ring","locked","secret"]
 		"prison":
-			return ["iron_maiden","gibbet","portcullis","lever","bone_pile","bedroll","weapon_rack","brazier_urn","trap","locked","secret","fallen","cache","notice_board","cellar_door","blood_altar"]
+			return ["iron_maiden","gibbet","portcullis","lever","bone_pile","locked","cellar_door"]
 		"graveyard":
-			return ["grave_marker","sarcophagus","statue","gibbet","fountain","hollow_stump","standing_stone","lantern_post","trap","locked","secret","fallen","bone_pile","shrine","ruin","mushroom_ring"]
+			return ["grave_marker","sarcophagus","statue","gibbet","fountain","fallen","secret"]
 		"camp":
-			return ["tent","camp_cauldron","weapon_rack","keg_rack","bedroll","gallows","merchant_cart","banner","trap","locked","secret","fallen","cache","fire","totem","hollow_stump"]
+			return ["tent","camp_cauldron","weapon_rack","keg_rack","gallows","locked","fallen"]
 		_:
-			return ["standing_stone","mushroom_ring","hollow_stump","spider_nest","totem","camp_cauldron","grave_marker","sundial","cache","shrine","fire","ruin","tree","crystal","trap","spring"]
+			return ["standing_stone","mushroom_ring","hollow_stump","camp_cauldron","grave_marker","spring","fallen"]
 
 static func prop_name(bp: Dictionary, kind: String) -> String:
 	var pack: Dictionary = PROP_PACKS.get(bp.get("archetype", ""), {})

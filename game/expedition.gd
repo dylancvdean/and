@@ -15,6 +15,7 @@ const Rules = preload("res://rules/fifth.gd")
 const Rulings = preload("res://game/rulings.gd")
 const Content = preload("res://engine/content.gd")
 const Architect = preload("res://engine/architect.gd")
+const Quests = preload("res://game/quests.gd")
 const PRESETS = {"story":-3, "standard":0, "perilous":3}
 
 var director
@@ -200,12 +201,21 @@ static func snapshot(s, actor: String) -> Dictionary:
 	if s.has("story"):
 		data.story = {"title":s.story.title,"premise":s.story.premise,"biome":s.story.biome,
 			"tavern":s.story.sites.court.name}
+		data.quests = Quests.public_view(s)
 	data.interactions = Objects.available(s)
 	var court: Dictionary = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	data.shared = []
-	var shards := Sites.balance(s)
-	if shards:
-		data.shared.append({"name":"Crystal shards × %d" % shards,"use":"","command":""})
+	if s.has("story"):
+		var qv: Dictionary = data.quests
+		data.shared.append({"name":"Gold crowns × %d" % int(qv.get("gold", 0)),"use":"","command":""})
+		for k in qv.get("keys", []):
+			data.shared.append({"name":str(k),"use":"Key item","command":""})
+		for ev in qv.get("evidence", []):
+			data.shared.append({"name":str(ev),"use":"Evidence","command":""})
+	else:
+		var shards := Sites.balance(s)
+		if shards:
+			data.shared.append({"name":"Crystal shards × %d" % shards,"use":"","command":""})
 	var held: Array = s.inventory if s.world.id == "court" else s.world.places.court.away.inventory
 	if held:
 		data.shared.append({"name":"Tide pearl","use":"Fit pearl into gate","command":"/use gate open" if not s.open else ""})
@@ -297,6 +307,9 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		"/prepare":
 			if parts.size() == 2 and not s.combat and actor in s.party:
 				return Party.prepare_spell(s.party[actor], parts[1].to_lower())
+		"/barter":
+			if parts.size() == 2 and not s.combat and s.has("story") and s.world.id == "court":
+				return Quests.barter(s, actor, parts[1].to_lower())
 		"/voice":
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]

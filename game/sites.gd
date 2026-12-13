@@ -5,6 +5,7 @@ const Party = preload("res://game/party.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
 const Architect = preload("res://engine/architect.gd")
+const Quests = preload("res://game/quests.gd")
 
 const KINDS = {
 	# Core 13 landmarks
@@ -219,7 +220,7 @@ static func valid(scene:Dictionary,place:Dictionary) -> bool:
 	if not scene.has("shape"):
 		return not place.has("features")
 	var items = place.get("features")
-	if not items is Array or items.size() != NUMBER:
+	if not items is Array or items.size() < 6 or items.size() > NUMBER:
 		return false
 	var reachable := Grid.distances(scene,56)
 	var used := [scene.keeper,scene.gate,scene.relic]
@@ -395,13 +396,14 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "%s's tools slip and the ward-lock jams shut (%s)." % [pc.name, check.report]
 			"fallen":
 				var secret := _secret_line(s, int(f.at))
+				var qnote := Quests.on_site(s, f.kind, pc)
 				if not pc:
-					return secret
+					return secret + qnote
 				var skill := _best_skill(pc, "investigation", "medicine")
 				var check := Character.check(pc, skill, 11, roll_rng)
 				var loot := _give_supply(pc, int(f.at)) if check.success else ""
 				var extra := " %s recovers a %s (%s)." % [pc.name, loot.to_lower(), check.report] if loot else " (%s)" % check.report
-				return "%s %s" % [secret, extra]
+				return "%s %s%s" % [secret, extra, qnote]
 			"spring":
 				var healed := 0
 				var cured := 0
@@ -509,6 +511,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "You rummage through the %s and salvage useful gear.%s" % [KINDS[f.kind][0].to_lower(), extra]
 			"notice_board","hanging_sign","bookshelf","lectern","orrery","mirror","standing_stone","sundial","statue","grave_marker":
 				var secret := _secret_line(s, int(f.at))
+				var qnote := Quests.on_site(s, f.kind, pc)
 				var bonus := ""
 				if pc:
 					var skill := _best_skill(pc, "arcana", "history")
@@ -520,7 +523,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 						bonus = " %s pieces together the significance (%s · Blessed, +25 XP)." % [pc.name, check.report]
 					else:
 						bonus = " (%s)" % check.report
-				return "%s%s" % [secret, bonus]
+				return "%s%s%s" % [secret, bonus, qnote]
 			"bar_counter","hearth","bedroll","camp_cauldron","fountain","quench_trough","chandelier","brazier_urn","lantern_post","furnace":
 				var restored := 0
 				var focus_gain := 0
@@ -545,16 +548,20 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var effect_name := "steel-keen (Sharpened)" if f.kind == "anvil_block" else "warded (Blessed)"
 				return "The %s answers with a low resonance — %d companion(s) stand %s and regain focus." % [KINDS[f.kind][0].to_lower(), buffed, effect_name]
 			"cellar_door","sarcophagus","portcullis","lever":
+				if f.kind == "cellar_door" and Quests.has_key(s):
+					var qnote := Quests.on_site(s, f.kind, pc)
+					return "The %s turns cleanly in the rusted lock, swinging the cellar trapdoor wide.%s" % [Quests.ensure(s).key_item, qnote]
 				if not pc:
-					return "The %s yields with a heavy iron scrape." % KINDS[f.kind][0].to_lower()
+					return "The %s yields with a heavy iron scrape." % KINDS[f.kind][0].to_lower() + Quests.on_site(s, f.kind, pc)
 				var skill := _best_skill(pc, "athletics", "sleight of hand")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
 					var loot := _give_supply(pc, int(f.at), true)
 					Party.grant_xp(pc, 35)
 					var reward := " Inside lies a %s (+35 XP)." % loot.to_lower() if loot else " (+35 XP)."
-					return "%s works the %s free (%s).%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward]
-				return "The rusted %s resists %s's leverage (%s)." % [KINDS[f.kind][0].to_lower(), pc.name, check.report]
+					return "%s works the %s free (%s).%s%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward, Quests.on_site(s, f.kind, pc)]
+				f.used = false
+				return "The rusted %s resists %s's leverage (%s). Find a key or try again." % [KINDS[f.kind][0].to_lower(), pc.name, check.report]
 			"iron_maiden","gibbet","bone_pile","alchemy_table","mushroom_ring","spider_nest","gallows":
 				if not pc:
 					return "You carefully clear the %s." % KINDS[f.kind][0].to_lower()

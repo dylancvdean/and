@@ -265,6 +265,32 @@ func region():
 	else:
 		note(world.premise)
 		note("Survey scraps   %d/4    •    Difficulty   %s    •    %s" % [world.get("scraps",0),difficulty,threat_note],SEA)
+	var quests: Dictionary = snapshot.get("quests",{})
+	if quests:
+		note("QUEST LEADS   ·   %d GOLD CROWNS" % int(quests.get("gold",0)),GOLD,14)
+		for lead in quests.get("leads",[]):
+			var st: String = str(lead.get("status","locked"))
+			if st == "locked":
+				continue
+			var mark := "✓  " if st == "done" else "◆  "
+			var col := Color("88b88a") if st == "done" else WHITE
+			note(mark + str(lead.title) + " — " + str(lead.note), col, 14)
+		var keys: Array = quests.get("keys",[])
+		var evs: Array = quests.get("evidence",[])
+		if keys or evs:
+			var bag := PackedStringArray()
+			for k in keys:
+				bag.append("Key: " + str(k))
+			for ev in evs:
+				bag.append("Evidence: " + str(ev))
+			note("   ·   ".join(bag), SEA, 14)
+		if world.id == "court" and snapshot.combat.is_empty():
+			note("TAVERN PROVISIONS & RUMORS",GOLD,14)
+			var shop_row := HFlowContainer.new()
+			shop_row.add_theme_constant_override("h_separation", 8)
+			body.add_child(shop_row)
+			for item in [["ale","Stew & Ale (3g)"],["rumor","Buy Round for Rumors (4g)"],["antitoxin","Antitoxin (5g)"],["oil","Whetstone Oil (6g)"],["draught","Healing Draught (8g)"]]:
+				action(shop_row, item[1], submit.bind("/barter " + item[0]))
 	var clues: Array = snapshot.get("clues",[])
 	if clues:
 		note("UNCOVERED SECRETS & CLUES",GOLD,14)
