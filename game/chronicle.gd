@@ -559,10 +559,11 @@ static func news(s: Dictionary, site: String, limit := 2) -> String:
 	var c: Dictionary = s.chronicle
 	var out := PackedStringArray()
 	for i in range(c.facts.size() - 1, -1, -1):
+		if out.size() >= limit:
+			break
 		var fact: Dictionary = c.facts[i]
 		if fact.public and fact.kind in RUMORS and site in fact.heard and site not in fact.told and fact.site != site:
-			if out.size() < limit:
-				out.append(fact.text)
+			out.append(fact.text)
 			fact.told.append(site)
 	if out.is_empty():
 		return ""

@@ -178,10 +178,22 @@ func run():
 
 	# Rumors that arrive after a visit are told on the next one, once.
 	Chronicle.news(s, "archive")
+	while Chronicle.news(s, "archive"):
+		pass
 	var late := Chronicle.record(s, "aided", {"site":"fen", "target":"tender", "actors":["host"], "faction":Factions.of_resident(s, "tender"), "text":"Someone pulled a child from the fen."})
 	assert(late and Chronicle.news(s, "archive") == "")
 	late.heard.append("archive")
 	assert("pulled a child" in Chronicle.news(s, "archive") and Chronicle.news(s, "archive") == "")
+	var queued := []
+	for i in 3:
+		var rumor := Chronicle.record(s,"combat_down",{"text":"Pending rumor %d." % i})
+		rumor.heard.append("archive")
+		queued.append(rumor)
+	assert(Chronicle.news(s,"archive",0) == "" and queued.all(func(f): return "archive" not in f.told))
+	var first := Chronicle.news(s,"archive")
+	assert("Pending rumor 1. Pending rumor 2." in first and not "Pending rumor 0." in first)
+	assert("archive" not in queued[0].told and "archive" in queued[1].told and "archive" in queued[2].told)
+	assert("Pending rumor 0." in Chronicle.news(s,"archive") and Chronicle.news(s,"archive") == "")
 	assert(Campaign.valid(s))
 
 	assert(Chronicle.intent("How do we stop the attacks?") == "" and Chronicle.intent("I attack the guard") == "harmed")
