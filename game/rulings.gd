@@ -24,13 +24,21 @@ Player: %s""" % [Party.SKILLS.keys(),s.scene.name,JSON.stringify(s.party[actor])
 		if s.discretion and Reach.text_ok(proposal.get("exception"),120) and "\n" not in proposal.exception:
 			reason = proposal.exception
 			dc -= 2
-	var roll := Party.check(s.party[actor],skill,dc,rng)
+	var roll := Party.check(s.party[actor],skill,dc,rng,s.get("discretion",true))
 	var report := str(roll.report)
 	if watch:
 		report += " (Night watch, DC −1)"
 	if reason:
 		report += " (Rule of Cool, DC −2: " + reason + ")"
-	return {"text":report + (" · Success." if roll.success else " · Failure."),"success":roll.success}
+	var verdict := " · Success." if roll.success else " · Failure."
+	if roll.get("critical", false) and roll.success:
+		verdict = " · Critical Success! (Natural 20)"
+		if "Blessed" not in s.party[actor].conditions:
+			s.party[actor].conditions.append("Blessed")
+			verdict += " Inspired (Blessed)."
+	elif roll.get("fumble", false) and not roll.success:
+		verdict = " · Critical Failure! (Natural 1)"
+	return {"text":report + verdict,"success":roll.success,"critical":roll.get("critical",false),"fumble":roll.get("fumble",false)}
 
 static func _reserved(s,site,scene) -> Array:
 	var cells: Array = scene.rocks.duplicate()

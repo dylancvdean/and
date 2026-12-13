@@ -1,10 +1,19 @@
 extends RefCounted
 
 # A check and a saving throw use the same comparison. Only attacks apply the
-# natural-one and natural-twenty overrides.
-static func check(die: int, bonus: int, dc: int) -> Dictionary:
+# natural-one and natural-twenty overrides unless house_crits (Rule of Cool /
+# tabletop crits) is enabled.
+static func check(die: int, bonus: int, dc: int, house_crits := false) -> Dictionary:
 	assert(die in range(1, 21))
-	return {"success": die + bonus >= dc, "report": "d20 (%d) + %d vs DC %d" % [die, bonus, dc]}
+	var critical := die == 20
+	var fumble := die == 1
+	var success := (die == 20) or (die != 1 and die + bonus >= dc) if house_crits else (die + bonus >= dc)
+	return {
+		"success": success,
+		"critical": critical,
+		"fumble": fumble,
+		"report": "d20 (%d) + %d vs DC %d" % [die, bonus, dc]
+	}
 
 static func roll(rng: RandomNumberGenerator, count: int, sides: int) -> int:
 	assert(count > 0 and sides > 0)
@@ -18,6 +27,7 @@ static func attack(die: int, bonus: int, ac: int) -> Dictionary:
 	return {
 		"hit": die == 20 or (die != 1 and die + bonus >= ac),
 		"critical": die == 20,
+		"fumble": die == 1,
 		"report": "d20 (%d) + %d vs AC %d" % [die, bonus, ac]
 	}
 

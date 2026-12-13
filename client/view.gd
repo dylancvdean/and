@@ -709,9 +709,17 @@ func present(data: Dictionary, notice: String):
 					spawn_floater(int(party[id].at), "+%d HP" % delta, Color("7ee8b2"))
 					spawn_vfx("halo", int(party[id].at), int(party[id].at), GOLD)
 		var latest: String = data.journal.back() if data.get("journal",[]) else ""
-		var was_crit := "critically hits" in latest
+		var was_crit := "critically hits" in latest or "Critical Success" in latest
+		var was_fumble := "critically misses" in latest or "Critical Failure" in latest
 		if was_crit:
 			ambience.play_hit(true)
+			if "Critical Success" in latest and actor in party:
+				spawn_floater(int(party[actor].at), "NAT 20!", GOLD)
+				spawn_vfx("halo", int(party[actor].at), int(party[actor].at), GOLD)
+		elif was_fumble:
+			ambience.play_fumble()
+			if actor in party:
+				spawn_floater(int(party[actor].at), "FUMBLE!" if "critically misses" in latest else "NAT 1!", Color("ff5e5e"))
 		elif "hits " in latest:
 			ambience.play_hit(false)
 		elif "blessing" in latest or "starlight" in latest or "Frostbite" in latest or "Sunburst" in latest or "renews" in latest or "weaves a ward" in latest or "whetstone oil" in latest:
@@ -792,11 +800,11 @@ func filter_log(tab: String):
 				journal.pop()
 				journal.pop()
 				var body_color: Color = Color("e8d2a2") if is_table else WHITE
-				if "critically hits" in body_text or "Natural 20" in body_text or "Rule of Cool" in body_text:
+				if "critically hits" in body_text or "Critical Success" in body_text or "Natural 20" in body_text or "Rule of Cool" in body_text:
 					body_color = GOLD
 				elif "recovers" in body_text or "restores" in body_text or "renews" in body_text or "blessing" in body_text:
 					body_color = Color("8de8bc")
-				elif "Opportunity attack" in body_text or "Poisoned" in body_text or "Frightened" in body_text or "Knocked prone" in body_text:
+				elif "critically misses" in body_text or "Critical Failure" in body_text or "Natural 1" in body_text or "Opportunity attack" in body_text or "Poisoned" in body_text or "Frightened" in body_text or "Knocked prone" in body_text:
 					body_color = Color("ffa094")
 				journal.push_color(body_color)
 				journal.add_text(body_text + "\n")

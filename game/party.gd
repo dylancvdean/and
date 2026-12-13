@@ -224,8 +224,8 @@ static func upgrade(s: Dictionary):
 		if not fields.any(func(key): return member.has(key)):
 			_add_sheet(member)
 
-static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberGenerator) -> Dictionary:
-	return Character.check(member, skill, dc, rng)
+static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberGenerator, house_crits := false) -> Dictionary:
+	return Character.check(member, skill, dc, rng, false, false, house_crits)
 
 static func _needs_rest(p: Dictionary) -> bool:
 	return p.hp < p.max_hp or p.focus < p.max_focus or p.hit_dice < p.level or p.slots < p.max_slots or not p.conditions.is_empty()
@@ -1224,11 +1224,12 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 
 static func _apply_hit(attacker: Dictionary, victim: Dictionary, hit: Dictionary, log: PackedStringArray):
 	victim.hp = maxi(0, victim.hp - hit.damage)
-	var result := "misses"
+	var result := "critically misses" if hit.get("fumble", false) else "misses"
 	if hit.hit:
 		result = "critically hits" if hit.critical else "hits"
 	var damage := " for %d damage" % hit.damage if hit.hit else ""
-	log.append("%s %s %s%s (%s)." % [attacker.name, result, victim.name, damage, hit.report])
+	var tag := "Natural 20 — " if hit.critical else ("Natural 1 — " if hit.get("fumble", false) else "")
+	log.append("%s %s %s%s (%s%s)." % [attacker.name, result, victim.name, damage, tag, hit.report])
 
 static func grant_xp(p: Dictionary, amount: int) -> bool:
 	if amount <= 0:

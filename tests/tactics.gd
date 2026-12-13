@@ -45,6 +45,16 @@ func _advantage_and_death_saves() -> bool:
 	assert("advantage" in adv.note)
 	var dis := Rules.d20(rng, false, true)
 	assert("disadvantage" in dis.note)
+	# Critical successes & critical failures (fumbles)
+	var atk_fumble := Rules.attack(1, 40, 10)
+	assert(not atk_fumble.hit and atk_fumble.fumble and not atk_fumble.critical)
+	var atk_crit := Rules.attack(20, 0, 30)
+	assert(atk_crit.hit and atk_crit.critical and not atk_crit.fumble)
+	var chk_fumble := Rules.check(1, 20, 10, true)
+	assert(not chk_fumble.success and chk_fumble.fumble)
+	var chk_crit := Rules.check(20, 0, 30, true)
+	assert(chk_crit.success and chk_crit.critical)
+	assert(Rules.check(1, 5, 6, false).success)
 	var saw_revive := false
 	var saw_fail := false
 	var saw_success := false

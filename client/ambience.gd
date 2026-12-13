@@ -28,6 +28,7 @@ func _ready():
 	streams.dice = _make_dice()
 	streams.hit = _make_hit(false)
 	streams.crit = _make_hit(true)
+	streams.fumble = _make_fumble()
 	streams.spell = _make_spell()
 	streams.step = _make_step()
 	streams.page = _make_page()
@@ -61,6 +62,9 @@ func play_dice():
 
 func play_hit(crit := false):
 	_play("crit" if crit else "hit", -8.0 if crit else -10.0, randf_range(0.95, 1.05))
+
+func play_fumble():
+	_play("fumble", -10.0, randf_range(0.94, 1.02))
 
 func play_spell():
 	_play("spell", -11.0, randf_range(0.97, 1.04))
@@ -144,6 +148,17 @@ static func _make_hit(crit: bool) -> AudioStreamWAV:
 		var clang := (sin(TAU * 680.0 * t) + 0.5 * sin(TAU * 1040.0 * t)) * exp(-t * (6.0 if crit else 16.0)) * (0.38 if crit else 0.22)
 		var grit := rng.randf_range(-0.25, 0.25) * exp(-t * 28.0)
 		buf[i] = thud + clang + grit
+	return _wav(buf)
+
+static func _make_fumble() -> AudioStreamWAV:
+	# Low dull descending clank for Natural 1 / Critical Failure
+	var n := int(RATE * 0.34)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in n:
+		var t := float(i) / RATE
+		var freq := lerpf(165.0, 74.0, minf(1.0, t * 3.5))
+		buf[i] = (sin(TAU * freq * t) * 0.6 + sin(TAU * freq * 1.41 * t) * 0.3) * exp(-t * 9.0) * 0.7
 	return _wav(buf)
 
 static func _make_spell() -> AudioStreamWAV:
