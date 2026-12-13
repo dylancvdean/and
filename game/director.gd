@@ -122,11 +122,14 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		contract = "\nIf the request cannot be resolved to a single action, ask a clarifying question instead. Return {\"question\":\"...\",\"options\":[{\"op\":\"...\",\"target\":\"...\"}, ...]} with 2 to 4 distinct options from this list (copy op and target exactly). Do not state any outcome. Legal clarification actions: " + JSON.stringify(legal)
 	if clarification_context:
 		context.clarification = clarification_context
+		contract += "\nFor a reply that selects one of the pending answers, return {\"choice\":\"the exact option label\"}. Otherwise interpret it as a new request."
 	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, observation), attempt (other uncertain action). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + contract + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
 	var clarification := Rulings.clarification(proposal,legal)
 	if clarification:
 		return clarification
+	if clarification_context and proposal is Dictionary and proposal.size() == 1 and proposal.get("choice") in clarification_context.options:
+		return proposal
 	if proposal is Dictionary and proposal.has("options"):
 		return "talk" if speaking else "ask"
 	if proposal is Dictionary and proposal.size() == 1 and proposal.get("op") in ["talk","take","open","ask","attempt"] + choices:

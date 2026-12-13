@@ -641,7 +641,14 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			context = {"question":pending.question,"original_request":pending.request,
 				"options":pending.options.map(func(option): return option.label)}
 	var local := scope(original,actor)
+	if context and not director.models:
+		chosen = Rulings.clarification_reply(local,action,pending.options)
 	var result := await _turn(local,actor,action,target,tile,context) if not chosen else await resolve_clarification(local,actor,chosen)
+	if result.has("choice"):
+		for option in pending.options:
+			if option.label == result.choice:
+				result = await resolve_clarification(local,actor,option)
+				break
 	if result.has("clarification"):
 		if seat not in original.claims:
 			return {}
@@ -782,6 +789,8 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		var legal := Rulings.clarification_actions(s,actor) if director.models or ambiguity else []
 		var op = await director.interpret(s,action,target,choices,orders,legal,context)
 		if op is Dictionary:
+			if op.has("choice"):
+				return op
 			return {"clarification":op}
 		if ambiguity:
 			var clarification := Rulings.clarification(ambiguity,legal)

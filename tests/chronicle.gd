@@ -72,6 +72,12 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(answered and Chronicle.alive(answered,"keeper") and "Knock out Iona Reed" in answered.journal.back())
 	var replied := await game.turn(loaded,"host","/clarify_reply %s I bandage Iona Reed" % token,"",-1)
 	assert(replied and "DC " in replied.state.journal.back() and replied.state.turn == start.turn + 1 and not replied.state.has("clarifications"))
+	for answer in ["second","option 2","knock her out"]:
+		var selected := await game.turn(loaded,"host","/clarify_reply %s %s" % [token,answer],"",-1)
+		assert(selected and "Knock out Iona Reed" in selected.state.journal.back() and not selected.state.has("clarifications"),answer)
+	var missing := await game.turn(start,"host","I attack","",-1)
+	var named := await game.turn(missing.state,"host","/clarify_reply %s Iona Reed" % missing.state.clarifications.host.id,"",-1)
+	assert(named and "Attack Iona Reed" in named.state.journal.back() and "DC " in named.state.journal.back())
 	var cancelled := await game.turn(loaded,"host","/clarify_cancel " + token,"",-1)
 	assert(cancelled.state.turn == start.turn and not cancelled.state.has("clarifications"))
 	var replaced := await game.turn(loaded,"host",cases[0][0],"",-1)
@@ -94,7 +100,10 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(fallback == "talk")
 	model.proposal.options.append({"op":"aid","target":"keeper"})
 	var followup := await live.turn(proposed.state,"host","/clarify_reply %s I want to help" % live_token,"",-1)
-	assert(followup and followup.state.turn == start.turn and "What is your approach?" in model.prompt and "I want to help" in model.prompt)
+	assert(followup and followup.state.turn == start.turn and "What is your approach?" in model.prompt and "I want to help" in model.prompt and "I have a plan" in model.prompt)
+	model.proposal = {"choice":"Wait — do not act now"}
+	var interpreted := await live.turn(proposed.state,"host","/clarify_reply %s Not yet" % live_token,"",-1)
+	assert(interpreted and interpreted.state.turn == start.turn + 1 and "You wait" in interpreted.state.journal.back())
 	print("PASS validated offline and model clarification, option execution, freeform reply, cancel and reload")
 
 func run():

@@ -51,6 +51,25 @@ static func clarification(proposal, legal: Array) -> Dictionary:
 			break
 	return {"question":proposal.question,"options":options} if options.size() >= 2 else {}
 
+static func clarification_reply(s: Dictionary, text: String, options: Array) -> Dictionary:
+	var reply := text.to_lower().strip_edges().rstrip(".!")
+	var ordinal := reply.trim_prefix("option ").trim_prefix("the ").trim_suffix(" one")
+	var index := ["first","second","third","fourth"].find(ordinal)
+	if ordinal.is_valid_int():
+		index = int(ordinal) - 1
+	if index in range(options.size()):
+		return options[index]
+	for option in options:
+		if reply == option.label.to_lower() or (option.op == "wait" and reply in ["wait","do nothing"]):
+			return option
+	var action := Chronicle.clarification_reply(s,text)
+	if action:
+		var matches := options.filter(func(option):
+			return action.target == option.target and action.get("op",option.op) == option.op)
+		if matches.size() == 1:
+			return matches[0]
+	return {}
+
 static func clarified_resident(s: Dictionary, actor: String, option: Dictionary, adjustment: int, rng) -> String:
 	var action := str(option.label)
 	var kind: String = RESIDENT_ACTIONS[option.op][1]
