@@ -35,6 +35,9 @@ func run(slot):
 	panel.slot.text = branch
 	var legacy = Store.previous(id,1)
 	legacy.erase("residents")
+	legacy.erase("posts")
+	legacy.erase("factions")
+	legacy.erase("chronicle")
 	assert(Store.checkpoint(legacy))
 	panel.fork()
 	assert(app.state.residents.size() == 4)

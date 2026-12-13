@@ -171,11 +171,8 @@ static func _reserved(s,site,scene) -> Array:
 	return cells
 
 static func valid(s) -> bool:
-	if not s.get("discretion") is bool or not s.get("marks") is Dictionary or not s.get("bonds") is Dictionary:
+	if not s.get("discretion") is bool or not s.get("marks") is Dictionary:
 		return false
-	for key in s.bonds:
-		if key not in s.party or not s.bonds[key] is int or abs(s.bonds[key]) > 3:
-			return false
 	for site in s.marks:
 		if site not in s.world.places or not s.marks[site] is Array or s.marks[site].size() > 8:
 			return false
@@ -197,9 +194,13 @@ static func apply(s, actor, op, proposal) -> String:
 	if actor not in s.party or s.party[actor].get("site",s.world.id) != s.world.id or s.party[actor].at != s.at:
 		return ""
 	if op == "talk" and proposal.get("bond") in ["warmer","cooler"]:
+		var present := Chronicle.present(s)
+		if present.is_empty():
+			return ""
 		var delta := 1 if proposal.bond == "warmer" else -1
-		s.bonds[actor] = clampi(s.bonds.get(actor,0) + delta,-3,3)
-		return ("Rapport %d" if s.has("story") else "Keeper rapport %d") % s.bonds[actor]
+		var bonds: Dictionary = s.residents[present[0]].bonds
+		bonds[actor] = clampi(bonds.get(actor,0) + delta,-3,3)
+		return ("Rapport %d" if s.has("story") else "Keeper rapport %d") % bonds[actor]
 	if op != "attempt" or not Reach.text_ok(proposal.get("object"),20):
 		return ""
 	var label: String = proposal.object.strip_edges()

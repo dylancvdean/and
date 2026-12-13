@@ -56,7 +56,7 @@ static func party_locations(s) -> Dictionary:
 		var pc: Dictionary = s.party[id]
 		var site: String = pc.get("site",here)
 		var scene: Dictionary = s.scene if site == here else World.scene_at(s,site)
-		locations[id] = {"name":pc.name,"site":site,"present":site == here,
+		locations[id] = {"name":pc.name,"person_id":pc.get("person_id",""),"site":site,"present":site == here,
 			"hex":pc.at,"elevation_ft":Reach.Grid.elevation(scene,pc.at),"following":pc.get("following","")}
 	return locations
 
@@ -142,8 +142,9 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		context.courier = Survey.public_view(s)
 	if speaking:
 		var lid := Residents.local_id(s)
-		if lid in s.residents:
+		if lid in Chronicle.present(s):
 			context.speaker = s.residents[lid].name
+			context.speaker_id = lid
 	context.erase("journal")
 	var ledger := Chronicle.brief(s)
 	if ledger:
@@ -306,18 +307,18 @@ static func _has_ghost_npc(s: Dictionary, prose: String, action: String) -> bool
 	if not s.has("story") or not s.has("world"):
 		return false
 	var cur_id: String = str(s.world.get("id", ""))
-	var sites_map: Dictionary = s.story.get("sites", {})
-	var cur_npc: String = str(sites_map.get(cur_id, {}).get("npc", "")).to_lower()
+	var cur_npc := Chronicle.resident_name(s,Residents.local_id(s)).to_lower()
 	var prose_w := {}
 	for tok in _words(prose):
 		prose_w[tok] = true
 	var act_w := {}
 	for tok in _words(action):
 		act_w[tok] = true
-	for sid in sites_map.keys():
+	for sid in s.story.sites:
 		if str(sid) == cur_id:
 			continue
-		var npc_name: String = str(sites_map[sid].get("npc", "")).strip_edges()
+		var id := Residents.local_id(s,sid)
+		var npc_name := Chronicle.resident_name(s,id) if id in Chronicle.present(s,sid) else ""
 		if npc_name.is_empty():
 			continue
 		var first := npc_name.get_slice(" ", 0).to_lower()
@@ -401,7 +402,7 @@ static func outcome_facts(s: Dictionary) -> Dictionary:
 	var company := {}
 	for id in s.party:
 		var member: Dictionary = s.party[id]
-		company[id] = {"name":member.name,"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
+		company[id] = {"name":member.name,"person_id":member.get("person_id",""),"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
 			"hp":member.hp,"focus":member.focus,"conditions":member.conditions}
 	var gates := {}
 	for prop in Sites.props(s):
@@ -410,7 +411,7 @@ static func outcome_facts(s: Dictionary) -> Dictionary:
 	var resident := Chronicle.resident_name(s,resident_id) if resident_id in Chronicle.present(s) else ""
 	return {"site":s.world.id,"map":s.scene.name,"exits":World.public_view(s).destinations,
 		"company":company,"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
-		"resident":resident,"dead_residents":Chronicle.dead_names(s),
+		"resident":resident,"resident_id":resident_id if resident else "","dead_residents":Chronicle.dead_names(s),
 		"combat":s.combat,"turn":s.turn,"time":World.atmosphere(int(s.turn)).label,"quests":Quests.public_view(s),
 		"survey":Survey.public_view(s)}
 
@@ -437,11 +438,12 @@ func narrate(s, action, result) -> String:
 	if s.has("story"):
 		var site_info: Dictionary = s.story.sites[s.world.id]
 		var here_id := Residents.local_id(s)
-		facts = "Place: %s. %s Present here: %s (%s)." % [
-			site_info.name, site_info.description, site_info.npc, site_info.role]
-		if not Chronicle.alive(s, here_id):
-			facts = "Place: %s. %s %s (%s) is dead; nobody tends this place." % [
-				site_info.name, site_info.description, site_info.npc, site_info.role]
+		facts = "Place: %s. %s" % [site_info.name,site_info.description]
+		if here_id in Chronicle.present(s):
+			var person: Dictionary = s.residents[here_id]
+			facts += " Present here: %s (%s, person %s). %s" % [person.name,person.role,here_id,person.goal]
+		else:
+			facts += " Nobody tends this place."
 		var qbrief := Quests.brief(s)
 		if qbrief:
 			facts += "\nQuest & leads: " + qbrief

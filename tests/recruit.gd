@@ -106,12 +106,46 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	assert(key in s.customized and not Campaign.can_create(s,key))
 	assert(member.ai and member.following == "host" and member.role == Residents.recruit_class(role))
 	assert(member.at == s.party.host.at and member.site == s.party.host.get("site",s.world.id))
-	assert(s.residents[id].name != name and Residents.public_view(s,"host")[0].name == s.residents[id].name)
+	var successor := Residents.local_id(s)
+	assert(member.person_id == id and s.residents[id].name == name and s.residents[id].contacts.has("host"))
+	assert(s.residents[id].bonds.host >= Residents.RECRUIT_RAPPORT and member.appearance == s.residents[id].appearance and member.voice == s.residents[id].voice)
+	assert(successor != id and Residents.public_view(s,"host")[0].id == successor and s.residents[successor].bonds.is_empty())
 	if s.has("chronicle"):
 		var kinds: Array = s.chronicle.facts.map(func(f): return f.kind)
 		assert("recruited" in kinds and "succession" in kinds)
+		assert(s.chronicle.facts.any(func(f): return f.kind == "recruited" and f.target == id))
+		assert(s.chronicle.facts.any(func(f): return f.kind == "succession" and f.target == successor))
 	var reloaded = Store.normalized(JSON.parse_string(JSON.stringify(s)))
 	assert(Campaign.valid(reloaded))
+	assert(reloaded.party[key].person_id == id and reloaded.residents[id] == s.residents[id] and Residents.local_id(reloaded) == successor)
+	var legacy := s.duplicate(true)
+	legacy.erase("posts")
+	legacy.bonds = {}
+	legacy.party[key].erase("person_id")
+	legacy.residents[id] = legacy.residents[successor]
+	legacy.residents.erase(successor)
+	for person in legacy.residents.values():
+		person.erase("post")
+	if legacy.has("story"):
+		legacy.story.sites[legacy.world.id].npc = legacy.residents[id].name
+	legacy.chronicle.version = 1
+	for fact in legacy.chronicle.facts:
+		if fact.target == successor:
+			fact.target = id
+		fact.residents = fact.residents.map(func(person): return id if person == successor else person)
+	for retained in [["recruited","succession"], ["succession"], ["recruited"], []]:
+		var fixture := legacy.duplicate(true)
+		fixture.chronicle.facts = fixture.chronicle.facts.filter(func(f): return f.kind in retained)
+		var data := JSON.stringify(fixture)
+		var migrated: Dictionary = Store.normalized(JSON.parse_string(data))
+		var same: Dictionary = Store.normalized(JSON.parse_string(data))
+		assert(Campaign.upgrade(migrated) and Campaign.valid(migrated),str(retained))
+		assert(Campaign.upgrade(same) and migrated == same and Campaign.upgrade(migrated) and migrated == same)
+		if retained:
+			var former: String = migrated.party[key].person_id
+			assert(former != id and migrated.residents[former].name == name and migrated.residents[former].post == id)
+		else:
+			assert(not migrated.party[key].has("person_id"))
 	return s
 
 func run():
@@ -121,8 +155,9 @@ func run():
 	s = await invite_flow(game, s)
 	while s.party.size() < 4:
 		assert(Campaign.add_member(s,"p%d" % (s.party.size()+1),"Filler %d" % s.party.size(),"Mage",true))
-	s.bonds.host = 3
-	assert(Residents.invite_refusal(s,"host","keeper") == "The company is already full.")
+	var occupant := Residents.local_id(s)
+	s.residents[occupant].bonds.host = 3
+	assert(Residents.invite_refusal(s,"host",occupant) == "The company is already full.")
 	var story: Dictionary = await game.begin_story(Stories.TEMPLATES[0])
 	assert(await game.initialize(story,false,"standard"))
 	var custom := await game.turn(story,"host","/recruit Mage Fresh Volunteer","",-1)

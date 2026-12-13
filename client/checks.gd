@@ -110,6 +110,7 @@ func run():
 	s.cleared = false
 	s.bonds = {"host":2}
 	Residents.initialize(s)
+	assert(Residents.migrate_people(s))
 	await World.initialize(s,null)
 	var data := Reach.public_view(s)
 	data.party = s.party
