@@ -105,6 +105,46 @@ static func point(index: int, scene := {}) -> Vector2i:
 static func find(scene: Dictionary, coordinate: Vector2i) -> int:
 	return geometry(scene).points.find(coordinate)
 
+static func perimeter_tile(scene: Dictionary, side: String) -> int:
+	var geo = geometry(scene)
+	var best := -1
+	var best_primary := 0
+	var best_center := 9999
+	for id in geo.points.size():
+		if id == 56:
+			continue
+		var p: Vector2i = geo.points[id]
+		var primary := 0
+		var center := 0
+		match side:
+			"north":
+				primary = -p.y
+				center = absi(p.x - 3)
+			"south":
+				primary = p.y
+				center = absi(p.x - 3)
+			"west":
+				primary = -p.x
+				center = absi(p.y - 4)
+			"east":
+				primary = p.x
+				center = absi(p.y - 4)
+			_:
+				continue
+		if best == -1 or primary > best_primary or (primary == best_primary and center < best_center):
+			best = id
+			best_primary = primary
+			best_center = center
+	return best
+
+static func perimeter_tiles(scene: Dictionary) -> Array:
+	var out := []
+	for side in ["north", "south", "west", "east"]:
+		var t := perimeter_tile(scene, side)
+		if t >= 0 and t not in out:
+			out.append(t)
+	return out
+
 static func neighbors(scene: Dictionary, tile: int) -> Array:
 	var geo = geometry(scene)
 	return geo.edges[tile] if cell(tile, geo.points.size()) else []

@@ -335,6 +335,14 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert(Architect.valid(bp_pass) and bp_pass.archetype == "wilds" and bp_pass.layout == "passage" and Architect.shape_id(bp_pass) == 7)
 	var bp_mire := Architect.infer("Gallowmire", "Crows perch above a sunken bog.", "grove")
 	assert(Architect.valid(bp_mire) and bp_mire.layout == "isles" and Architect.shape_id(bp_mire) == 3)
+	# Whole-word regression: 'thornwood', 'stagger', 'beginning' must NOT trigger tavern!
+	var bp_thorn := Architect.infer("Thornwood Edge", "A staggering mist marks the beginning of the bog.", "grove")
+	assert(bp_thorn.archetype == "wilds" and not bp_thorn.indoors)
+	# Outer perimeter doorway on HALL has zero tiles further north (flush on exterior wall)
+	var hall_scene := {"shape": 4}
+	var north_door := Party.Grid.perimeter_tile(hall_scene, "north")
+	var north_pt := Party.Grid.point(north_door, hall_scene)
+	assert(north_pt.y == -2)
 	assert(Architect.prop_name(bp_crypt, "shrine") == "Funerary altar")
 	assert(Architect.prop_name(bp_lib, "secret") == "False bookcase")
 	assert("trap" not in Architect.feature_kinds(bp_tavern))

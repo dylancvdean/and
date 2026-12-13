@@ -103,13 +103,14 @@ const NUMBER = 16
 # Expand only fresh scenes. Existing boards retain their exact footprints.
 static func expand(scene: Dictionary, shape: int, obstacle_limit := 26):
 	scene.shape = shape
+	var reserved := Grid.perimeter_tiles(scene)
 	var tiles := range(108,Grid.count(scene))
 	tiles.shuffle()
 	var reachable := Grid.distances(scene,56)
 	for tile in tiles:
 		if scene.rocks.size() >= obstacle_limit:
 			break
-		if tile not in reachable:
+		if tile in reserved or tile not in reachable:
 			continue
 		var after := Grid.distances(scene,56,[tile])
 		if after.size() == reachable.size()-1:
@@ -119,8 +120,9 @@ static func expand(scene: Dictionary, shape: int, obstacle_limit := 26):
 static func populate(scene:Dictionary,place:Dictionary,bp = {}):
 	if not scene.has("shape") or place.has("features"):
 		return
+	var reserved := [scene.gate,scene.keeper,scene.relic] + Grid.perimeter_tiles(scene)
 	var available := Grid.distances(scene,56)
-	var tiles := available.keys().filter(func(t): return t >= 108 and t not in [scene.gate,scene.keeper,scene.relic])
+	var tiles := available.keys().filter(func(t): return t >= 108 and t not in reserved)
 	tiles.shuffle()
 	var kinds: Array
 	if bp is Dictionary and not bp.is_empty():

@@ -105,7 +105,7 @@ func run():
 	assert(s.party.p2.appearance == C.Party.PALETTE[1])
 	var data = C.snapshot(s,"host")
 	print("Start: ",s.scene.name," / ",data.npcs.front().name)
-	assert(not data.story.has("sites") and data.world.exits.size()==3)
+	assert(not data.story.has("sites") and data.world.exits.size()==1 and "quay" in data.world.exits)
 	assert(not data.survey.props and data.props.size()==16 and not data.scene.has("shore"))
 	for item in data.interactions:
 		assert(item.id.begins_with("site_") and C.Grid.path(s.scene,56,item.at))
@@ -121,7 +121,7 @@ func run():
 	assert(C.valid(offered.state) and C.Sites.balance(offered.state)==0)
 	s = offered.state
 	var visited = s.world.places.court.features.duplicate(true)
-	for dest in ["archive","quay","fen","court"]:
+	for dest in ["quay","archive","quay","fen","quay","court"]:
 		var tile = C.World.public_view(s).exits[dest]
 		var move = await game.turn(s,"host","walk","",tile)
 		var next = await game.turn(move.state,"host","/travel "+dest,"",-1)

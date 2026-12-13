@@ -108,15 +108,20 @@ static func draw_walls(c: CanvasItem, scene: Dictionary, terrain: Array, centers
 static func draw_doorway(c: CanvasItem, p: Vector2, bp: Dictionary):
 	var wood: bool = bp.get("archetype", "") in ["tavern", "library", "market"]
 	var frame := Color("4f3422") if wood else Color("4a484c")
-	var trim := Color("7a5335") if wood else Color("6e6a6e")
-	# Warm threshold light spilling into the room
-	_diamond(c, p, Color("e6b05c38"), 0.72)
-	_box(c, p + Vector2(-22, -52), 9, 54, frame)
-	_box(c, p + Vector2(13, -52), 9, 54, frame)
-	_box(c, p + Vector2(-26, -58), 52, 10, trim)
-	_box(c, p + Vector2(-13, -48), 26, 48, Color("140f0c"))
-	c.draw_line(p + Vector2(-13, -48), p + Vector2(13, -48), GOLD, 1.5)
-	c.draw_circle(p + Vector2(0, -53), 3.5, GOLD)
+	var trim := Color("825a38") if wood else Color("736e73")
+	# Warm exterior light spilling inward across the threshold
+	_diamond(c, p + Vector2(0, 6), Color("e6b05c32"), 0.78)
+	# Recessed arched doorway flush against the room's back perimeter wall
+	var base := p - Vector2(0, 14)
+	_box(c, base + Vector2(-21, -48), 8, 50, frame)
+	_box(c, base + Vector2(13, -48), 8, 50, frame)
+	_box(c, base + Vector2(-25, -55), 50, 9, trim)
+	_box(c, base + Vector2(-13, -46), 26, 46, Color("110c0a"))
+	# Warm lantern glow on the door panels & iron handle
+	c.draw_line(base + Vector2(0, -45), base + Vector2(0, 0), Color("291d16"), 1.5)
+	c.draw_circle(base + Vector2(6, -20), 2.5, GOLD)
+	c.draw_line(base + Vector2(-13, -46), base + Vector2(13, -46), GOLD, 1.5)
+	c.draw_circle(base + Vector2(0, -50), 3.5, GOLD)
 
 static func draw_furniture(c: CanvasItem, p: Vector2, bp: Dictionary, seed_val: int):
 	match bp.get("furniture", "boulders"):

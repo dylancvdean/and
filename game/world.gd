@@ -30,12 +30,30 @@ const SIGNS = {
 }
 
 # Each crossing reserves both endpoint tiles before the far map exists.
-static func _exits(world: Dictionary, id: String) -> Dictionary:
-	# Opposite banks meet on the same row. The court's gate column determines
-	# how far inland the two branch paths cross their respective banks.
+static func _exits(world: Dictionary, id: String, scene := {}) -> Dictionary:
+	# Story/sandbox campaigns use true outer-perimeter exits: the starting tavern
+	# opens through one front door onto the nearby road/crossroads (quay), which
+	# branches out to the other locations.
 	if world.get("sandbox",false):
-		return {"court":{"quay":68,"archive":80,"fen":95},"quay":{"court":95,"archive":80,"fen":68},
-			"archive":{"court":95,"quay":68},"fen":{"court":68,"quay":95}}[id]
+		var s_ref: Dictionary = scene
+		if s_ref.is_empty() and id in world.get("places",{}) and world.places[id].has("away"):
+			s_ref = world.places[id].away.scene
+		if s_ref.has("shape"):
+			match id:
+				"court":
+					return {"quay": Grid.perimeter_tile(s_ref, "north")}
+				"quay":
+					return {
+						"court": Grid.perimeter_tile(s_ref, "south"),
+						"archive": Grid.perimeter_tile(s_ref, "east"),
+						"fen": Grid.perimeter_tile(s_ref, "west")
+					}
+				"archive":
+					return {"quay": Grid.perimeter_tile(s_ref, "west")}
+				"fen":
+					return {"quay": Grid.perimeter_tile(s_ref, "east")}
+		return {"court":{"quay":68},"quay":{"court":95,"archive":80,"fen":68},
+			"archive":{"quay":68},"fen":{"quay":95}}[id]
 	var east := 8 * (2 + int(world.gate) % 3)
 	var west := 8 * (4 + int(world.gate) % 3)
 	match id:
@@ -108,7 +126,7 @@ static func _layout_ok(world: Dictionary, id: String, raw) -> bool:
 		return scene.gate == world.gate
 	if scene.has("shore") or scene.has("rooms"):
 		return false
-	for cell in _exits(world,id).values():
+	for cell in _exits(world,id,scene).values():
 		if cell in [scene.keeper,scene.relic,scene.gate] or Grid.path(scene,56,cell).is_empty():
 			return false
 	return true
@@ -185,7 +203,7 @@ DM:""" % [s.notes,w.region.premise,motives,place.private_event,
 static func travel(s: Dictionary, destination: String, models) -> String:
 	var w: Dictionary = s.world
 	var origin: String = w.id
-	var departures := _exits(w,origin)
+	var departures := _exits(w,origin,s.scene)
 	if destination not in departures or s.at != departures[destination] or not s.open or not s.combat.is_empty():
 		return ""
 	var text: String
@@ -205,7 +223,7 @@ static func travel(s: Dictionary, destination: String, models) -> String:
 	w.places[origin].away = {"scene":s.scene, "open":s.open, "inventory":s.inventory,
 		"cleared":s.cleared, "turn":s.turn}
 	w.id = destination
-	w.arrival = _exits(w,destination)[origin]
+	w.arrival = _exits(w,destination,next.scene)[origin]
 	s.scene = Reach.layout(next.scene)
 	s.open = next.open
 	s.inventory = next.inventory
@@ -254,7 +272,7 @@ static func _place_blueprint(s: Dictionary, id: String) -> Dictionary:
 static func public_view(s: Dictionary) -> Dictionary:
 	var w: Dictionary = s.world
 	var place: Dictionary = w.places[w.id]
-	var exits := _exits(w,w.id)
+	var exits := _exits(w,w.id,s.scene)
 	var destinations := {}
 	for id in exits:
 		destinations[id] = _name(w,id)
@@ -286,7 +304,7 @@ static func valid(s: Dictionary) -> bool:
 				return false
 	elif w.places.size() > 1 and not "quay" in w.places:
 		return false
-	var arrivals := _exits(w,w.id).values()
+	var arrivals := _exits(w,w.id,s.scene).values()
 	if w.id == "court":
 		arrivals.append(56)
 	if int(w.arrival) not in arrivals:

@@ -27,10 +27,10 @@ const DEFAULTS = {
 }
 
 const KEYWORDS = {
-	"tavern":  ["tavern", "inn", "taproom", "tankard", "alehouse", "hearth", "pub", "stag", "horn", "mug"],
-	"crypt":   ["crypt", "reliquary", "sarcophag", "tomb", "barrow", "vault", "catacomb", "ossuary", "grave"],
-	"library": ["archive", "library", "shelves", "ledger", "chronicle", "lectern", "tome", "scriptorium", "observatory"],
-	"forge":   ["forge", "foundry", "bellows", "anvil", "furnace", "slag", "smith", "smelter", "khaz-vorn"],
+	"tavern":  ["tavern", "inn", "taproom", "tankard", "tankards", "alehouse", "pub", "saloon", "tavernkeep"],
+	"crypt":   ["crypt", "reliquary", "sarcophagi", "sarcophagus", "tomb", "barrow", "vault", "catacomb", "ossuary", "grave", "mausoleum"],
+	"library": ["archive", "library", "shelves", "ledger", "chronicle", "lectern", "tome", "scriptorium", "observatory", "bookshelves"],
+	"forge":   ["forge", "foundry", "bellows", "anvil", "furnace", "slag", "smith", "smelter", "khaz"],
 	"castle":  ["castle", "keep", "hall", "watchtower", "citadel", "fortress", "battlement", "throne", "hoarfrost"],
 	"market":  ["market", "bazaar", "camp", "square", "stalls", "caravan", "merchant", "plaza"],
 	"harbor":  ["quay", "harbor", "dock", "pier", "ferry", "landing", "wharf", "port", "mooring"]
@@ -102,12 +102,26 @@ static func shape_id(bp: Dictionary) -> int:
 static func obstacle_count(bp: Dictionary) -> int:
 	return SCALE_OBSTACLES.get(bp.get("scale", "sprawling"), 26)
 
+static func _words(text: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	var current := ""
+	for ch in text.to_lower():
+		var code := ch.unicode_at(0)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57):
+			current += ch
+		elif not current.is_empty():
+			out.append(current)
+			current = ""
+	if not current.is_empty():
+		out.append(current)
+	return out
+
 static func infer(place_name: String, description: String, biome := "", site_id := "") -> Dictionary:
-	var text := (place_name + " " + description).to_lower()
+	var tokens := _words(place_name + " " + description)
 	var chosen := ""
 	for arch in ["tavern", "crypt", "library", "forge", "castle", "market", "harbor"]:
 		for word in KEYWORDS[arch]:
-			if word in text:
+			if word in tokens:
 				chosen = arch
 				break
 		if chosen:
@@ -133,17 +147,20 @@ static func infer(place_name: String, description: String, biome := "", site_id 
 				bp.floor = "moss"
 				bp.ambient = "fireflies"
 		for word in ["chasm", "pass", "gorge", "bridge", "ridge", "causeway", "crag", "road", "tunnel"]:
-			if word in text:
+			if word in tokens:
 				bp.layout = "passage"
 				bp.scale = "medium"
 				break
 		if bp.layout == "forks":
-			for word in ["mire", "marsh", "fen", "swamp", "bog", "isle", "island", "pool"]:
-				if word in text:
+			for word in ["mire", "marsh", "fen", "swamp", "bog", "isle", "island", "pool", "gallowmire"]:
+				if word in tokens:
 					bp.layout = "isles"
 					break
-		if bp.layout == "forks" and ("cliff" in text or "terrace" in text or "step" in text or "menhir" in text):
-			bp.layout = "terraces"
+		if bp.layout == "forks":
+			for word in ["cliff", "terrace", "step", "menhir", "menhirs"]:
+				if word in tokens:
+					bp.layout = "terraces"
+					break
 	elif biome == "frost" and not bp.indoors:
 		bp.ambient = "snow"
 	elif biome == "ember" and not bp.indoors:
