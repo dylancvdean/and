@@ -13,6 +13,7 @@ static func fingerprint(state: Dictionary, replay := false) -> String:
 	var plain := snapshot(state)
 	if replay:
 		plain.erase("checkpoint_lineage")
+		plain.erase("guide")
 	var tail: Array = plain.journal
 	var pages: Array = plain.get("pages",[]).duplicate()
 	while tail.size() >= Store.PAGE_SIZE + 16:
@@ -24,6 +25,12 @@ static func fingerprint(state: Dictionary, replay := false) -> String:
 
 static func safe(state: Dictionary) -> bool:
 	return state.get("clarifications",{}).is_empty()
+
+static func carry_guide(source: Dictionary, destination: Dictionary) -> void:
+	if source.has("guide"):
+		destination.guide = source.guide
+	else:
+		destination.erase("guide")
 
 static func compatible(state: Dictionary, node: Dictionary) -> bool:
 	return safe(node.state) and node.state.claims == state.claims and node.state.get("timeline","") == state.get("timeline","")

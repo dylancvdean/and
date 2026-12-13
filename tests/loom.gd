@@ -70,6 +70,15 @@ func run():
 	assert(Loom.fingerprint(rewound) == Loom.fingerprint(before) and Campaign.valid(rewound))
 	assert(rewound.loom_history.nodes.size() == 3 and rewound.loom_history.head == stable)
 	assert(rewound.chronicle.agenda == before.chronicle.agenda)
+	var guided := restored.duplicate(true)
+	guided.guide = "Current notes, not the notes from the original turn."
+	var guided_choices := await fresh.weave_loom(guided,2)
+	assert(guided_choices.filter(func(branch): return branch.kind == "replay").size() == 2)
+	var guided_pick := fresh.apply_loom(guided,guided_choices[0].id)
+	assert(guided_pick.state.guide == guided.guide)
+	guided_choices = await fresh.weave_loom(guided,0)
+	var guided_root: Dictionary = guided_choices.filter(func(branch): return branch.turn == 0)[0]
+	assert(fresh.apply_loom(guided,guided_root.id).state.guide == guided.guide)
 	DirAccess.remove_absolute(store.path)
 
 	var advancing := rewound

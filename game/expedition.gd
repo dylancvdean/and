@@ -1214,10 +1214,12 @@ func weave_loom(s: Dictionary, count: int) -> Array:
 	var branches := []
 	var source := Loom.replay_source(s)
 	if source and count > 0:
+		var before: Dictionary = source.state.duplicate(true)
+		Loom.carry_guide(s,before)
 		for i in clampi(count,2,5):
 			var branch = get_script().new(director.models)
 			branch.rng.seed = ("%s/%d" % [source.parent,i]).sha256_text().left(8).hex_to_int()
-			var result: Dictionary = await branch.run_table_turn(source.state.duplicate(true),source.request)
+			var result: Dictionary = await branch.run_table_turn(before.duplicate(true),source.request)
 			if not result or result.state.turn <= source.state.turn or not Loom.safe(result.state) or not valid(result.state):
 				continue
 			var id := Reach.Store.timeline_id()
@@ -1225,7 +1227,7 @@ func weave_loom(s: Dictionary, count: int) -> Array:
 			branches.append({"id":id,"kind":"replay","prose":"\n\n".join(result.state.journal.slice(source.state.journal.size())),"turn":result.state.turn})
 	for node_id in tree.order:
 		var node: Dictionary = tree.nodes[node_id]
-		if not Loom.compatible(s,node) or (node_id == tree.head and Loom.fingerprint(node.state) == fingerprint):
+		if not Loom.compatible(s,node) or (node_id == tree.head and Loom.fingerprint(node.state,true) == Loom.fingerprint(s,true)):
 			continue
 		var id := Reach.Store.timeline_id()
 		_loom_candidates[id] = {"node":node_id}
@@ -1246,10 +1248,12 @@ func apply_loom(original: Dictionary, id: String) -> Dictionary:
 		s.loom_history.head = pick.node
 		if s.has("timeline"):
 			Reach.Store.split_checkpoints(s,s.turn)
+		Loom.carry_guide(original,s)
 	else:
 		if pick.parent not in tree.get("nodes",{}):
 			return {}
 		s = pick.state.duplicate(true)
+		Loom.carry_guide(original,s)
 		if s.has("timeline"):
 			Reach.Store.split_checkpoints(s,tree.nodes[pick.parent].state.turn+1)
 		Loom.record(original,s,pick.request,pick.parent)
