@@ -33,21 +33,16 @@ const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","s
 const SUCCESSORS = ["Bram Tolle","Wren Ashby","Corin Vey","Hale Marsh","Isla Fenn","Dace Rook","Mira Coll","Pell Garrow"]
 const PRONOUNS = ["him","her","them"]
 const ACTION_PREFIXES = ["i","we","do","please","just","now","again","very","quite","rather","really","actually","still"]
-const SUBJECT_PRONOUNS = ["i","you","he","she","it","we","they","someone","anyone","everyone","nobody"]
-const DETERMINERS = ["a","an","the","my","your","his","her","its","our","their","this","these","those"]
-const FINITE_AUXILIARIES = ["am","is","are","was","were","be","do","does","did","have","has","had",
-	"can","could","may","might","must","shall","should","will","would","can't","won't","shan't"]
-const CLAUSE_VERBS = ["agree","arrive","attack","come","draw","enter","fall","fight","flee","go","leave","move","open",
-	"raise","reach","refuse","retreat","return","run","stand","stop","surrender","turn","wait"]
 const SPEECH_VERBS = ["ask","say","tell","wonder","shout","yell","reply","answer","explain"]
-const COORDINATORS = ["and","but","or","then"]
-const SUBORDINATORS = ["if","unless","when","once"]
-const COMPOUND_NOUNS = ["actor","apprentice","assassin","child","clone","copy","corpse","costume","decoy","delver",
-	"double","effigy","family","ghost","guard","heir","lookalike","mask","portrait","puppet","statue","substitute","uniform"]
-const NOUN_SUFFIXES = ["ator","izer","iser","ist","tion","ment","ness","ship"]
-const OBJECT_BOUNDARIES = COORDINATORS + ["with","using","at","in","on","to","for","from",
-	"beside","near","by","behind","before","after","next","while","without","who","that","which","whose",
-	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","if","unless","when","until","instead"]
+const COORDINATORS = ["and","but","then"]
+const SUBORDINATORS = ["if","unless","until","when","whichever"]
+const PUNCTUATION = [",",".","!","?",";",":"]
+const ADVERB_PARTICLES = ["again","once","twice","thrice","now","first","next","away","back","later","here","there"]
+const ADVERB_MODIFIERS = ["right","straight","very","quite","rather","too","almost","just"]
+const NOUNS_ENDING_IN_LY = ["ally","assembly","belly","bully","family","fly","reply","supply"]
+const OBJECT_BOUNDARIES = ["with","using","at","in","on","to","for","from","across","into","onto","along",
+	"beside","near","by","behind","before","after","while","without","who","that","which","whose",
+	"of","around","against","under","over","past","through","opposite","alongside","outside","inside","because","instead"]
 static var _pending := PackedStringArray()
 
 const DEATH = ["dead","death","died","slain","grave","corpse","body","buried","killed","murdered","late","mourn","remains","memory","ghost"]
@@ -230,16 +225,21 @@ static func take_notes(s: Dictionary) -> String:
 	_pending.clear()
 	return out
 
-static func _words(text: String) -> PackedStringArray:
+static func _words(text: String, syntax := false) -> PackedStringArray:
 	var out := PackedStringArray()
 	var word := ""
+	if syntax:
+		text = text.replace("‐","-").replace("‑","-").replace("’","'")
 	for ch in text.to_lower() + " ":
 		var code := ch.unicode_at(0)
-		if (code >= 97 and code <= 122) or code == 39:
+		if (code >= 97 and code <= 122) or code == 39 or (syntax and ch == "-" and not word.is_empty()):
 			word += ch
-		elif word:
-			out.append(word)
-			word = ""
+		else:
+			if word:
+				out.append(word)
+				word = ""
+			if syntax and ch in PUNCTUATION:
+				out.append(ch)
 	return out
 
 static func _has_stem(words: PackedStringArray, stems: Array) -> bool:
@@ -250,62 +250,74 @@ static func _has_stem(words: PackedStringArray, stems: Array) -> bool:
 	return false
 
 static func intent(action: String) -> String:
+	return str(read_action({},action).get("kind",""))
+
+static func read_action(s: Dictionary, action: String) -> Dictionary:
 	var words := _predicate(action)
 	if words.is_empty() or (action.strip_edges().ends_with("?") and not action.strip_edges().to_lower().begins_with("i ")):
-		return ""
-	if _conditional(words):
-		return ""
-	return _verb_kind(words[0])
+		return {}
+	if words[0] in SUBORDINATORS or (words[0] == "once" and not _frequency_once(words,1)):
+		return {"blocked":true}
+	var kind := _verb_kind(words[0])
+	if kind.is_empty():
+		return {}
+	if not _single_action(words):
+		return {"blocked":true}
+	var target := _read_target(s,words) if s.has("world") else {}
+	if not target.has("blocked"):
+		target.kind = kind
+	return target
 
-static func _conditional(words: PackedStringArray) -> bool:
+static func _single_action(words: PackedStringArray) -> bool:
+	var speech := false
 	for i in range(1,words.size()):
 		var link := words[i]
-		if link in SUBORDINATORS and _has_finite_clause(words,i+1):
-			return true
-		if link not in COORDINATORS and link not in ["to","by","while"]:
+		if link == "or":
+			return false
+		if link in SUBORDINATORS or (link == "once" and not _frequency_once(words,i+1)):
+			if not speech or link not in ["if","when"]:
+				return false
+			speech = false
 			continue
-		var next := i+1
-		while next < words.size() and _action_filler(words[next]) and words[next] not in SUBJECT_PRONOUNS:
-			next += 1
-		if next == words.size():
-			break
-		if link in COORDINATORS and (words[next] in SUBORDINATORS or _finite_verb(words[next]) or _has_finite_clause(words,next)):
-			break
-		if link in ["to","by","while"] and words[next].trim_suffix("ing") in SPEECH_VERBS:
-			break
-	return false
+		if link in COORDINATORS:
+			speech = _speech_after(words,i+1)
+			if not speech:
+				return false
+		elif link in PUNCTUATION:
+			speech = link == "," and _speech_after(words,i+1)
+			if i+1 < words.size():
+				if link == "," and not speech and not _frequency_once(words,i+1):
+					return false
+				if link != "," and words[i+1] not in PUNCTUATION:
+					return false
+		elif link in ["to","by","while"] and _speech_after(words,i+1):
+			speech = true
+	return true
 
-static func _has_finite_clause(words: PackedStringArray, start: int) -> bool:
-	if start + 1 >= words.size() or words[start] in OBJECT_BOUNDARIES or words[start] in FINITE_AUXILIARIES:
-		return false
-	var pronoun_subject := words[start] in SUBJECT_PRONOUNS
-	var first_verb := start + (2 if words[start] in DETERMINERS else 1)
-	for i in range(first_verb,words.size()):
+static func _speech_after(words: PackedStringArray, start: int) -> bool:
+	for i in range(start,words.size()):
 		var word := words[i]
-		if word in OBJECT_BOUNDARIES:
-			break
-		if word in ACTION_PREFIXES or word == "not" or word.ends_with("ly"):
-			continue
-		if _finite_verb(word) or (pronoun_subject and (word.ends_with("s") or word.ends_with("ed"))):
+		if word in SPEECH_VERBS or word.trim_suffix("ing") in SPEECH_VERBS or word.trim_suffix("ing") + "e" in SPEECH_VERBS:
 			return true
-		if pronoun_subject:
+		if word not in ["then","you","he","she","it","they"] and not _action_filler(word):
 			break
 	return false
 
-static func _finite_verb(word: String) -> bool:
-	var verbs := CLAUSE_VERBS + SPEECH_VERBS
-	return word.trim_suffix("n't") in FINITE_AUXILIARIES or not _verb_kind(word).is_empty() or \
-		word in verbs or word.trim_suffix("s") in verbs or word.trim_suffix("ed") in verbs or word.trim_suffix("d") in verbs
+static func _frequency_once(words: PackedStringArray, start: int) -> bool:
+	var end := start
+	while end < words.size() and not _object_boundary(words[end]):
+		end += 1
+	return _modifier_tail(words.slice(start,end))
 
 static func _action_filler(word: String) -> bool:
 	return word in ACTION_PREFIXES or (word.length() > 3 and word.ends_with("ly"))
 
 static func _predicate(action: String) -> PackedStringArray:
-	var words := _words(action)
+	var words := _words(action,true)
 	var i := 0
 	while i < words.size():
 		var word := words[i]
-		if _action_filler(word):
+		if _action_filler(word) or word == ",":
 			i += 1
 		elif word in ["try","attempt"] and i + 1 < words.size() and words[i + 1] == "to":
 			i += 2
@@ -321,61 +333,77 @@ static func _verb_kind(word: String) -> String:
 	return ""
 
 static func _guess(s: Dictionary, action: String) -> String:
-	var words := _predicate(action)
-	if words.is_empty() or intent(action).is_empty():
-		return ""
+	return str(read_action(s,action).get("target",""))
+
+static func _object_boundary(word: String) -> bool:
+	return word in OBJECT_BOUNDARIES or word in COORDINATORS or word in SUBORDINATORS or word in PUNCTUATION or word == "or"
+
+static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 	var object := PackedStringArray()
 	for word in words.slice(1):
-		if word in OBJECT_BOUNDARIES:
+		if _object_boundary(word):
 			break
 		if object.is_empty() and word in ["the","a","an"]:
 			continue
 		object.append(word)
-	if object.is_empty() or Array(object).any(func(word): return word.ends_with("'s")):
-		return ""
-	var phrase := " " + " ".join(object) + " "
+	if object.is_empty():
+		return {}
+	var normalized := _normalize_reference(object)
+	var phrase := " " + " ".join(normalized) + " "
 	var shared := []
 	for name in dead_names(s):
-		var parts := _words(str(name))
+		var parts := _reference_words(str(name))
 		if parts and (" " + " ".join(parts) + " ") in phrase:
-			return ""
+			return {}
 		shared.append_array(parts)
 	var here := present(s)
-	var full := here.filter(func(id):
-		return _reference_prefix(_words(s.residents[id].name),object))
-	if full:
-		return full[0] if full.size() == 1 and _heads_object(_words(s.residents[full[0]].name),object) else ""
-	if object[0] in shared:
-		return ""
-	var named := here.filter(func(id): return _matches_reference(s.residents[id],object))
-	if named:
-		return named[0] if named.size() == 1 else ""
-	if here.size() == 1 and object.size() == 1 and object[0] in PRONOUNS:
-		return here[0]
-	return ""
+	var matches := {}
+	for id in here:
+		var person: Dictionary = s.residents[id]
+		var name := _reference_words(person.name)
+		if _reference_prefix(name,normalized):
+			matches[id] = name.size()
+	if matches.is_empty() and normalized[0] not in shared:
+		for id in here:
+			var length := _reference_length(s.residents[id],normalized)
+			if length > 0:
+				matches[id] = length
+	if matches.size() > 1:
+		return {"blocked":true}
+	if matches:
+		var id: String = matches.keys()[0]
+		return {"target":id} if _modifier_tail(object.slice(matches[id])) else {"blocked":true}
+	if here.size() == 1 and normalized[0] in PRONOUNS and _modifier_tail(object.slice(1)):
+		return {"target":here[0]}
+	return {}
+
+static func _reference_words(text: String) -> PackedStringArray:
+	return _normalize_reference(_words(text,true))
+
+static func _normalize_reference(words: PackedStringArray) -> PackedStringArray:
+	return PackedStringArray(Array(words).map(func(word): return word.replace("-","")))
 
 static func _reference_prefix(reference: PackedStringArray, object: PackedStringArray) -> bool:
 	return not reference.is_empty() and object.slice(0,reference.size()) == reference
 
-static func _heads_object(reference: PackedStringArray, object: PackedStringArray) -> bool:
-	if not _reference_prefix(reference,object):
+static func _modifier_tail(words: PackedStringArray) -> bool:
+	var needs_adverb := false
+	for word in words:
+		if word in ADVERB_MODIFIERS:
+			needs_adverb = true
+			continue
+		if word in ADVERB_PARTICLES or (word.ends_with("ly") and "-" not in word and word not in NOUNS_ENDING_IN_LY):
+			needs_adverb = false
+			continue
 		return false
-	var end := reference.size()
-	if end == object.size():
-		return true
-	if object.slice(end,end+2) == PackedStringArray(["body","double"]):
-		return false
-	var noun := object[end].trim_suffix("s")
-	if noun.ends_with("ie"):
-		noun = noun.trim_suffix("ie") + "y"
-	return noun not in COMPOUND_NOUNS and not NOUN_SUFFIXES.any(func(suffix): return noun.ends_with(suffix))
+	return not needs_adverb
 
-static func _matches_reference(person: Dictionary, object: PackedStringArray) -> bool:
-	var role := _words(person.role)
+static func _reference_length(person: Dictionary, object: PackedStringArray) -> int:
+	var role := _reference_words(person.role)
 	for i in role.size():
-		if _heads_object(role.slice(i),object):
-			return true
-	return object[0].length() >= 3 and object[0] in _words(person.name) and _heads_object(object.slice(0,1),object)
+		if _reference_prefix(role.slice(i),object):
+			return role.size()-i
+	return 1 if object[0].length() >= 3 and object[0] in _reference_words(person.name) else 0
 
 # Validates a proposed consequence against the ledger. Returns
 # {"kind","target"} or {"error": reason}.
@@ -426,7 +454,10 @@ static func commit(s: Dictionary, actor: String, verdict: Dictionary, source: St
 
 # Model-side consequence proposal after a successful uncertain action.
 static func propose(s: Dictionary, actor: String, action: String, narration: String, models) -> String:
-	if not s.get("chronicle") is Dictionary or intent(action).is_empty() or present(s).is_empty():
+	if not s.get("chronicle") is Dictionary:
+		return ""
+	var parsed := read_action({} if models else s,action)
+	if not parsed.has("kind") or present(s).is_empty():
 		return ""
 	var proposal = {}
 	var source := "engine"
@@ -439,7 +470,7 @@ Player: %s
 DM: %s""" % [", ".join(names), action, narration])
 		source = "model"
 	else:
-		proposal = {"kind":intent(action), "target":_guess(s, action)}
+		proposal = {"kind":parsed.kind, "target":parsed.get("target","")}
 	var verdict := check(s, actor, action, proposal)
 	if verdict.has("error"):
 		return ""

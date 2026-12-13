@@ -21,7 +21,7 @@ func _initialize():
 	run.call_deferred()
 
 func _check_action(s: Dictionary, row: Array):
-	assert(Chronicle.intent(row[0]) == row[1], "Wrong intent: " + row[0])
+	assert(Chronicle.read_action(s,row[0]).get("kind","") == row[1], "Wrong intent: " + row[0])
 	assert(Chronicle._guess(s,row[0]) == row[2], "Wrong target: " + row[0])
 
 func travel(game, s: Dictionary, dest: String) -> Dictionary:
@@ -51,12 +51,12 @@ func run():
 		["I stab the keeper","harmed","keeper"],
 		["I stab Iona Reed twice","harmed","keeper"],
 		["I quickly stab Iona Reed","harmed","keeper"],
-		["I kill the gate keeper impersonator","killed",""],
-		["I kill Iona Reed impersonator","killed",""],
-		["I kill Iona impersonator","killed",""],
-		["I kill the keeper family","killed",""],
-		["I kill Iona Reed imitator","killed",""],
-		["I kill the keeper body double","killed",""],
+		["I kill the gate keeper impersonator","",""],
+		["I kill Iona Reed impersonator","",""],
+		["I kill Iona impersonator","",""],
+		["I kill the keeper family","",""],
+		["I kill Iona Reed imitator","",""],
+		["I kill the keeper body double","",""],
 		["I kill Iona Reed right now","killed","keeper"],
 		["I stab the keeper straight away","harmed","keeper"],
 		["I bandage Iona Reed very carefully","aided","keeper"],
@@ -71,7 +71,7 @@ func run():
 		["I stab Iona Reed beside the bandit","harmed","keeper"],
 		["I stab Iona Reed without killing them","harmed","keeper"],
 		["I disarm Iona Reed without killing them","",""],
-		["I stab the bandit and help Iona Reed","harmed",""],
+		["I stab the bandit and help Iona Reed","",""],
 		["I deliberately do not kill Iona Reed","",""],
 		["I never stab Iona Reed","",""],
 		["I carefully avoid killing Iona Reed","",""],
@@ -81,6 +81,9 @@ func run():
 	var at_iona := reach.duplicate(true)
 	at_iona.at = at_iona.scene.keeper
 	at_iona.party.host.at = at_iona.at
+	var away := reach.duplicate(true)
+	away.at = 56
+	away.party.host.at = away.at
 	var rejected := PackedStringArray()
 	for row in actions.slice(0,3):
 		var harmed := {}
@@ -96,6 +99,13 @@ func run():
 	for row in actions:
 		_check_action(reach,row)
 	for row in [
+		["I kill Iona Reed unless I get a signal","",""],
+		["I kill Iona Reed and flee, but only if she attacks first","",""],
+		["I kill the Iona Reed look-alike","",""],
+		["I kill the Iona Reed look‑alike","",""],
+		["I kill Iona Reed or knock her out, whichever is easier","",""],
+		["I kill Iona Reed or do nothing","",""],
+		["I kill Iona Reed, flee to the gate","",""],
 		["I only kill Iona Reed if she attacks me first","",""],
 		["I stab Iona Reed unless she surrenders","",""],
 		["I stab Iona Reed once she draws her sword","",""],
@@ -106,7 +116,9 @@ func run():
 		["I stab Iona Reed once beside the gate","harmed","keeper"],
 		["I stab Iona Reed once the guards return","",""],
 		["I stab Iona Reed if she can attack","",""],
-		["I stab Iona Reed if necessary","harmed","keeper"],
+		["I stab Iona Reed if necessary","",""],
+		["I stab Iona Reed until the bell","",""],
+		["I stab Iona Reed and ask if she can stand, but only if I get a signal","",""],
 		["I bandage Iona Reed and ask if she can stand","aided","keeper"],
 		["I bandage Iona Reed and quietly wonder if she can stand","aided","keeper"],
 		["I bandage Iona Reed, then I ask if she can stand","aided","keeper"],
@@ -121,6 +133,7 @@ func run():
 		if not immediate:
 			var discussed := await game.turn(at_iona,"host",row[0],"",-1)
 			assert(discussed and not "DC " in discussed.state.journal.back() and Chronicle.alive(discussed.state,"keeper"), row[0])
+			assert(await game.director.interpret(away,row[0],"") == "ask", row[0])
 	assert(Chronicle.record(reach, "killed", {"site":"court", "target":"keeper", "actors":["host"], "faction":"folk", "text":"%s was killed." % iona}))
 	Chronicle.take_notes(reach)
 	assert(Residents.public_view(reach, "host").is_empty())

@@ -89,8 +89,11 @@ func interpret(s, action, target, choices := [], orders := {}) -> String:
 	if not models:
 		if action.to_lower() in choices:
 			return action.to_lower()
+		var parsed := Chronicle.read_action(s,action)
+		if parsed.has("blocked"):
+			return "talk" if speaking else "ask"
 		if speaking:
-			return "talk" if Chronicle.intent(action).is_empty() else "attempt"
+			return "attempt" if parsed.has("kind") else "talk"
 		if s.has("story"):
 			return "ask" if action.ends_with("?") else "attempt"
 		return Reach.scripted(action, target)
