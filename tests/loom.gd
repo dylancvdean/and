@@ -89,5 +89,14 @@ func run():
 		advancing = next
 		assert(Campaign.valid(advancing) and advancing.loom_history.nodes.size() <= Loom.MAX_NODES)
 	assert(advancing.loom_history.nodes.size() == Loom.MAX_NODES)
+	var full_choices := await fresh.weave_loom(advancing,0)
+	var oldest: Dictionary = full_choices[0]
+	var oldest_state: Dictionary = fresh.apply_loom(advancing,oldest.id).state
+	var oldest_id: String = oldest_state.loom_history.head
+	var next_turn: Dictionary = (await game.run_table_turn(oldest_state,action)).state
+	Loom.record(oldest_state,next_turn,action)
+	assert(Campaign.valid(next_turn) and next_turn.loom_history.nodes.size() == Loom.MAX_NODES)
+	assert(Loom.replay_source(next_turn).parent == oldest_id)
+	assert((await fresh.weave_loom(next_turn,2)).any(func(branch): return branch.kind == "replay"))
 	print("PASS Loom seeded replay, isolated ledger and time, stale offers, save/reload, rewind and bounded history")
 	quit()

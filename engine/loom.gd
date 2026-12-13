@@ -52,19 +52,21 @@ static func _append(tree: Dictionary, state: Dictionary, parent: String, request
 	tree.order.append(id)
 	return id
 
-static func _trim(tree: Dictionary) -> void:
+static func _trim(tree: Dictionary) -> bool:
+	var head: Dictionary = tree.nodes[tree.head]
+	var protected := [tree.head,head.parent] if head.request else [tree.head]
 	while tree.order.size() > MAX_NODES or JSON.stringify(tree).to_utf8_buffer().size() > MAX_BYTES:
-		var index := 0
-		if tree.order[0] == tree.head and tree.order.size() > 1:
-			index = 1
-		var removed: String = tree.order.pop_at(index)
+		var evictable := tree.order.filter(func(id): return id not in protected)
+		if evictable.is_empty():
+			return false
+		var removed: String = evictable[0]
+		tree.order.erase(removed)
 		tree.nodes.erase(removed)
-		if removed == tree.head:
-			tree.head = ""
 		for node in tree.nodes.values():
 			if node.parent == removed:
 				node.parent = ""
 				node.request = {}
+	return true
 
 static func record(before: Dictionary, after: Dictionary, request: Dictionary, parent := "") -> void:
 	var old: Dictionary = before.get("loom_history",{})
@@ -76,9 +78,10 @@ static func record(before: Dictionary, after: Dictionary, request: Dictionary, p
 		if parent.is_empty() or fingerprint(tree.nodes[parent].state,true) != fingerprint(before,true):
 			parent = _append(tree,before,parent,{})
 	tree.head = _append(tree,after,parent,request)
-	_trim(tree)
-	if tree.head:
+	if _trim(tree):
 		after.loom_history = tree
+	elif old:
+		after.loom_history = old
 
 static func _id(value) -> bool:
 	return value is String and value.length() == 32 and value.is_valid_hex_number(false)
