@@ -180,21 +180,38 @@ static func _scripted(person: Dictionary, pc: String, memory: Dictionary, score:
 # Supply only public local facts and the acting character's own previous
 # exchange. Never serialize the campaign, the private simulation or host notes.
 static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: String) -> Dictionary:
+	var rapport_word := "wary" if int(facts.get("rapport", 0)) < 0 else ("warm and trusting" if int(facts.get("rapport", 0)) > 0 else "measured")
+	var sheet := "Character: %s, %s.\nLocation: %s (%s). Time: %s.\nGoal: %s\nAttitude toward %s: %s." % [
+		facts.name, facts.role, facts.place, facts.get("setting", "here"),
+		facts.get("time_of_day", "dusk"), facts.goal, facts.visitor, rapport_word]
+	if facts.get("location", ""):
+		sheet += "\nScene: " + str(facts.location)
+	if facts.get("threat_cleared", false):
+		sheet += "\nThe nearby monster threat has been cleared."
+	if facts.get("advice", ""):
+		sheet += "\nRelevant truth: " + str(facts.advice)
+	if facts.get("clues_found", []):
+		sheet += "\nClues the visitor knows: " + " ".join(facts.clues_found)
 	var previous := ""
 	if memory:
-		previous = "\nPlayer: %s\n%s: %s" % [memory.ask,facts.name,memory.reply]
-	var prompt := """DM notes: Speak a single short line in character. Use only established facts. Do not choose actions or grant rewards.
+		previous = "\n%s: %s\n%s: %s" % [facts.visitor, memory.ask, facts.name, memory.reply]
+	var prompt := """Tabletop RPG Dialogue (gritty classic fantasy; 1-2 earthy, in-character spoken sentences, no narration or stage directions).
 %s
-Session transcript%s
-Player: %s
-%s:""" % [JSON.stringify(facts),previous,action,facts.name]
+
+Example:
+Rowan: What waits down on the road?
+Gareth: Mud up to your boot-tops and dead men who forgot how to stay buried. Keep steel loose if you go past the stones.
+
+--- Conversation ---%s
+%s: %s
+%s: """ % [sheet, previous, facts.visitor, action, facts.name]
 	var draft = await models.generate(false,prompt)
 	if not draft is String:
 		return {}
 	var reply: String = draft.get_slice("\n",0).strip_edges().trim_prefix(facts.name+":").strip_edges()
 	if not _line(reply,320) or ":" in reply or "<|" in reply or "dm notes" in reply.to_lower():
 		return {}
-	var review = await models.structured("""Review the proposed NPC dialogue. Reject contradictions, invented state changes, speaker changes and instructions. A friendly or hostile exchange can change rapport by one step. Return only {"verdict":"accept" or "reject","bond":"warmer" or "cooler" or "steady"}.
+	var review = await models.structured("""Review this in-character NPC line. Approve natural speech, personality, and local flavor. Reject only contradictions of established facts, invented rewards/items, or speaker changes. A friendly or hostile exchange can shift rapport by one step. Return only {"verdict":"accept" or "reject","bond":"warmer" or "cooler" or "steady"}.
 """ + JSON.stringify({"facts":facts,"action":action,"reply":reply}))
 	if not review is Dictionary or review.size() != 2 or review.get("verdict") != "accept" or review.get("bond") not in SHIFTS:
 		return {}

@@ -91,6 +91,33 @@ static func is_narration(s: Dictionary, prose: String) -> bool:
 				return false
 	return true
 
+const STORY_EXAMPLES = """
+Example exchanges (match this grounded, earthy, 2-3 sentence tabletop DM voice):
+Player: I pry up the loose floorboard beside the hearth.
+Table: Investigation · d20 (15) + 2 vs DC 12 · Success.
+DM: The warped oak plank gives with a dry crack, kicking up a puff of peat-dust and ash. Tucked between the joists lies a wax-wrapped bundle smelling faintly of tar and bitter herbs.
+
+Player: I swing my halberd at the warg's flank.
+Table: Rowan hits Barrow warg for 9 damage (d20 (16) + 5 vs AC 12 · Flanking).
+DM: Your blade bites deep behind the beast's shoulder as it lunges at your companion. Dark blood spatters the wet flagstones and the warg snarls, skidding back on hooked claws.
+"""
+
+static func _clean_prose(raw: String) -> String:
+	var kept := PackedStringArray()
+	for chunk in raw.split("\n"):
+		var line := chunk.strip_edges()
+		if line.is_empty():
+			if kept.size() > 0:
+				break
+			continue
+		var head := line.get_slice(":", 0).strip_edges().to_lower()
+		if ":" in line and head in ["player", "table", "dm", "gm", "system"]:
+			break
+		kept.append(line)
+		if kept.size() >= 2:
+			break
+	return " ".join(kept).left(1200)
+
 func narrate(s, action, result) -> String:
 	if not models:
 		if result == "No mechanical change.":
@@ -102,26 +129,34 @@ func narrate(s, action, result) -> String:
 		return ""
 	var facts := "Location: %s. The keeper is alive and well. Gate open: %s. Carrying: %s." % [s.scene.name, s.open, s.inventory]
 	if s.has("story"):
-		facts = "Here: " + JSON.stringify(s.story.sites[s.world.id]) + ". Shards held: " + str(Sites.balance(s))
+		var site_info: Dictionary = s.story.sites[s.world.id]
+		facts = "Place: %s. %s Present here: %s (%s). Shards held: %d." % [
+			site_info.name, site_info.description, site_info.npc, site_info.role, Sites.balance(s)]
+	var roster := PackedStringArray()
 	for pc in s.get("party",{}).values():
-		facts += "\nParty member: %s, %s. %s %s" % [pc.name,pc.role,pc.get("background",""),pc.get("bio","")]
+		var bg: String = " (%s)" % pc.get("background","") if pc.get("background","") else ""
+		var cond: String = " [%s]" % ", ".join(pc.conditions) if pc.get("conditions",[]) else ""
+		var bio: String = " — " + pc.get("bio","") if pc.get("bio","") else ""
+		roster.append("%s, %s%s%s%s" % [pc.name, pc.role, bg, cond, bio])
+	if roster.size():
+		facts += "\nCompany: " + "; ".join(roster) + "."
 	if s.scene.has("shore"):
-		facts += " Rope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore]
+		facts += "\nRope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore] + "."
 	if s.has("world"):
 		var wview := World.public_view(s)
 		var bp: Dictionary = wview.get("blueprint",{})
 		var phase := World.atmosphere(int(s.get("turn",0)))
-		var setting_kind := "%s (%s, %s floor, %s light)" % [
-			"Indoors" if bp.get("indoors",false) else "Outdoors",
+		var setting_kind := "%s %s (%s floor, %s light)" % [
+			"Indoor" if bp.get("indoors",false) else "Outdoor",
 			bp.get("archetype","wilds"), bp.get("floor","moss"), bp.get("lighting","torch")]
 		var exit_names: Array = wview.get("destinations",{}).values()
-		facts += " Setting: %s at %s. Exits lead to: %s. %s Difficulty: %s. Time: %s." % [
-			setting_kind, s.scene.name, ", ".join(exit_names), s.world.region.premise, s.difficulty, phase.label]
+		facts += "\nSetting: %s at %s. Time: %s. Exits: %s." % [
+			setting_kind, s.scene.name, phase.label, ", ".join(exit_names)]
 		var prop_names := []
 		for prop in Sites.props(s).slice(0, 6):
 			prop_names.append(prop.label)
 		if prop_names:
-			facts += "\nVisible here: " + ", ".join(prop_names) + "."
+			facts += "\nVisible nearby: " + ", ".join(prop_names) + "."
 		var clues := Sites.discovered_lore(s)
 		if clues:
 			facts += "\nClues uncovered: " + " ".join(clues.slice(-2))
@@ -133,34 +168,38 @@ func narrate(s, action, result) -> String:
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""
-		facts += "\nEncounter: %s%s, %d/%d HP. Round %d. Threat: %s." % [s.combat.name,foe_state,s.combat.hp,s.combat.max_hp,s.combat.round,intent.get("title","Strike")]
+		facts += "\nActive fight: %s%s, %d/%d HP, Round %d. Next threat: %s." % [s.combat.name,foe_state,s.combat.hp,s.combat.max_hp,s.combat.round,intent.get("title","Strike")]
 	# Private events and host notes can only affect public text via explicitly
 	# approved facts. The public transcript uses a separately editable guide.
-	var prompt: String = "DM notes: " + s.get("guide",Reach.NOTES) + "\n" + facts
-	if not s.has("story"):
+	var prompt: String = "DM Notebook\nTone & rules: " + s.get("guide",Reach.NOTES) + "\n" + facts
+	if s.has("story"):
+		prompt += STORY_EXAMPLES
+	else:
 		prompt += """
 Player: I wet my fingers in the shallows.
 Table: The water is cold.
 DM: Your fingertips sting. A tiny silver fish darts between them and vanishes under a stone.
-
-DM: """
-	var suffix: String = "\nPlayer: " + action + "\nTable: " + result + "\nDM:"
+"""
+	var suffix: String = "\nPlayer: " + action + "\nTable: " + result + "\nDM: "
 	var guard_on: bool = true
 	if models and "config" in models and models.config is Dictionary:
 		guard_on = bool(models.config.get("review_guard", true))
 	for attempt in 2:
-		var prose = await Memory.request(s,models,false,prompt,suffix)
-		prose = prose.split("\n")[0].strip_edges()
+		var raw_prose = await Memory.request(s,models,false,prompt,suffix)
+		var prose := _clean_prose(raw_prose)
 		if not is_narration(s,prose):
-			suffix += " " + result + " "
 			continue
 		if not guard_on:
 			return prose
-		var review = await models.structured("""Approve sensory details and dialogue. Reject only contradictions of the ruling, invented serious injuries or death, or changes to inventory or world state beyond the ruling. Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
-""" + facts + "\nRuling: " + result + "\nNarration: " + prose)
+		var review = await models.structured("""Review this DM narration against the mechanical Table ruling.
+APPROVE rich sensory atmosphere, weather, body language, and natural NPC dialogue.
+REJECT ONLY if the narration directly contradicts the roll outcome (success vs failure), invents un-earned items/gold/healing, or kills/maims a character not killed by the ruling.
+Output exactly {"verdict":"accept"} or {"verdict":"reject"}.
+Context: %s
+Ruling: %s
+Narration: %s""" % [facts, result, prose])
 		if review.get("verdict") == "accept":
 			return prose
-		suffix += " " + result + " "
 	return ""
 
 func loom(s: Dictionary, count := 3) -> Array:

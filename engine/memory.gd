@@ -38,7 +38,8 @@ static func request(s: Dictionary, models, chat: bool, prefix: String, suffix: S
 		var history := entries(s)
 		if history.is_empty() and s.get("summary_turn",0) < s.get("pages",[]).size() * Store.PAGE_SIZE + s.journal.size():
 			break
-		var prompt: String = prefix + "\nEarlier: " + s.get("summary","") + "\nSession transcript\n" + "\n".join(history) + suffix
+		var recap: String = "\nEarlier in this campaign: " + str(s.summary) if not str(s.get("summary","")).is_empty() else ""
+		var prompt: String = prefix + recap + "\n\n--- Session Transcript ---\n" + "\n".join(history) + suffix
 		var result
 		if chat:
 			result = await models.structured(prompt)

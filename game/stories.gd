@@ -161,7 +161,7 @@ static func draft(title: String, premise: String, models) -> String:
 	premise = premise.strip_edges()
 	if not models or (title and not _text(title,64)) or (premise and not _text(premise,1200,true)):
 		return ""
-	var notes := "DM notes: Session zero of an original D&D 5e tabletop campaign. First-level adventurers. A short opening paragraph with a concrete place, someone who wants something and room for the players to choose."
+	var notes := "DM Notebook (gritty classic D&D 5e fantasy — iron, mud, candlelight, concrete stakes). Session one for first-level adventurers: write one tight opening paragraph with a tangible tavern or gathering place, a patron who needs something urgent, and room for the players to choose."
 	if title:
 		notes += "\nWorking title: " + title
 	var question := "Where does our adventure begin, and what do we notice first?"

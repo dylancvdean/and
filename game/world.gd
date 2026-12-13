@@ -210,15 +210,18 @@ static func _absence(s: Dictionary, id: String, models) -> String:
 		var motives := "The pilots of %s want to keep the ferry running. %s wants exclusive access." % [w.region.guild,w.region.rival]
 		if s.has("story"):
 			motives = s.story.sites[id].npc + " says: " + s.story.sites[id].goal
-		var draft = await models.generate(false, """Private DM notes: %s
+		var recent_text := "\n".join(s.journal.slice(-3)).right(900)
+		var draft = await models.generate(false, """Private DM notes (gritty classic fantasy — concrete physical changes, weather, tracks, faction moves; 2-3 sentences):
 %s
+Region: %s
+Local motives: %s
+Previous offscreen event: %s
+Recent public events:
 %s
-Previous private event: %s
-Recent public events: %s
-Location: %s. Gate open: %s. Threat cleared: %s. Survey clue found: %s.
-Table: The players have been away for %d turns. What happened here out of sight?
-DM:""" % [s.notes,w.region.premise,motives,place.private_event,
-			JSON.stringify(s.journal.slice(-3)).right(1200),_name(w,id),place.away.open,
+Location: %s. Gate open: %s. Threat cleared: %s. Explored: %s.
+Table: The company has been away for %d turns. What happened here out of sight?
+DM: """ % [s.notes,w.region.premise,motives,place.private_event,
+			recent_text,_name(w,id),place.away.open,
 			place.away.cleared,place.explored,elapsed])
 		if Reach.text_ok(draft,1200):
 			var data = await models.structured("""Select one outward effect that fits the private event. Return {"sign":"shelter"} for aid, {"sign":"lanterns"} for navigation or {"sign":"silence"} for danger. Do not include any prose.
