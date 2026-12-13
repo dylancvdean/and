@@ -554,11 +554,12 @@ func loom(s: Dictionary, count := 3) -> Array:
 	if not s.get("journal") is Array or s.journal.is_empty():
 		return []
 	var entry: String = s.journal.back()
-	var dm_idx := entry.rfind("\nDM: ")
-	var prefix := entry.left(dm_idx) if dm_idx >= 0 else entry
-	var table_idx := prefix.find("\nTable: ")
-	var action := prefix.left(table_idx).strip_edges() if table_idx >= 0 else prefix.strip_edges()
-	var ruling := prefix.substr(table_idx + 8).strip_edges() if table_idx >= 0 else "The moment hangs in the air."
+	var action := entry.get_slice("\n",0) if not entry.begins_with("Table: ") else ""
+	var rulings := PackedStringArray()
+	for line in entry.split("\n",false):
+		if line.begins_with("Table: "):
+			rulings.append(line.trim_prefix("Table: "))
+	var ruling := " ".join(rulings) if rulings else "No recorded mechanical change."
 	if not models:
 		var place: String = s.get("scene", {}).get("name", "the hall")
 		var tones := [
@@ -568,7 +569,8 @@ func loom(s: Dictionary, count := 3) -> Array:
 			"Dust drifts down through the gloom of %s while the aftermath of the turn echoes off the walls." % place,
 			"The air in %s cools noticeably, carrying a faint tang of iron and rain from beyond the threshold." % place
 		]
-		return tones.slice(0, n)
+		var offline := tones.slice(0, n)
+		return Array(offline).filter(func(prose): return narration_defect(s,prose,action).is_empty())
 	var prior := s.duplicate(true)
 	prior.journal.pop_back()
 	var branches := []

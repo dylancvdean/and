@@ -25,6 +25,8 @@ const PRESETS = {"story":-3, "standard":0, "perilous":3}
 var director
 var game := Reach.new(Rules)
 var rng := RandomNumberGenerator.new()
+var _loom_revision := ""
+var _loom_candidates := {}
 
 func _init(provider):
 	director = Director.new(provider)
@@ -1149,10 +1151,20 @@ func revise(original: Dictionary, request: String) -> Dictionary:
 	s.journal[-1] = revised
 	return {"state":s,"path":[]}
 
-static func apply_loom(original: Dictionary, replacement: String) -> Dictionary:
-	replacement = replacement.strip_edges().replace("\n", " ").replace("\r", " ")
-	if not Reach.text_ok(replacement, 1200) or original.get("journal", []).is_empty():
+func weave_loom(s: Dictionary, count: int) -> Array:
+	_loom_candidates.clear()
+	_loom_revision = JSON.stringify(s).sha256_text()
+	var branches := []
+	for prose in await director.loom(s,count):
+		var id := Crypto.new().generate_random_bytes(16).hex_encode()
+		_loom_candidates[id] = prose
+		branches.append({"id":id,"prose":prose})
+	return branches
+
+func apply_loom(original: Dictionary, id: String) -> Dictionary:
+	if id not in _loom_candidates or _loom_revision != JSON.stringify(original).sha256_text():
 		return {}
+	var replacement: String = _loom_candidates[id]
 	var entry: String = original.journal.back()
 	var index := entry.rfind("\nDM: ")
 	if index == -1:
@@ -1169,4 +1181,5 @@ static func apply_loom(original: Dictionary, replacement: String) -> Dictionary:
 		return {}
 	var s := original.duplicate(true)
 	s.journal[-1] = revised
+	_loom_candidates.clear()
 	return {"state": s, "path": []}

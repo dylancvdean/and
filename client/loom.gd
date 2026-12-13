@@ -119,23 +119,13 @@ func rebuild():
 
 func _build_loom():
 	var live: bool = snapshot.get("live_models", false)
-	_note("Roll parallel continuations from the Base Model for the latest turn, pick a branch, or edit the prose and DM Notes directly." if live else "Scripted preview mode: roll stylistic branches, hand-edit the latest DM narration, or tune Model Config for your next live session.", SEA, 14)
+	_note("Roll grounded continuations for the latest turn and pick a branch, or edit the DM Notes." if live else "Scripted preview mode: roll stylistic branches or tune Model Config for your next live session.", SEA, 14)
 	var latest: String = snapshot.journal.back() if snapshot.get("journal", []) else ""
 	var latest_box := PanelContainer.new()
 	latest_box.add_theme_stylebox_override("panel", Dashboard.style(Color("120e0b"), 10, Color("5c462c")))
 	body.add_child(latest_box)
 	var latest_lbl := _note("LATEST ENTRY\n" + latest, WHITE, 14, latest_box)
 	latest_lbl.add_theme_font_override("font", Dashboard.serif_font())
-	var edit_box := TextEdit.new()
-	edit_box.custom_minimum_size = Vector2(0, 74)
-	edit_box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	edit_box.placeholder_text = "Write or refine the DM narration for this turn…"
-	edit_box.add_theme_stylebox_override("normal", Dashboard.style(Color("120e0b"), 8, Color("6e5435")))
-	edit_box.add_theme_color_override("font_color", WHITE)
-	edit_box.add_theme_font_size_override("font_size", 15)
-	var dm_pos := latest.rfind("\nDM: ")
-	if dm_pos >= 0:
-		edit_box.text = latest.substr(dm_pos + 5)
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 10)
 	body.add_child(controls)
@@ -143,38 +133,26 @@ func _build_loom():
 		status_label.text = "Weaving branches from the Base Model…"
 		requested.emit("/loom")
 	, true)
-	_btn(controls, "Commit Custom Narration", func():
-		var prose := edit_box.text.strip_edges().replace("\n", " ")
-		if prose:
-			requested.emit("/loom_pick " + prose)
-			hide()
-	)
 	status_label = _note("" if branches else "Click 'Weave Branches' to generate parallel DM continuations.", GOLD, 13)
 	if branches:
 		_note("ROLLED BRANCHES", GOLD, 13)
 		for i in branches.size():
-			var text: String = branches[i]
+			var branch: Dictionary = branches[i]
 			var card := PanelContainer.new()
 			card.add_theme_stylebox_override("panel", Dashboard.style(Color("1f1813"), 10, Color("7d5f39")))
 			body.add_child(card)
 			var vbox := VBoxContainer.new()
 			vbox.add_theme_constant_override("separation", 6)
 			card.add_child(vbox)
-			var prose_lbl := _note("Branch %d  ·  %s" % [i + 1, text], WHITE, 15, vbox)
+			var prose_lbl := _note("Branch %d  ·  %s" % [i + 1, branch.prose], WHITE, 15, vbox)
 			prose_lbl.add_theme_font_override("font", Dashboard.serif_font())
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)
 			vbox.add_child(row)
 			_btn(row, "Choose Branch", func():
-				requested.emit("/loom_pick " + text)
+				requested.emit("/loom_pick " + branch.id)
 				hide()
 			, true)
-			_btn(row, "Load into Editor", func():
-				edit_box.text = text
-				edit_box.grab_focus()
-			)
-	_note("INLINE NARRATION EDITOR", GOLD, 13)
-	body.add_child(edit_box)
 	body.add_child(HSeparator.new())
 	_note("LIVE DM NOTES / TONE GUIDE  (Prepended to Base Model completions)", GOLD, 13)
 	var guide_box := TextEdit.new()

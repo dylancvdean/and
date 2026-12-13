@@ -45,6 +45,12 @@ func run():
 	assert(await game.initialize(s,false,"standard"))
 	var discovery := s.duplicate(true)
 	var discoverer := Model.new()
+	var loom := Campaign.new(discoverer)
+	discoverer.draft = "You open the gate and receive a pearl."
+	var loom_state := s.duplicate(true)
+	assert(Campaign.push_entry(loom_state,"Table: No mechanical change."))
+	assert((await loom.weave_loom(loom_state,2)).is_empty() and not discoverer.reviewed.is_empty())
+	assert(not loom.apply_loom(loom_state,discoverer.draft))
 	for model in [null,discoverer]:
 		assert(not await Campaign.World.discover_mentioned_place(discovery,"There is no Old Apothecary nearby.","An apothecary?",model))
 		assert(not await Campaign.World.discover_mentioned_place(discovery,"If there were an Old Apothecary, it would help.","An apothecary?",model))
