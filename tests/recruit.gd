@@ -118,6 +118,34 @@ func invite_flow(game, s: Dictionary) -> Dictionary:
 	var reloaded = Store.normalized(JSON.parse_string(JSON.stringify(s)))
 	assert(Campaign.valid(reloaded))
 	assert(reloaded.party[key].person_id == id and reloaded.residents[id] == s.residents[id] and Residents.local_id(reloaded) == successor)
+	var legacy := s.duplicate(true)
+	legacy.erase("posts")
+	legacy.bonds = {}
+	legacy.party[key].erase("person_id")
+	legacy.residents[id] = legacy.residents[successor]
+	legacy.residents.erase(successor)
+	for person in legacy.residents.values():
+		person.erase("post")
+	if legacy.has("story"):
+		legacy.story.sites[legacy.world.id].npc = legacy.residents[id].name
+	legacy.chronicle.version = 1
+	for fact in legacy.chronicle.facts:
+		if fact.target == successor:
+			fact.target = id
+		fact.residents = fact.residents.map(func(person): return id if person == successor else person)
+	for retained in [["recruited","succession"], ["succession"], ["recruited"], []]:
+		var fixture := legacy.duplicate(true)
+		fixture.chronicle.facts = fixture.chronicle.facts.filter(func(f): return f.kind in retained)
+		var data := JSON.stringify(fixture)
+		var migrated: Dictionary = Store.normalized(JSON.parse_string(data))
+		var same: Dictionary = Store.normalized(JSON.parse_string(data))
+		assert(Campaign.upgrade(migrated) and Campaign.valid(migrated),str(retained))
+		assert(Campaign.upgrade(same) and migrated == same and Campaign.upgrade(migrated) and migrated == same)
+		if retained:
+			var former: String = migrated.party[key].person_id
+			assert(former != id and migrated.residents[former].name == name and migrated.residents[former].post == id)
+		else:
+			assert(not migrated.party[key].has("person_id"))
 	return s
 
 func run():

@@ -466,6 +466,11 @@ func run():
 	assert(deaths[0].residents == [former_id])
 	assert(migrated.chronicle.facts.any(func(event): return event.kind == "succession" and event.target == "keeper" and event.cause == deaths[0].id))
 	assert(Factions.of_resident(migrated,former_id) == "folk" and Factions.of_resident(migrated,"keeper").is_empty())
+	for shared_name in [keeper,heir]:
+		var namesake := post_save.duplicate(true)
+		namesake.party.host.name = shared_name
+		assert(Campaign.upgrade(namesake) and Campaign.valid(namesake))
+		assert(not namesake.party.host.has("person_id") and keeper in Chronicle.dead_names(namesake))
 	s = await travel(game, s, "quay")
 	assert("Word has reached" in s.journal.back() and keeper in s.journal.back())
 	# Same-faction residents elsewhere remember: the pilot is cold toward the company.

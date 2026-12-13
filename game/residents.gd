@@ -119,17 +119,18 @@ static func valid(s: Dictionary) -> bool:
 			if pc.name != s.residents[id].get("name"):
 				return false
 			recruited[id] = true
-		else:
-			names.append(pc.name.to_lower())
 	for id in s.residents.keys():
 		var person = s.residents.get(id)
 		if not _line(id,64) or not person is Dictionary or not person.has_all(["post","name","role","goal","appearance","voice","contacts","bonds"]) or person.size() != 8:
 			return false
-		if not _line(person.get("name"),48) or ":" in person.name or person.name.to_lower() in names:
+		if not _line(person.get("name"),48) or ":" in person.name:
 			return false
-		names.append(person.name.to_lower())
 		if not person.post is String or person.post not in s.posts or not _line(person.role,48) or not _line(person.goal,160) or person.goal.begins_with("Table:"):
 			return false
+		if People.on_duty(s,id):
+			if person.name.to_lower() in names:
+				return false
+			names.append(person.name.to_lower())
 		if id != person.post:
 			var suffix: String = id.trim_prefix(person.post + ":")
 			if suffix == id or not suffix.is_valid_int() or int(suffix) < 2 or str(int(suffix)) != suffix:

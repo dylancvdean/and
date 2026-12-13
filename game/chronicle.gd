@@ -66,6 +66,12 @@ static func _former_person(s: Dictionary, names: Dictionary, post: String, name:
 		names[post][name] = People.add(s,post,prior)
 	return names[post][name]
 
+static func _link_legacy_recruit(s: Dictionary, member: Dictionary, person: String) -> void:
+	member.person_id = person
+	s.residents[person].appearance = member.appearance
+	if member.voice in People.VOICES:
+		s.residents[person].voice = member.voice
+
 static func migrate_people(s: Dictionary) -> bool:
 	if not s.has("chronicle"):
 		return true
@@ -102,15 +108,20 @@ static func migrate_people(s: Dictionary) -> bool:
 				var member: Dictionary = s.party.get(actor,{})
 				if not member.is_empty() and fact.text.begins_with(member.name + " leaves the post of "):
 					var person := _former_person(s,names,post,member.name)
-					member.person_id = person
-					s.residents[person].appearance = member.appearance
-					s.residents[person].voice = member.voice
+					if person not in fates and person != s.posts[post]:
+						_link_legacy_recruit(s,member,person)
 		elif fact.kind == "succession":
 			var separator: int = fact.text.find(" has taken up ")
 			var end: int = fact.text.rfind("'s post as ")
 			if separator >= 0 and end > separator + 14:
 				_former_person(s,names,post,fact.text.left(separator))
-				_former_person(s,names,post,fact.text.substr(separator + 14,end - separator - 14))
+				var former_name: String = fact.text.substr(separator + 14,end - separator - 14)
+				var former := _former_person(s,names,post,former_name)
+				if former not in fates and former != s.posts[post]:
+					var bio_prefix := "Once %s at %s. " % [s.residents[former].role.to_lower(),site_name(s,People.site_of(post))]
+					for member in s.party.values():
+						if member.name == former_name and not member.has("person_id") and str(member.get("bio","")).begins_with(bio_prefix):
+							_link_legacy_recruit(s,member,former)
 	var occupants: Dictionary = s.posts.duplicate()
 	for i in range(c.facts.size()-1,-1,-1):
 		var fact: Dictionary = c.facts[i]
@@ -625,18 +636,26 @@ static func check(s: Dictionary, actor: String, action: String, proposal) -> Dic
 		return {"error":"invalid"}
 	if not proposal is Dictionary or proposal.size() != 2 or proposal.get("kind") not in PROPOSALS or not proposal.get("target") is String:
 		return {"error":"invalid"}
-	var target := ""
 	var wanted: String = proposal.target.strip_edges().to_lower()
-	for id in s.residents:
-		if str(s.residents[id].name).to_lower() == wanted or id == wanted:
-			target = id
-	if target.is_empty() and dead_names(s).any(func(n): return str(n).to_lower() == wanted):
-		return {"error":"dead"}
+	var here := present(s)
+	var target := wanted if wanted in s.residents else ""
 	if target.is_empty():
+		for id in here:
+			if str(s.residents[id].name).to_lower() == wanted:
+				target = id
+				break
+	if target.is_empty():
+		for id in s.residents:
+			if str(s.residents[id].name).to_lower() == wanted:
+				if alive(s,id):
+					return {"error":"absent"}
+				target = id
+		if target:
+			return {"error":"dead"}
 		return {"error":"unknown"}
 	if not alive(s, target):
 		return {"error":"dead"}
-	if target not in present(s):
+	if target not in here:
 		return {"error":"absent"}
 	var meant := intent(action)
 	var allowed := {"killed":["killed"], "harmed":["killed","harmed"], "aided":["aided"]}
