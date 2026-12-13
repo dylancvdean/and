@@ -26,6 +26,7 @@ const FIELDS = ["id","turn","kind","actors","target","site","faction","item","ca
 const LETHAL = ["kill","slay","slew","murder","execut","behead","assassinat","strangl","slaughter"]
 const HARM = ["attack","strike","punch","hit","stab","beat","rob","threaten","shove","assault","burn","kick","wound","mug"]
 const HELP = ["heal","help","aid","rescue","bandag","protect","tend","defend","save","assist"]
+const QUESTIONS = ["how","what","why","who","whom","where","when","which","should","could","would","can","do","does","did","is","are","will"]
 const PRONOUNS = ["him","her","them","the keeper","the owner"]
 static var _pending := PackedStringArray()
 
@@ -215,6 +216,8 @@ static func _has_stem(words: PackedStringArray, stems: Array) -> bool:
 
 static func intent(action: String) -> String:
 	var words := _words(action)
+	if action.strip_edges().ends_with("?") or (words and words[0] in QUESTIONS):
+		return ""
 	if _has_stem(words, LETHAL):
 		return "killed"
 	if _has_stem(words, HARM):
