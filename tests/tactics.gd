@@ -40,6 +40,7 @@ func _initialize():
 	assert(_ledge_cover_and_reactions())
 	assert(_push_respects_room_edges())
 	assert(_split_party_tactics())
+	assert(_split_party_healing_plan())
 	assert(_stabilization_and_approval())
 	assert(_healer_rescues_stabilized_ally())
 	assert(await _combat_approval_witnesses())
@@ -207,6 +208,32 @@ func _split_party_tactics() -> bool:
 	var formation := Party.follow(s,"p1",[42,43,44],rng)
 	assert(formation.left.is_empty() and formation.motions.size() == 1 and formation.motions[0].id == "p2")
 	assert(formation.motions[0].path.slice(0,2) != [35,42] and s.party.p3 == remote)
+	return true
+
+func _split_party_healing_plan() -> bool:
+	var s := _state(["Guardian","Healer","Guardian"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 987
+	s.scene.rocks = []
+	s.world.places = {"quay":{"away":{"scene":s.scene.duplicate(true)}}}
+	s.party.p1.site = "court"
+	s.party.p2.site = "court"
+	s.party.p3.site = "quay"
+	assert(Party.grant_xp(s.party.p2,900))
+	assert(Party.prepare_spell(s.party.p2,"restoration"))
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 56
+	s.party.p2.at = 57
+	s.combat.at = 58
+	s.combat.order = ["p2","p1",Party.FOE]
+	s.combat.index = 0
+	s.party.p1.hp = s.party.p1.max_hp - 1
+	s.party.p3.hp = 1
+	assert("restoration" in Party.actions(s,"p2") and "p3" not in s.combat.order)
+	var plan := Party.plan_ai_turn(s,"p2")
+	assert(plan.op != "restoration", "Only the ally at the quay is bloodied, but the Healer plans %s." % plan.op)
+	s.party.p1.hp = 1
+	assert(Party.plan_ai_turn(s,"p2").op == "restoration")
 	return true
 
 func _stabilization_and_approval() -> bool:
