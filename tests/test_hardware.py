@@ -11,8 +11,20 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from inference.hardware import GIB, GPU, Host, MODELS, RUNTIMES, TIERS, catalog
-from inference.launcher import Controller, launch_runtime
+from inference.launcher import Controller, launch_options, launch_runtime
 from inference.provision import fetch, runtime
+
+
+class LauncherTest(unittest.TestCase):
+    def test_preserves_game_options_with_or_without_separator(self):
+        game = ["--creative", '--story={"title":"A place"}', "--notes=private notes", "--strict",
+                "--profile=north", "--live"]
+        for separator in ([], ["--"]):
+            _, args, forwarded = launch_options(["--tier", "cpu", *separator, *game])
+            self.assertEqual(args.tier, "cpu")
+            self.assertEqual(forwarded, game)
+        _, _, forwarded = launch_options(["--host", "--", "--port=7135", "--backend=vulkan"])
+        self.assertEqual(forwarded, ["--host", "--port=7135", "--backend=vulkan"])
 
 
 class HardwareTest(unittest.TestCase):

@@ -222,8 +222,8 @@ def default_cache(host):
     return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "and"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def launch_options(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--tier", default=os.environ.get("AND_TIER"))
     parser.add_argument("--backend", choices=("cuda", "vulkan", "rocm", "cpu"), default=os.environ.get("AND_BACKEND"))
     parser.add_argument("--llama-server", default=os.environ.get("LLAMA_SERVER"))
@@ -231,13 +231,13 @@ def main():
     parser.add_argument("--cache", type=Path, default=os.environ.get("AND_MODEL_CACHE"))
     parser.add_argument("--allow-oversize", action="store_true")
     parser.add_argument("--list-tiers", action="store_true")
-    parser.add_argument("game", nargs=argparse.REMAINDER)
-    args, legacy = parser.parse_known_args()
-    if legacy and not all(item.split("=")[0] in {
-        "--host", "--server", "--smoke", "--slot", "--pack", "--guide", "--menu",
-        "--branch-from", "--port", "--new", "--hero", "--role", "--difficulty",
-    } for item in legacy):
-        parser.error("Unknown arguments; put game options after --")
+    boundary = argv.index("--") if "--" in argv else len(argv)
+    args, legacy = parser.parse_known_args(argv[:boundary])
+    return parser, args, legacy + argv[boundary + 1:]
+
+
+def main():
+    parser, args, game = launch_options(sys.argv[1:])
     host = detect()
     if args.list_tiers:
         print(json.dumps(catalog(host, args.backend), indent=2))
@@ -249,7 +249,6 @@ def main():
         godot = "/Applications/Godot.app/Contents/MacOS/Godot"
     if not godot:
         parser.error("Specify the Godot executable with --godot PATH or GODOT")
-    game = legacy + (args.game[1:] if args.game[:1] == ["--"] else args.game)
     desktop = not game or game == ["--menu"]
     env = os.environ.copy()
     url = f"http://127.0.0.1:{controller.port}/v1"
