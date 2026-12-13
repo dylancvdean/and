@@ -201,21 +201,13 @@ static func on_fact(s: Dictionary, fact: Dictionary, ctx: Dictionary) -> String:
 	var q := ensure(s)
 	if q.is_empty():
 		return ""
-	var room: bool = q.leads.size() < 16
-	if not room and fact.kind in ["killed","agenda"]:
-		for i in q.leads.size():
-			var old: Dictionary = q.leads[i]
-			if old.status == "done" and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_")):
-				q.leads.remove_at(i)
-				room = true
-				break
 	match fact.kind:
 		"killed":
 			var blood := "blood_" + str(fact.faction)
 			if fact.faction and _lead_status(q, blood) != "active":
 				var lead := _lead(q, blood)
 				if lead.is_empty():
-					if not room:
+					if not _make_room(q):
 						return ""
 					lead = {"id":blood, "trigger":"amends"}
 					q.leads.append(lead)
@@ -227,7 +219,7 @@ static func on_fact(s: Dictionary, fact: Dictionary, ctx: Dictionary) -> String:
 				_set_lead(q, "blood_" + str(fact.faction), "done")
 				return "[Quest Updated: Blood-price paid.]"
 		"agenda":
-			if room and fact.faction == "threat" and _lead_status(q, "threat_" + str(fact.site)) == "":
+			if fact.faction == "threat" and _lead_status(q, "threat_" + str(fact.site)) == "" and _make_room(q):
 				q.leads.append({"id":"threat_" + str(fact.site), "title":"Break the threat at %s" % ctx.site_name,
 					"status":"active", "site":fact.site, "trigger":"victory",
 					"note":"Travelers say %s gather at %s while it stands unguarded." % [ctx.faction_name, ctx.site_name]})
@@ -237,6 +229,17 @@ static func on_fact(s: Dictionary, fact: Dictionary, ctx: Dictionary) -> String:
 				q.gold = int(q.gold) + 10
 				return "[Quest Updated: The threat at %s is broken (+10 gold crowns).]" % ctx.site_name
 	return ""
+
+# Ledger leads may retire the oldest finished ledger lead when the log is full.
+static func _make_room(q: Dictionary) -> bool:
+	if q.leads.size() < 16:
+		return true
+	for i in q.leads.size():
+		var old: Dictionary = q.leads[i]
+		if old.status == "done" and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_")):
+			q.leads.remove_at(i)
+			return true
+	return false
 
 static func blood_owed(s: Dictionary, site: String) -> Array:
 	var q := ensure(s)
