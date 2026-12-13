@@ -11,6 +11,10 @@ func _initialize():
 
 func run():
 	var game := Campaign.new(null)
+	advance_fall()
+	await ai_fall(game)
+	await legacy_roles(game)
+	foe_routes_to_melee()
 	var s := Reach.new_state(Reach.layout(Reach.SAMPLE),Reach.OPENING)
 	assert(await game.initialize(s,true,"standard"))
 	s.version = 2
@@ -79,3 +83,81 @@ func run():
 	assert(Grid.distances(raised,56).size() == flat_count)
 	print("PASS weighted terrain, targeted jumps, falls, LOS, migration and authored elevations")
 	quit()
+
+func encounter(cells: Array, heights: Dictionary, edges: Array) -> Dictionary:
+	var scene := {"name":"Cliff","keeper":19,"gate":4,"relic":36,"rocks":[],
+		"elevation":[],"edges":edges}
+	scene.elevation.resize(Grid.CORE)
+	scene.elevation.fill(0)
+	for tile in Grid.CORE:
+		if tile not in cells:
+			scene.rocks.append(tile)
+	for tile in heights:
+		scene.elevation[tile] = heights[tile]
+	return {"scene":scene,"at":56,"cleared":false,"difficulty":"standard",
+		"party":{"host":Party.create("First","Guardian",false),
+			"p2":Party.create("Second","Guardian",true),
+			"p3":Party.create("Third","Guardian",true)},
+		"turn":0,"journal":[],"world":{"id":"court"},
+		"combat":{"id":Party.FOE,"name":"Foe","hp":18,"max_hp":18,"at":59,
+			"round":1,"order":["host","p2","p3",Party.FOE],"index":0,
+			"remaining":6,"guards":[],"other":{},"death_saves":{},"foe_effects":{}}}
+
+func advance_fall() -> bool:
+	var s := encounter([49,50,56,57,58,59],{56:10},[])
+	s.party.host.hp = 1
+	s.party.p2.at = 49
+	s.party.p3.at = 50
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
+	var result := Party.resolve(s,"host","advance",rng)
+	assert(s.party.host.hp == 0 and s.party.host.at == 57)
+	assert(Party.current(s) == "p2" and "falls (1d6" in result)
+	return true
+
+func ai_fall(game) -> bool:
+	var s := encounter([48,56,57,58,59],{56:10},[])
+	s.party.host.at = 58
+	s.party.host.hp = 0
+	s.party.p2.at = 56
+	s.party.p2.hp = 1
+	s.party.p3.at = 48
+	s.combat.index = 1
+	assert(Party.plan_ai_turn(s,"p2").move == 57)
+	game.rng.seed = 91
+	assert(await game.ai_turn(s,"p2"))
+	assert(s.party.p2.hp == 0 and s.party.p2.at == 57 and Party.current(s) == "p3")
+	assert(s.turn == 1 and "falls (1d6" in s.journal.back())
+	return true
+
+func legacy_roles(game) -> bool:
+	var s := Campaign.authored("res://content/harbor.xml")
+	assert(await game.initialize(s,true,"standard"))
+	for role in ["elevation","edges"]:
+		var legacy: Dictionary = s.pack.entities.beacon.duplicate(true)
+		legacy.role = role
+		legacy.at = 17 if role == "elevation" else 16
+		s.pack.entities["legacy_" + role] = legacy
+		s.pack.scene[role] = legacy.at
+	s.version = 2
+	assert(Campaign.upgrade(s) and Campaign.valid(s))
+	assert("inspect" in Content.actions(s.pack,17) and "inspect" in Content.actions(s.pack,16))
+	assert(not s.scene.has("elevation") and not s.scene.has("edges"))
+	return true
+
+func foe_routes_to_melee() -> bool:
+	var s := encounter([40,41,42,43,51,56,57,58,48],{51:5,58:10},
+		[[57,58,"climb"],[42,51,"stairs"]])
+	s.party = {"host":s.party.host}
+	s.party.host.at = 58
+	s.combat.at = 56
+	assert(Grid.path(s.scene,56,58) == [56,57,58])
+	assert(not Grid.melee_reach(s.scene,57,58) and Grid.melee_reach(s.scene,51,58))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
+	var log := PackedStringArray()
+	Party._wave(s,Party.FOE,rng,log)
+	assert(s.combat.at != 57 and "closes in" in log[0])
+	Party._wave(s,Party.FOE,rng,log)
+	assert(s.combat.at == 51 and log.size() > 1)
+	return true

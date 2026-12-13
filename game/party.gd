@@ -1271,24 +1271,34 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var id := ""
 	var route := []
 	var best_cost := 2147483647
+	var elevated: bool = s.scene.has("elevation")
+	var blocked: Array = s.party.values().map(func(p): return int(p.at))
+	if s.combat.other:
+		blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
+	var distances := Grid.distances(s.scene,unit.at,blocked) if elevated else {}
 	# A reachable guard draws attention. Otherwise pursue the closest
 	# conscious adventurer, breaking ties in initiative order.
 	for target in guards + s.combat.order:
 		if target not in s.party or s.party[target].hp <= 0:
 			continue
-		var blocked := []
-		if s.combat.other:
-			blocked.append(int(s.combat.other.at if foe_id == focus(s) else s.combat.at))
 		var tile: int = s.party[target].at
-		for p in s.party.values():
-			if p.at != tile:
-				blocked.append(int(p.at))
-		var path := Grid.path(s.scene,unit.at,tile,blocked)
-		var cost := Grid.path_cost(s.scene,path) if path else 2147483647
-		if s.scene.has("elevation") and foe_range > 1:
-			var shot := range_to(s.scene,unit.at,tile)
-			if shot > 0 and shot <= foe_range:
-				cost = 0
+		var path := []
+		var cost := 2147483647
+		if elevated:
+			var goal := -1
+			for cell in distances:
+				if distances[cell] >= cost:
+					continue
+				var reach := range_to(s.scene,cell,tile)
+				if reach > 0 and reach <= foe_range:
+					goal = cell
+					cost = distances[cell]
+			if goal >= 0:
+				path = Grid.path(s.scene,unit.at,goal,blocked)
+		else:
+			path = Grid.path(s.scene,unit.at,tile,blocked.filter(func(cell): return cell != tile))
+			if path:
+				cost = Grid.path_cost(s.scene,path)
 		if cost < best_cost:
 			id = target
 			route = path
@@ -1302,7 +1312,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var dest: int = s.party[id].at
 	var dist := range_to(s.scene,unit.at,dest)
 	var steps := 0
-	while steps < route.size()-2 and (dist < 0 or dist > foe_range):
+	while steps < route.size()-(1 if elevated else 2) and (dist < 0 or dist > foe_range):
 		var weight := Grid.step_cost(s.scene,route[steps],route[steps+1])
 		if weight > foe_speed:
 			break
