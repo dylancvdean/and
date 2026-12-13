@@ -86,6 +86,12 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(specified and "Attack Iona Reed" in specified.state.journal.back())
 	var unresolved := await game.turn(missing.state,"host",reply_prefix + "I'm not sure?","",-1)
 	assert(unresolved.state == missing.state and unresolved.state.turn == start.turn)
+	var not_iona := await game.turn(missing.state,"host",reply_prefix + "Not Iona Reed","",-1)
+	assert(not_iona and "You wait" in not_iona.state.journal.back() and not not_iona.state.has("clarifications"))
+	assert(not_iona.state.chronicle.facts == start.chronicle.facts)
+	var neither := await game.turn(loaded,"host","/clarify_reply %s Not Iona Reed" % token,"",-1)
+	assert(neither and neither.state.turn == start.turn and neither.state.clarifications.host.options.is_empty())
+	assert(Campaign.valid(neither.state))
 	var risk_preserved := false
 	for seed in 40:
 		game.rng.seed = seed
@@ -120,7 +126,17 @@ func clarifications(game: Campaign, start: Dictionary):
 	assert(followup and followup.state.turn == start.turn and "What is your approach?" in model.prompt and "I want to help" in model.prompt and "I have a plan" in model.prompt)
 	model.proposal = {"choice":"Wait — do not act now"}
 	var interpreted := await live.turn(proposed.state,"host","/clarify_reply %s Not yet" % live_token,"",-1)
-	assert(interpreted and interpreted.state.turn == start.turn + 1 and "You wait" in interpreted.state.journal.back())
+	assert(interpreted and interpreted.state == proposed.state)
+	var accepted := await live.turn(proposed.state,"host","/clarify_reply %s I'll hold back" % live_token,"",-1)
+	assert(accepted and accepted.state.turn == start.turn + 1 and "You wait" in accepted.state.journal.back())
+	model.proposal = {"question":"What will you do?","options":[
+		{"op":"kill","target":"keeper"},{"op":"aid","target":"keeper"},{"op":"wait","target":""}]}
+	var three := await live.turn(start,"host","I'm deciding what to do","",-1)
+	var three_token: String = three.state.clarifications.host.id
+	var narrowed := await live.turn(three.state,"host","/clarify_reply %s Not the second one" % three_token,"",-1)
+	assert(narrowed and narrowed.state.turn == start.turn and narrowed.state.clarifications.host.id != three_token)
+	assert(narrowed.state.clarifications.host.options.map(func(option): return option.op) == ["kill","wait"])
+	assert(narrowed.state.clarifications.host.request == three.state.clarifications.host.request)
 	var company := start.duplicate(true)
 	assert(Campaign.add_member(company,"p2","Cora","Guardian",true))
 	var companion := await game.turn(company,"p2",cases[0][0],"",-1,"host")
@@ -181,6 +197,10 @@ func run():
 		["I bandage my friend Iona Reed","aided","keeper"],
 		["I bandage poor old Iona Reed","aided","keeper"],
 		["I bandage my friend Iona Reed look-alike","",""],
+		["I kill anyone except Iona Reed","killed",""],
+		["I kill anyone other than Iona Reed","killed",""],
+		["I kill anyone but Iona Reed","",""],
+		["I kill not Iona Reed","killed",""],
 		["I stab the bandit beside Iona Reed","harmed",""],
 		["I kill the bandit beside Iona Reed","killed",""],
 		["I stab the bandit guarding Iona Reed","harmed",""],

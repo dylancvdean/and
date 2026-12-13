@@ -600,7 +600,7 @@ static func clarifications_valid(s: Dictionary) -> bool:
 			return false
 		if not item.get("actor") in s.party or not item.get("site") in s.world.places or not Reach.text_ok(item.get("question"),240):
 			return false
-		if not item.get("options") is Array or item.options.size() not in range(2,5) or not item.get("request") is String or not Reach.text_ok(item.request,500):
+		if not item.get("options") is Array or item.options.size() not in [0,2,3,4] or not item.get("request") is String or not Reach.text_ok(item.request,500):
 			return false
 		for option in item.options:
 			if not option is Dictionary or option.size() != 3 or not Reach.text_ok(option.get("op"),40) or not option.get("target") is String or option.target.length() > 80 or not Reach.text_ok(option.get("label"),160):
@@ -642,9 +642,24 @@ func turn(original: Dictionary, actor: String, action: String, target: String, t
 			context = {"question":pending.question,"original_request":pending.request,
 				"options":pending.options.map(func(option): return option.label)}
 	var local := scope(original,actor)
+	var result := {}
 	if context:
-		chosen = Rulings.clarification_reply(local,action,pending.options)
-	var result := await _turn(local,actor,action,target,tile,context) if not chosen else await resolve_clarification(local,actor,chosen)
+		var remaining := Rulings.remaining_options(local,action,pending.options)
+		if remaining != pending.options:
+			var legal := Rulings.clarification_actions(local,actor)
+			remaining = remaining.filter(func(option): return option in legal)
+			if remaining.size() == 1:
+				chosen = remaining[0]
+			else:
+				var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
+				result = {"clarification":{"question":question,"options":remaining}}
+				action = pending.request
+		elif Chronicle.rejected_reference(action):
+			return {"state":original.duplicate(true),"path":[]}
+		else:
+			chosen = Rulings.clarification_reply(local,action,pending.options)
+	if result.is_empty():
+		result = await _turn(local,actor,action,target,tile,context) if not chosen else await resolve_clarification(local,actor,chosen)
 	if result.has("choice"):
 		for option in pending.options:
 			if option.label == result.choice:
@@ -802,6 +817,9 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		if ambiguity.get("unmatched",false):
 			var candidates: Array = ambiguity.options.map(func(option): return option.target)
 			legal = legal.filter(func(option): return option.op not in Rulings.RESIDENT_ACTIONS or option.target in candidates)
+		var excluded := Chronicle.excluded_residents(s,action)
+		if excluded:
+			legal = legal.filter(func(option): return option.op not in Rulings.RESIDENT_ACTIONS or option.target not in excluded)
 		var op = await director.interpret(s,action,target,choices,orders,legal,context)
 		if op is Dictionary:
 			if op.has("choice"):

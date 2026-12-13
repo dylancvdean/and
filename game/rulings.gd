@@ -64,6 +64,16 @@ static func clarification_reply(s: Dictionary, text: String, options: Array) -> 
 			return option
 	return clarification_target(s,reply,options)
 
+static func remaining_options(s: Dictionary, text: String, options: Array) -> Array:
+	var rejected := Chronicle.rejected_reference(text)
+	if rejected.is_empty():
+		return options
+	var target := Chronicle.clarification_reference(s,rejected)
+	if target:
+		return options.filter(func(option): return option.op not in RESIDENT_ACTIONS or option.target != target)
+	var option := clarification_reply(s,rejected,options)
+	return options.filter(func(candidate): return candidate != option) if option else options
+
 static func clarification_target(s: Dictionary, reply: String, options: Array) -> Dictionary:
 	var target := Chronicle.clarification_reference(s,reply)
 	if target:

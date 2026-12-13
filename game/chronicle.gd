@@ -258,6 +258,8 @@ static func read_action(s: Dictionary, action: String) -> Dictionary:
 		return {}
 	if words[0] in SUBORDINATORS or (words[0] == "once" and not _frequency_once(words,1)):
 		return {"blocked":true}
+	if _exclusion_length(words,0):
+		return {}
 	var knockout := _knock_out(words)
 	var kind := "harmed" if knockout else _verb_kind(words[0])
 	if kind.is_empty():
@@ -351,6 +353,32 @@ static func clarification_reference(s: Dictionary, text: String) -> String:
 		return str(_read_target(s,PackedStringArray(["name"]) + words).get("target",""))
 	return ""
 
+static func rejected_reference(text: String) -> String:
+	var words := _predicate(text)
+	if words:
+		var length := _exclusion_length(words,0)
+		if length and words.size() > length:
+			return " ".join(words.slice(length)).rstrip(".!?")
+	return ""
+
+static func excluded_residents(s: Dictionary, text: String) -> Array:
+	var words := _predicate(text)
+	var excluded := []
+	for i in words.size():
+		var length := _exclusion_length(words,i)
+		if length:
+			var ref := _read_target(s,words.slice(i + length - 1))
+			if ref.has("target"):
+				excluded.append(ref.target)
+	return excluded
+
+static func _exclusion_length(words: PackedStringArray, index: int) -> int:
+	if words[index] in ["not","never","except","but","don't","cannot","can't"]:
+		return 1
+	if words[index] == "other" and index+1 < words.size() and words[index+1] == "than":
+		return 2
+	return 0
+
 static func clarification(s: Dictionary, action: String) -> Dictionary:
 	var parsed := read_action(s,action)
 	if parsed.has("target"):
@@ -424,7 +452,12 @@ static func _object_boundary(word: String) -> bool:
 
 static func _read_target(s: Dictionary, words: PackedStringArray) -> Dictionary:
 	var object := PackedStringArray()
-	for word in words.slice(1):
+	for i in range(1,words.size()):
+		var word := words[i]
+		if _exclusion_length(words,i):
+			if object.is_empty():
+				return {"unmatched":true}
+			break
 		if _object_boundary(word):
 			break
 		if object.is_empty() and word in ["the","a","an"]:
@@ -561,7 +594,7 @@ DM: %s""" % [", ".join(names), action, narration])
 	else:
 		proposal = {"kind":parsed.kind, "target":parsed.get("target","")}
 	var verdict := check(s, actor, action, proposal)
-	if verdict.has("error"):
+	if verdict.has("error") or verdict.target in excluded_residents(s,action):
 		return ""
 	return commit(s, actor, verdict, source)
 
