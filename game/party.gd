@@ -524,6 +524,9 @@ static func _opportunity(s: Dictionary, actor: String, tile: int, rng: RandomNum
 			return true
 	return false
 
+static func _can_stabilize(member: Dictionary, patient: Dictionary) -> bool:
+	return patient.hp <= 0 and "Fallen" not in patient.conditions and (member.role == "Healer" or "Stabilized" not in patient.conditions)
+
 static func _downed_adjacent(s: Dictionary, actor: String) -> String:
 	if not s.get("combat") is Dictionary or s.combat.is_empty() or actor not in s.party:
 		return ""
@@ -531,7 +534,7 @@ static func _downed_adjacent(s: Dictionary, actor: String) -> String:
 	var ids: Array = s.party.keys()
 	ids.sort()
 	for id in ids:
-		if id == actor or s.party[id].hp > 0 or "Fallen" in s.party[id].conditions or "Stabilized" in s.party[id].conditions:
+		if id == actor or not _can_stabilize(s.party[actor],s.party[id]):
 			continue
 		if origin == int(s.party[id].at) or Grid.melee_reach(s.scene,origin,int(s.party[id].at)):
 			return id
@@ -550,7 +553,7 @@ static func plan_ai_turn(s: Dictionary, actor: String) -> Dictionary:
 	var ids: Array = s.party.keys()
 	ids.sort()
 	for id in ids:
-		if id != actor and s.party[id].hp <= 0 and "Fallen" not in s.party[id].conditions and "Stabilized" not in s.party[id].conditions:
+		if id != actor and _can_stabilize(pc,s.party[id]):
 			downed_id = id
 			break
 	if downed_id and _downed_adjacent(s, actor).is_empty() and not threatened:

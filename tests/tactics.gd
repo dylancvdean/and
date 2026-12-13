@@ -40,6 +40,7 @@ func _initialize():
 	assert(_ledge_cover_and_reactions())
 	assert(_push_respects_room_edges())
 	assert(_stabilization_and_approval())
+	assert(_healer_rescues_stabilized_ally())
 	assert(await _intents_consumables_ai_and_landmarks())
 	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
 	quit()
@@ -195,6 +196,26 @@ func _stabilization_and_approval() -> bool:
 	assert(Companions.valid(loaded) and Companions.public_view(loaded,"p1").p2.score == 4)
 	loaded.party.p2.at = 0
 	assert(Companions.converse(loaded,"p1","p2","trust").is_empty())
+	return true
+
+func _healer_rescues_stabilized_ally() -> bool:
+	var s := _state(["Healer","Mage","Guardian"])
+	var rng := RandomNumberGenerator.new()
+	s.scene.rocks = []
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.party.p1.at = 56
+	s.party.p2.at = 57
+	s.party.p3.at = 58
+	s.party.p2.hp = 0
+	s.party.p2.conditions.append("Stabilized")
+	s.combat.at = 0
+	s.combat.order = ["p3","p1","p2",Party.FOE]
+	s.combat.index = 0
+	assert("stabilize" not in Party.actions(s,"p3"))
+	s.combat.index = 1
+	assert(Party.plan_ai_turn(s,"p1").op == "stabilize")
+	assert("restores 1 HP" in Party.resolve(s,"p1","stabilize",rng))
+	assert(s.party.p2.hp == 1 and "Stabilized" not in s.party.p2.conditions)
 	return true
 
 func _path_opportunity_preview() -> bool:
