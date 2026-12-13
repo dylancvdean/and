@@ -485,7 +485,13 @@ func run():
 	# Threat agendas create leads; engine victories close them.
 	s.factions.threat.progress = Factions.AGENDA - 1
 	s.cleared = false
+	var occupied_before: int = s.chronicle.next
 	Chronicle._simulate(s, "court")
+	assert(s.chronicle.next == occupied_before and s.factions.threat.progress == Factions.AGENDA - 1)
+	var actor_site: String = s.party.host.site
+	s.party.host.site = "quay"
+	Chronicle._simulate(s, "court")
+	s.party.host.site = actor_site
 	assert(s.quests.leads.any(func(l): return l.id == "threat_court" and l.status == "active"))
 	var before := Chronicle.digest(s)
 	s.cleared = true
