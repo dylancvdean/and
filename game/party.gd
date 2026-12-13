@@ -520,7 +520,6 @@ static func _opportunity(s: Dictionary, actor: String, tile: int, rng: RandomNum
 		_hit_member(s,actor,unit,hit,log)
 		if member.hp <= 0:
 			s.combat.remaining = 0
-			_advance(s,rng,log)
 			return true
 	return false
 
@@ -664,11 +663,11 @@ static func reachable(s: Dictionary, actor: String) -> Array:
 	tiles.sort()
 	return tiles
 
-static func move(s: Dictionary, actor: String, tile: int, rng: RandomNumberGenerator = null) -> Dictionary:
+static func move(s: Dictionary, actor: String, tile: int, rng: RandomNumberGenerator = null, before_cleanup := Callable()) -> Dictionary:
 	var path := _path(s,actor,tile)
 	if path.is_empty():
 		return {}
-	return _traverse(s,actor,path,rng)
+	return _traverse(s,actor,path,rng,{},before_cleanup)
 
 static func jump_options(s: Dictionary, actor: String) -> Dictionary:
 	var member: Dictionary = s.party[actor]
@@ -709,7 +708,7 @@ static func jump(s: Dictionary, actor: String, tile: int, rng: RandomNumberGener
 static func walk(s: Dictionary, actor: String, path: Array, rng: RandomNumberGenerator) -> Dictionary:
 	return _traverse(s,actor,path,rng)
 
-static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumberGenerator, jump_plan := {}) -> Dictionary:
+static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumberGenerator, jump_plan := {}, before_cleanup := Callable()) -> Dictionary:
 	var member: Dictionary = s.party[actor]
 	var tile: int = path.back()
 	var cost := int(jump_plan.cost) if jump_plan else Grid.path_cost(s.scene,path)
@@ -729,6 +728,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 		var dest: int = path[i]
 		var source: int = path[i-1]
 		if s.combat and rng and _opportunity(s,actor,dest,rng,log):
+			_advance(s,rng,log,before_cleanup)
 			return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
 		if not jump_plan:
 			member.runup = mini(2,int(member.get("runup",0))+1) if Grid.elevation(s.scene,source) == Grid.elevation(s.scene,dest) else 0
@@ -742,7 +742,7 @@ static func _traverse(s: Dictionary, actor: String, path: Array, rng: RandomNumb
 				member.conditions.append("Prone")
 			if s.combat and member.hp <= 0:
 				s.combat.guards.erase(actor)
-				_advance(s,rng,log)
+				_advance(s,rng,log,before_cleanup)
 				return {"path":completed,"outcome":" ".join(log),"ended_turn":true}
 	if jump_plan:
 		log.append("%s jumps to hex %d." % [member.name,tile])
@@ -866,7 +866,7 @@ static func actions(s: Dictionary, actor: String) -> Array:
 	return ops
 
 # The authority calls this on its uncommitted copy. Reject before consuming RNG.
-static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberGenerator) -> String:
+static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberGenerator, before_cleanup := Callable()) -> String:
 	if op not in actions(s, actor):
 		return ""
 	var member: Dictionary = s.party[actor]
@@ -875,7 +875,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 	match op:
 		"challenge":
 			_begin(s, rng, log)
-			_advance(s, rng, log)
+			_advance(s,rng,log,before_cleanup)
 			return " ".join(log)
 		"rest":
 			for p in s.party.values():
@@ -934,10 +934,12 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				msg += " and %s for %d damage" % [unit.name, splash2]
 			log.append(msg + "!")
 		"flee":
+			if before_cleanup.is_valid():
+				before_cleanup.call()
 			_end(s)
 			return "The party retreats." if s.has("story") else "The party escapes into the mist."
 		"advance":
-			var step := move(s,actor,_approach(s,actor),rng)
+			var step := move(s,actor,_approach(s,actor),rng,before_cleanup)
 			if step.get("ended_turn",false):
 				return step.outcome
 			if step:
@@ -950,7 +952,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			var retreat := _retreat_tile(s, actor)
 			if retreat >= 0:
 				log.append("%s disengages." % member.name)
-				var step := move(s,actor,retreat,rng)
+				var step := move(s,actor,retreat,rng,before_cleanup)
 				log.append(step.outcome)
 				if step.get("ended_turn",false):
 					return " ".join(log)
@@ -1159,11 +1161,11 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 					_clear_dying(s, id)
 			s.combat.guards.append(actor)
 			log.append("%s rallies the party, restoring health, steeling nerves and drawing the next attack." % member.name)
-	if s.combat and current(s) == actor and not _remove_defeated(s,log):
-		_advance(s, rng, log)
+	if s.combat and current(s) == actor and not _remove_defeated(s,log,before_cleanup):
+		_advance(s,rng,log,before_cleanup)
 	return " ".join(log)
 
-static func _remove_defeated(s: Dictionary, log: PackedStringArray) -> bool:
+static func _remove_defeated(s: Dictionary, log: PackedStringArray, before_cleanup := Callable()) -> bool:
 	var fight: Dictionary = s.combat
 	for unit in _units(s):
 		if unit.hp > 0:
@@ -1185,6 +1187,8 @@ static func _remove_defeated(s: Dictionary, log: PackedStringArray) -> bool:
 	if fight.hp <= 0:
 		var survivors := _off_focus(s)
 		if survivors.is_empty():
+			if before_cleanup.is_valid():
+				before_cleanup.call()
 			_award(s)
 			log.append("Each ally gains 300 XP, a tonic and a %s." % _charm(s).to_lower())
 			return true
@@ -1414,7 +1418,7 @@ static func _spawn(s: Dictionary, reserved: Array = []) -> int:
 			return tile
 	return -1
 
-static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
+static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray, before_cleanup := Callable()):
 	var fight: Dictionary = s.combat
 	while true:
 		fight.index += 1
@@ -1425,7 +1429,7 @@ static func _advance(s: Dictionary, rng: RandomNumberGenerator, log: PackedStrin
 		fight.get("reactions",[]).erase(id)
 		if id not in s.party:
 			_wave(s, id, rng, log)
-			if _remove_defeated(s,log):
+			if _remove_defeated(s,log,before_cleanup):
 				return
 			if s.party.values().all(func(p): return p.hp == 0):
 				_end(s)

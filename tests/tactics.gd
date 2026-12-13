@@ -41,6 +41,7 @@ func _initialize():
 	assert(_push_respects_room_edges())
 	assert(_stabilization_and_approval())
 	assert(_healer_rescues_stabilized_ally())
+	assert(await _combat_approval_witnesses())
 	assert(await _intents_consumables_ai_and_landmarks())
 	print("PASS tactical combat, advantage, flanking, cover, opportunity attacks, shove, mark, spells, death saves, archetypes, intents, tactical AI and landmarks")
 	quit()
@@ -199,6 +200,36 @@ func _stabilization_and_approval() -> bool:
 	assert(Companions.valid(loaded) and Companions.public_view(loaded,"p1").p2.score == 4)
 	loaded.party.p2.at = 0
 	assert(Companions.converse(loaded,"p1","p2","trust").is_empty())
+	return true
+
+func _combat_approval_witnesses() -> bool:
+	var game := Expedition.new(null)
+	for op in ["flee","attack"]:
+		var s := _state(["Guardian","Mage","Ranger"])
+		s.story = {}
+		s.scene.rocks = []
+		assert(Party.resolve(s,"p1","challenge",game.rng))
+		s.at = 56
+		s.party.p1.at = 56
+		s.party.p2.at = 57
+		s.party.p2.hp = 0
+		s.party.p3.at = 48
+		s.combat.at = 49
+		s.combat.hp = 1
+		s.combat.order = ["p1","p2","p3",Party.FOE]
+		s.combat.index = 0
+		for seed in 100:
+			game.rng.seed = seed
+			var rehearsal := s.duplicate(true)
+			Party.resolve(rehearsal,"p1",op,game.rng)
+			if rehearsal.combat.is_empty():
+				game.rng.seed = seed
+				break
+		assert(await game.command(s,"p1","/op " + op))
+		assert(s.combat.is_empty() and s.party.p2.hp > 0)
+		var approval := Companions.public_view(s,"p1")
+		assert(approval.p2.event.is_empty())
+		assert(approval.p3.event == ("retreat" if op == "flee" else "victory"))
 	return true
 
 func _healer_rescues_stabilized_ally() -> bool:

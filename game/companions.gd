@@ -31,15 +31,18 @@ static func valid(s: Dictionary) -> bool:
 static func _near(s: Dictionary, actor: String, id: String) -> bool:
 	return Grid.hex_distance(s.scene,s.party[actor].at,s.party[id].at) <= 2 and Grid.line_of_sight(s.scene,s.party[actor].at,s.party[id].at)
 
-static func record_action(s: Dictionary, actor: String, event: String):
+static func witnesses(s: Dictionary, actor: String) -> Array:
+	return s.party.keys().filter(func(id):
+		return s.party[id].ai and s.party[id].hp > 0 and _near(s,actor,id))
+
+static func record_action(s: Dictionary, actor: String, event: String, witnessed_by = null):
 	if event not in REACTIONS or actor not in s.party or s.party[actor].ai:
 		return
 	if not s.has("companion_approval"):
 		s.companion_approval = {}
-	for id in s.party:
+	var eligible: Array = witnesses(s,actor) if witnessed_by == null else witnessed_by
+	for id in eligible:
 		var companion: Dictionary = s.party[id]
-		if not companion.ai or companion.hp <= 0 or not _near(s,actor,id):
-			continue
 		if id not in s.companion_approval:
 			s.companion_approval[id] = {}
 		var bonds: Dictionary = s.companion_approval[id]

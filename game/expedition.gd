@@ -356,14 +356,16 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				var op := parts[1]
 				var patient := Party._downed_adjacent(s,actor) if op == "stabilize" else ""
 				var uncleared: bool = not s.cleared
-				var outcome := Party.resolve(s,actor,op,rng)
+				var witnesses := []
+				var capture := func(): witnesses.append_array(Companions.witnesses(s,actor))
+				var outcome := Party.resolve(s,actor,op,rng,capture)
 				if outcome:
 					if patient and (s.party[patient].hp > 0 or "Stabilized" in s.party[patient].conditions):
 						Companions.record_action(s,actor,"aid")
 					if op == "flee":
-						Companions.record_action(s,actor,"retreat")
+						Companions.record_action(s,actor,"retreat",witnesses)
 					elif uncleared and s.cleared:
-						Companions.record_action(s,actor,"victory")
+						Companions.record_action(s,actor,"victory",witnesses)
 				return outcome
 			if "pack" in s and s.world.id == "court" and not s.combat:
 				return Content.interact(s.pack,s.at,parts[1])
