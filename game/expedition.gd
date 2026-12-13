@@ -453,6 +453,61 @@ func report_travel(s: Dictionary, actor: String, destination: String) -> Diction
 			report.outcome += " Mail ferry supplies restore 1 HP to each wounded traveler."
 	return report
 
+func enter_site(s: Dictionary, actor: String, option: Dictionary, request: String) -> Dictionary:
+	s.at = s.party[actor].at
+	var destination: String = option.target
+	var path := Grid.path(s.scene,s.at,World.entry_tile(s,destination))
+	if not path:
+		return {}
+	var move := Party.walk(s,actor,path,rng)
+	var group := Party.follow(s,actor,move.path,rng) if move.path.size() > 1 else {"motions":[],"left":[]}
+	var outcome: String = move.outcome
+	if s.scene.has("shape"):
+		World.reveal(s)
+	if s.party[actor].hp > 0 and s.at == path.back():
+		if destination.begins_with("hatch_"):
+			var feature := World.entrance_feature(s,s.at)
+			if not feature.used:
+				var text := Objects.resolve(s,{"id":"site_" + str(s.at),"at":s.at},"pry",actor,rng)
+				outcome = (outcome + " " + text).strip_edges()
+			if not feature.used:
+				destination = ""
+		if destination.begins_with("hatch_") or destination.begins_with("new:"):
+			var made := World.create_entrance(s,destination,s.at)
+			if made:
+				destination = made.id
+				Residents.register_resident(s,made.id,made.spec)
+			else:
+				destination = ""
+		if destination:
+			var travel := await report_travel(s,actor,destination)
+			if travel:
+				outcome = ("Entered %s. %s %s" % [s.scene.name,outcome,travel.outcome]).strip_edges()
+				group.motions.append_array(travel.motions)
+				group.left = travel.left
+	if outcome.is_empty():
+		outcome = "You cannot reach that entrance from here."
+	outcome = with_left(outcome,group)
+	var entry := "%s: %s\nTable: %s" % [s.party[actor].name,request,outcome]
+	var prose: String = await director.narrate(s,request,outcome)
+	if prose:
+		entry += "\nDM: " + prose
+	if not push_entry(s,entry):
+		return {}
+	return {"state":s,"path":move.path,"motions":group.motions}
+
+func choose_entrance(s: Dictionary, actor: String, action: String, place: String, candidates: Array) -> Dictionary:
+	var entries := candidates.filter(func(option): return World.can_enter(s,actor,option.target))
+	if entries.size() == 1 and " or " in place:
+		entries.append({"op":"wait","target":"","label":"Wait — do not act now"})
+	if entries.size() > 1:
+		return {"clarification":{"question":"Which entrance do you mean?","options":entries.slice(0,4)}}
+	if entries.size() == 1:
+		return await enter_site(s,actor,entries[0],action)
+	if push_entry(s,"%s: %s\nTable: There is no accessible entrance to %s from here." % [s.party[actor].name,action,place]):
+		return {"state":s,"path":[]}
+	return {}
+
 func command(s: Dictionary, actor: String, action: String) -> String:
 	var parts := action.split(" ",false,2)
 	if action in ["/inspect","/op inspect"] and not s.combat:
@@ -677,7 +732,7 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 		if reference.remaining == options:
 			return {}
 		var legal := Rulings.clarification_actions(s,actor)
-		var remaining: Array = reference.remaining.filter(func(option): return option in legal)
+		var remaining: Array = reference.remaining.filter(func(option): return option in legal or (option.op == "enter" and World.can_enter(s,actor,option.target)))
 		if remaining.size() == 1:
 			return await resolve_clarification(s,actor,remaining[0])
 		var question: String = pending.question if remaining else "None of those choices remain. What would you like to do instead?"
@@ -711,6 +766,8 @@ func resolve_reply(s: Dictionary, actor: String, text: String, target: String, p
 	return {}
 
 func resolve_clarification(s: Dictionary, actor: String, chosen: Dictionary) -> Dictionary:
+	if chosen.op == "enter":
+		return await enter_site(s.duplicate(true),actor,chosen,chosen.label) if World.can_enter(s,actor,chosen.target) else {}
 	var legal := Rulings.clarification_actions(s,actor)
 	if Rulings.clarification_option(chosen,legal) != chosen:
 		return {}
@@ -751,6 +808,16 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var group := {"motions":[],"left":[]}
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
+	if tile == -1:
+		var place := Director.entry_query(action)
+		if place:
+			var entries := []
+			for name in place.split(" or ",false):
+				for option in World.entry_options(s,name.trim_prefix("the ").trim_prefix("a ").trim_prefix("an ")):
+					if option not in entries:
+						entries.append(option)
+			if entries or Director.is_direct_entry(action):
+				return await choose_entrance(s,actor,action,place,entries)
 	var ambiguity := {}
 	if tile == -1 and not s.combat and not action.begins_with("/") and not action.to_lower().begins_with("dm:"):
 		ambiguity = Chronicle.clarification(s,action)
@@ -889,6 +956,10 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			s = resolved.state
 			outcome = resolved.outcome
 		if not outcome.is_empty():
+			if success and op == "attempt":
+				var consequence := await Chronicle.propose(s,actor,action,"",null)
+				if consequence:
+					outcome += " " + consequence
 			var narration: String = await director.narrate(s,action,outcome)
 			if narration:
 				prose = "\n" + ("Keeper: " if op == "talk" else "DM: ") + narration
@@ -903,10 +974,6 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 							prose += "\nTable: New route opened — %s is now accessible from %s." % [discovered.spec.name, discovered.via]
 			elif director.models:
 				prose = "\nNarration unavailable."
-			if success and op == "attempt":
-				var consequence := await Chronicle.propose(s, actor, action, narration, director.models)
-				if consequence:
-					prose += "\nTable: " + consequence
 	if outcome.is_empty():
 		return {}
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
@@ -997,6 +1064,8 @@ Recent events: %s""" % [JSON.stringify(pc), JSON.stringify(s.get("companion_appr
 			outcome = pc.name + " moves to tile " + str(pc.at) + "."
 	if outcome.is_empty():
 		return false
+	if director.models and speech != plan.say and not await Director.review_grounding(director.models,Director.outcome_facts(s),"",outcome,speech):
+		speech = plan.say
 	return push_entry(s,pc.name + ": " + speech + "\nTable: " + outcome)
 
 # Creative mode replaces only the final descriptive line. The already

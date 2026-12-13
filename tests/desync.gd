@@ -1,0 +1,109 @@
+extends SceneTree
+
+const Campaign = preload("res://game/expedition.gd")
+const Stories = preload("res://game/stories.gd")
+const Director = preload("res://game/director.gd")
+const Quests = preload("res://game/quests.gd")
+const Store = preload("res://engine/store.gd")
+
+class Model:
+	var draft := "You enter the cellar. Damp stone walls close around you."
+	var reviewed := []
+	var malformed := false
+	var approve := false
+
+	func structured(prompt: String):
+		if prompt.begins_with("Check a draft"):
+			var facts: Dictionary = JSON.parse_string(prompt.substr(prompt.find("\n") + 1))
+			reviewed.append(facts)
+			if malformed:
+				return {"grounded":"yes"}
+			return {"grounded":approve or (facts.engine.get("site","").begins_with("dyn_") and facts.draft.begins_with("You enter the cellar."))}
+		if prompt.begins_with("Map the center"):
+			return {"name":"Flooded Ferry Court","keeper":19,"gate":5,"relic":37,"rocks":[10,13,26,29]}
+		if prompt.begins_with("Choose a single action for this companion"):
+			return {"op":"follow","say":draft}
+		return {"op":"ask"} if "Classify the final player's intention" in prompt else {}
+
+	func generate(_chat, _prompt):
+		return draft
+
+	func generate_with(chat, prompt, _overrides):
+		return "1" if chat else generate(chat,prompt)
+
+func _initialize():
+	run.call_deferred()
+
+func run():
+	var game := Campaign.new(null)
+	var s := await game.begin_story(Stories.TEMPLATES[0])
+	assert(await game.initialize(s,false,"standard"))
+	assert(Campaign.add_member(s,"p2","Follower","Guardian",true))
+	assert(Campaign.add_member(s,"p3","Scout","Guardian",true))
+	s.party.p3.following = ""
+	var hatch: Dictionary = s.world.places.court.features.filter(func(f): return f.kind == "cellar_door")[0]
+	Quests.on_site(s,"fallen",s.party.host)
+	for provider in [null,Model.new()]:
+		var tried := await Campaign.new(provider).turn(s,"host","I enter the cellar","",-1)
+		assert(tried)
+		var entered: Dictionary = tried.state
+		var cellar: String = entered.world.id
+		assert(cellar.begins_with("dyn_") and entered.party.host.site == cellar and entered.scene.name.ends_with("Cellar"))
+		assert(entered.party.p2.site == cellar and entered.party.p3.site == "court")
+		var view := Campaign.snapshot(entered,"host")
+		assert(view.world.id == cellar and view.at == entered.party.host.at)
+		assert(entered.world.places[cellar].blueprint.indoors and Campaign.valid(entered))
+		if provider:
+			assert("DM: You enter the cellar." in entered.journal.back())
+			assert(provider.reviewed[0].engine.site == cellar)
+		var reloaded: Dictionary = Store.normalized(JSON.parse_string(JSON.stringify(entered)))
+		assert(Campaign.valid(reloaded))
+		var back := await game.turn(reloaded,"host","I head to " + s.scene.name,"",-1)
+		assert(back and back.state.world.id == "court" and back.state.party.host.at == hatch.at and Campaign.valid(back.state))
+		var again := await game.turn(back.state,"host","I climb down into the cellar","",-1)
+		assert(again and again.state.world.id == cellar and again.state.world.places.size() == 2)
+	var fresh := await game.turn(s,"host","I go into the cave","",-1)
+	assert(fresh and fresh.state.world.id == "dyn_cave" and Campaign.valid(fresh.state))
+	var alternatives := await game.turn(s,"host","Enter the cellar or the cave","",-1)
+	assert(alternatives and alternatives.state.clarifications.host.options.size() == 2 and alternatives.state.world.places.size() == 1)
+	var unclear := await game.turn(s,"host","Enter the door","",-1)
+	assert(unclear and unclear.state.turn == s.turn)
+	var pending: Dictionary = unclear.state.clarifications.host
+	var choice: int = pending.options.find(pending.options.filter(func(option): return option.target.begins_with("hatch_"))[0])
+	var selected := await game.turn(unclear.state,"host","/clarify_pick %s %d" % [pending.id,choice],"",-1)
+	assert(selected and selected.state.scene.name.ends_with("Cellar"))
+	print("PASS typed cellar entry offline and stubbed, map and return link, plausible cave and door clarification")
+	var liar := Model.new()
+	var director := Director.new(liar)
+	var opening := await director.begin()
+	assert(opening and opening.journal[0] == Campaign.Reach.OPENING and liar.reviewed.size() == 1)
+	var ai := s.duplicate(true)
+	assert(await Campaign.new(liar).ai_turn(ai,"p2"))
+	assert(liar.draft not in ai.journal.back())
+	for claim in [
+		"You enter the cellar. Damp stone walls close around you.",
+		"You pocket a silver key and tuck away a healing potion.",
+		"The living keeper falls dead onto the stone floor.",
+		"The heavy gate swings open and its lock falls away.",
+		"Your detached companion steps into the cellar ahead of you.",
+		"An hour passes and everyone recovers after a long rest.",
+		"The fight leaves you badly wounded and limping.",
+		"You complete the survey quest and claim your reward."
+	]:
+		liar.draft = claim
+		liar.reviewed.clear()
+		assert(await director.narrate(s,"look around","No mechanical change.") == "",claim)
+		assert(liar.reviewed.size() == 2,claim)
+		assert(liar.reviewed[0].engine.site == "court" and liar.reviewed[0].table == "No mechanical change.",claim)
+	var fallback := await Campaign.new(liar).turn(s,"host","DM: show me around","",-1)
+	assert(fallback and "Narration unavailable." in fallback.state.journal.back() and liar.draft not in fallback.state.journal.back())
+	liar.malformed = true
+	assert(await director.narrate(s,"look around","No mechanical change.") == "")
+	liar.malformed = false
+	liar.reviewed.clear()
+	assert(await director.narrate(s,"look around","Critical Failure!") == "" and liar.reviewed.size() == 3)
+	liar.approve = true
+	liar.draft = "A soft draft stirs dust around the lintel."
+	assert(await director.narrate(s,"look around","No mechanical change.") == liar.draft)
+	print("PASS ungrounded movement, items, deaths, locks, companions, time/rest, injury and quest narration withheld")
+	quit()

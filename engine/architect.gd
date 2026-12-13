@@ -37,7 +37,7 @@ const DEFAULTS = {
 
 const KEYWORDS = {
 	"tavern":    ["tavern", "inn", "taproom", "tankard", "tankards", "alehouse", "pub", "saloon", "tavernkeep"],
-	"crypt":     ["crypt", "reliquary", "sarcophagi", "sarcophagus", "tomb", "barrow", "vault", "catacomb", "ossuary", "mausoleum"],
+	"crypt":     ["crypt", "reliquary", "sarcophagi", "sarcophagus", "tomb", "barrow", "vault", "catacomb", "ossuary", "mausoleum", "cellar", "basement", "cave", "cavern", "chamber", "attic", "upstairs"],
 	"library":   ["archive", "library", "shelves", "ledger", "chronicle", "lectern", "tome", "scriptorium", "observatory", "bookshelves"],
 	"forge":     ["forge", "foundry", "bellows", "anvil", "furnace", "slag", "smith", "smelter", "khaz"],
 	"castle":    ["castle", "keep", "hall", "watchtower", "citadel", "fortress", "battlement", "throne", "hoarfrost"],
@@ -137,9 +137,11 @@ static func _words(text: String) -> PackedStringArray:
 static func infer(place_name: String, description: String, biome := "", site_id := "") -> Dictionary:
 	var name_tokens := _words(place_name)
 	var desc_tokens := _words(description)
-	var chosen := ""
+	var chosen := "crypt" if not name_tokens.is_empty() and name_tokens[-1] in ["cellar","basement","cave","cavern","chamber","attic","upstairs"] else ""
 	var arch_order := ["tavern", "alchemist", "forge", "crypt", "temple", "prison", "sewer", "graveyard", "library", "castle", "market", "harbor", "camp"]
 	for tok_set in [name_tokens, desc_tokens]:
+		if chosen:
+			break
 		for arch in arch_order:
 			for word in KEYWORDS[arch]:
 				if word in tok_set:
@@ -147,8 +149,6 @@ static func infer(place_name: String, description: String, biome := "", site_id 
 					break
 			if chosen:
 				break
-		if chosen:
-			break
 	var tokens := _words(place_name + " " + description)
 	if not chosen:
 		if site_id == "archive":
