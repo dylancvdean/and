@@ -274,10 +274,28 @@ static func _label(s: Dictionary, kind: String, used: bool) -> String:
 	var custom: Dictionary = BIOME_NAMES.get(biome, {})
 	return custom.get(kind, KINDS[kind][0])
 
+const TEMPLATE_TITLES = [
+	"Barrow of the Drowned King",
+	"Cinders of the Sunken Forge",
+	"Crown of the Frostbound Keep"
+]
+
 static func _secret_line(s: Dictionary, tile: int) -> String:
-	var biome: String = s.story.get("biome","default") if s.get("story") is Dictionary else "default"
-	var lines: Array = SECRET_LORE.get(biome, SECRET_LORE.default)
-	return lines[int(tile) % lines.size()]
+	var seeded: Array = s.get("secrets", {}).get("clues", []) if s.get("secrets") is Dictionary else []
+	if not seeded.is_empty():
+		return str(seeded[int(tile) % seeded.size()])
+	var story: Dictionary = s.get("story", {}) if s.get("story") is Dictionary else {}
+	var title: String = str(story.get("title", "")).strip_edges()
+	var biome: String = str(story.get("biome", "default"))
+	if title.is_empty() or title in TEMPLATE_TITLES:
+		var lines: Array = SECRET_LORE.get(biome, SECRET_LORE.default)
+		return lines[int(tile) % lines.size()]
+	var generic := [
+		"A dog-eared ledger links a local patron to the deeper stakes behind %s." % title,
+		"Margin notes sketched in faded ink chart a hidden approach tied to %s." % title,
+		"A half-burned dispatch warns that rival agents are already moving on %s." % title
+	]
+	return generic[int(tile) % generic.size()]
 
 static func discovered_lore(s: Dictionary) -> Array:
 	var found := []
@@ -522,21 +540,25 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				if loot:
 					extra = " %s recovers a %s (+20 XP)." % [pc.name, loot.to_lower()]
 				return "You rummage through the %s and salvage useful gear.%s" % [KINDS[f.kind][0].to_lower(), extra]
-			"notice_board","hanging_sign","bookshelf","lectern","orrery","mirror","standing_stone","sundial","statue","grave_marker":
+			"notice_board","hanging_sign":
 				var secret := _secret_line(s, int(f.at))
 				var qnote := Quests.on_site(s, f.kind, pc)
-				var bonus := ""
+				return "%s%s" % [secret, qnote]
+			"bookshelf","lectern","orrery","mirror","standing_stone","sundial","statue","grave_marker":
 				if pc:
 					var skill := _best_skill(pc, "arcana", "history")
 					var check := Character.check(pc, skill, 11, roll_rng)
-					if check.success:
-						if "Blessed" not in pc.conditions:
-							pc.conditions.append("Blessed")
-						Party.grant_xp(pc, 25)
-						bonus = " %s pieces together the significance (%s · Blessed, +25 XP)." % [pc.name, check.report]
-					else:
-						bonus = " (%s)" % check.report
-				return "%s%s%s" % [secret, bonus, qnote]
+					if not check.success:
+						f.used = false
+						return "%s studies the %s but cannot decipher its markings (%s — Failure)." % [pc.name, KINDS[f.kind][0].to_lower(), check.report]
+					var secret := _secret_line(s, int(f.at))
+					var qnote := Quests.on_site(s, f.kind, pc)
+					if "Blessed" not in pc.conditions:
+						pc.conditions.append("Blessed")
+					Party.grant_xp(pc, 25)
+					return "%s %s pieces together the significance (%s — Success · Blessed, +25 XP).%s" % [secret, pc.name, check.report, qnote]
+				var fallback_secret := _secret_line(s, int(f.at))
+				return "%s%s" % [fallback_secret, Quests.on_site(s, f.kind, pc)]
 			"bar_counter","hearth","bedroll","camp_cauldron","fountain","quench_trough","chandelier","brazier_urn","lantern_post","furnace":
 				var restored := 0
 				var focus_gain := 0
