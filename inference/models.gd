@@ -133,3 +133,87 @@ func structured(prompt: String) -> Dictionary:
 	if parser.parse(result.trim_prefix("```json").trim_suffix("```").strip_edges()) != OK:
 		return {}
 	return parser.data if parser.data is Dictionary else {}
+
+func stream_generate(chat: bool, prompt: String, on_chunk := Callable(), overrides: Dictionary = {}) -> String:
+	context_full = false
+	var role := "INSTRUCT" if chat else "BASE"
+	var root := setting(role + "_URL", "http://127.0.0.1:8291/v1")
+	var model := setting(role + "_MODEL", "thinkingmachines/Inkling-2-Mini" + ("" if chat else "-Base"))
+	var endpoint := root + ("/chat/completions" if chat else "/completions")
+	var stripped := endpoint.trim_prefix("http://").trim_prefix("https://")
+	var use_tls := endpoint.begins_with("https://")
+	var slash := stripped.find("/")
+	var host_port := stripped.left(slash) if slash >= 0 else stripped
+	var path := stripped.substr(slash) if slash >= 0 else "/"
+	var colon := host_port.rfind(":")
+	var host := host_port.left(colon) if colon >= 0 else host_port
+	var port := int(host_port.substr(colon + 1)) if colon >= 0 else (443 if use_tls else 80)
+	var temp: float = float(overrides.get("temperature", config.instruct_temp if chat else config.base_temp))
+	var max_tok: int = int(overrides.get("max_tokens", 400 if chat else config.base_max_tokens))
+	var body := {
+		"model": model,
+		"temperature": clampf(temp, 0.0, 1.8),
+		"max_tokens": clampi(max_tok, 1, 800),
+		"stream": true
+	}
+	if chat:
+		body.messages = [{"role": "user", "content": prompt}]
+	else:
+		body.prompt = prompt
+		body.stop = ["\nPlayer", "\nDM:", "\n\n", "\nGM:", "\nTable:"]
+		body.top_p = float(overrides.get("top_p", config.base_top_p))
+		body.min_p = float(overrides.get("min_p", config.base_min_p))
+	var headers := PackedStringArray(["Content-Type: application/json", "Accept: text/event-stream"])
+	if OS.has_environment(role + "_KEY"):
+		headers.append("Authorization: Bearer " + OS.get_environment(role + "_KEY"))
+	var client := HTTPClient.new()
+	if client.connect_to_host(host, port, TLSOptions.client() if use_tls else null) != OK:
+		return await generate_with(chat, prompt, overrides)
+	while client.get_status() in [HTTPClient.STATUS_CONNECTING, HTTPClient.STATUS_RESOLVING]:
+		client.poll()
+		await get_tree().process_frame
+	if client.get_status() != HTTPClient.STATUS_CONNECTED:
+		return await generate_with(chat, prompt, overrides)
+	if client.request(HTTPClient.METHOD_POST, path, headers, JSON.stringify(body)) != OK:
+		return await generate_with(chat, prompt, overrides)
+	while client.get_status() == HTTPClient.STATUS_REQUESTING:
+		client.poll()
+		await get_tree().process_frame
+	var code := client.get_response_code()
+	if code == 413:
+		context_full = true
+		return ""
+	if code != 200:
+		return await generate_with(chat, prompt, overrides)
+	var assembled := ""
+	var buf := ""
+	while client.get_status() == HTTPClient.STATUS_BODY:
+		client.poll()
+		var chunk := client.read_response_body_chunk()
+		if chunk.is_empty():
+			await get_tree().process_frame
+			continue
+		buf += chunk.get_string_from_utf8()
+		var nl := buf.find("\n")
+		while nl >= 0:
+			var line := buf.left(nl).strip_edges()
+			buf = buf.substr(nl + 1)
+			if line.begins_with("data: "):
+				var payload := line.substr(6).strip_edges()
+				if payload != "[DONE]":
+					var parsed = JSON.parse_string(payload)
+					if parsed is Dictionary and parsed.get("choices") is Array and not parsed.choices.is_empty():
+						var c = parsed.choices[0]
+						var piece := ""
+						if c is Dictionary:
+							if chat and c.get("delta") is Dictionary:
+								piece = str(c.delta.get("content", ""))
+							elif not chat:
+								piece = str(c.get("text", ""))
+						if not piece.is_empty():
+							assembled += piece
+							if on_chunk.is_valid():
+								on_chunk.call(piece)
+			nl = buf.find("\n")
+	client.close()
+	return assembled.strip_edges().left(1200)

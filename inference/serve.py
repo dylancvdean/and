@@ -16,6 +16,10 @@ from huggingface_hub import snapshot_download
 from mlx_lm import load, stream_generate
 from mlx_lm.sample_utils import make_sampler, make_logits_processors
 from mlx_lm.utils import MODEL_REMAPPING
+try:
+    from mlx_lm.models.cache import make_prompt_cache, can_trim_prompt_cache, trim_prompt_cache
+except Exception:
+    make_prompt_cache = can_trim_prompt_cache = trim_prompt_cache = None
 
 
 REVISIONS = {
@@ -37,8 +41,30 @@ class Pool:
         self.budget = budget
         self.models = OrderedDict()
         self.estimates = {}
+        self.caches = {}
         self.paths = paths or {}
         self.pinned = pinned
+
+    def acquire_cache(self, name, model, prompt_tokens):
+        if make_prompt_cache is None:
+            return None, prompt_tokens
+        cached = self.caches.get(name)
+        if cached:
+            prev_tokens, cache = cached
+            common = 0
+            limit = min(len(prev_tokens), len(prompt_tokens) - 1)
+            while common < limit and prev_tokens[common] == prompt_tokens[common]:
+                common += 1
+            if common > 0 and can_trim_prompt_cache and can_trim_prompt_cache(cache):
+                trim = len(prev_tokens) - common
+                if trim > 0:
+                    trim_prompt_cache(cache, trim)
+                return cache, prompt_tokens[common:]
+        return make_prompt_cache(model), prompt_tokens
+
+    def save_cache(self, name, tokens, cache):
+        if cache is not None:
+            self.caches[name] = (list(tokens), cache)
 
     def acquire(self, name):
         if name in self.models:
@@ -53,7 +79,8 @@ class Pool:
                 raise RuntimeError("Both model weights exceed the configured Metal budget")
             while self.models and (len(self.models) >= self.limit or
                                    mx.get_active_memory() + required > self.budget):
-                self.models.popitem(last=False)
+                evicted, _ = self.models.popitem(last=False)
+                self.caches.pop(evicted, None)
                 gc.collect()
                 mx.clear_cache()
             print("Loading", name, flush=True)
@@ -65,7 +92,7 @@ class Pool:
         return self.models[name]
 
 
-def complete(body, chat):
+def _prepare(body, chat):
     name = body["model"]
     if name not in allowed:
         raise ValueError("Model outside configured pair")
@@ -79,7 +106,8 @@ def complete(body, chat):
         prompt = tokenizer.encode(prompt, add_special_tokens=False)
     else:
         prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
-    check_context(len(prompt), min(body["max_tokens"], 800), capacity)
+    max_tokens = min(body["max_tokens"], 800)
+    check_context(len(prompt), max_tokens, capacity)
     temp = max(0.0, min(2.0, float(body.get("temperature", 0.7))))
     top_p = max(0.0, min(1.0, float(body.get("top_p", 0.0))))
     min_p = max(0.0, min(0.5, float(body.get("min_p", 0.0))))
@@ -96,17 +124,38 @@ def complete(body, chat):
         presence_penalty=pres_val if pres_val and pres_val > 0.0 else None,
         presence_context_size=rep_ctx,
     )
-    text = ""
     stops = body.get("stop", []) + ["<|end_message|>", "<|content_model_end_sampling|>"]
-    for token in stream_generate(model, tokenizer, prompt,
-                                 max_tokens=min(body["max_tokens"], 800),
-                                 sampler=sampler,
-                                 logits_processors=processors):
+    return name, model, tokenizer, prompt, max_tokens, sampler, processors, stops
+
+
+def iter_tokens(body, chat):
+    name, model, tokenizer, prompt, max_tokens, sampler, processors, stops = _prepare(body, chat)
+    cache, delta_prompt = pool.acquire_cache(name, model, prompt)
+    kwargs = {"max_tokens": max_tokens, "sampler": sampler, "logits_processors": processors}
+    if cache is not None:
+        kwargs["prompt_cache"] = cache
+    text = ""
+    emitted = 0
+    gen_tokens = []
+    for token in stream_generate(model, tokenizer, delta_prompt, **kwargs):
         text += token.text
-        if any(s in text for s in stops):
+        if hasattr(token, "token"):
+            gen_tokens.append(token.token)
+        stopped = any(s in text for s in stops)
+        clean = text
+        for stop in stops:
+            clean = clean.split(stop)[0]
+        if len(clean) > emitted:
+            yield clean[emitted:]
+            emitted = len(clean)
+        if stopped:
             break
-    for stop in stops:
-        text = text.split(stop)[0]
+    if cache is not None:
+        pool.save_cache(name, prompt + gen_tokens, cache)
+
+
+def complete(body, chat):
+    text = "".join(iter_tokens(body, chat))
     if chat:
         text = text.split("<|content_text|>")[-1]
         return {"message": {"role": "assistant", "content": text.strip()}}
@@ -129,7 +178,27 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers["Content-Length"])
             if not 0 < size <= getattr(self.server, "max_request_bytes", REQUEST_BYTES):
                 return self.send_error(413)
-            result = complete(json.loads(self.rfile.read(size)), "chat" in self.path)
+            body = json.loads(self.rfile.read(size))
+            chat = "chat" in self.path
+            if body.get("stream"):
+                gen = iter_tokens(body, chat)
+                first = next(gen, "")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                for piece in ([first] if first else []):
+                    frame = {"choices": [{"delta": {"content": piece}} if chat else {"text": piece}]}
+                    self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+                    self.wfile.flush()
+                for piece in gen:
+                    frame = {"choices": [{"delta": {"content": piece}} if chat else {"text": piece}]}
+                    self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
+            result = complete(body, chat)
             data = json.dumps({"choices": [result]}).encode()
         except ContextFull:
             return self.send_error(413, "Context full")
