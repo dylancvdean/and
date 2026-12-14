@@ -20,10 +20,10 @@ from zipfile import BadZipFile
 
 if __package__:
     from .hardware import GIB, HERE, TIERS, catalog, detect
-    from .provision import model, runtime
+    from .provision import is_model_cached, model, runtime
 else:
     from hardware import GIB, HERE, TIERS, catalog, detect
-    from provision import model, runtime
+    from provision import is_model_cached, model, runtime
 
 BASE, RULES = "and/base", "and/instruct"
 OVERSIZE_HELP = "Choose a smaller preset, or confirm in Home → Local Models or with --allow-oversize."
@@ -108,6 +108,18 @@ class Controller:
                 raise ValueError(f"{message} {OVERSIZE_HELP}")
         self.select(tier, confirm=True)
 
+    def cached_tier(self):
+        order = [self.catalog.get("recommended", ""), *self.rows.keys()]
+        seen = set()
+        for tid in order:
+            if not tid or tid in seen or tid not in self.rows:
+                continue
+            seen.add(tid)
+            _, _, base, instruct, *_ = TIERS[tid]
+            if is_model_cached(self.cache, base) and is_model_cached(self.cache, instruct):
+                return tid
+        return ""
+
     def info(self):
         with self.lock:
             status = self.status.copy()
@@ -115,6 +127,7 @@ class Controller:
                 status.update(stage="error", message="Local runtime stopped", active="")
             active = status["active"]
             return {**self.catalog, **status, "preference": self.preference,
+                    "has_cached_model": bool(self.preference or self.cached_tier()),
                     "loom": TIERS[active][5] if active else 0}
 
     def update(self, **fields):
@@ -298,7 +311,7 @@ def main():
         thread = threading.Thread(target=control.serve_forever, daemon=True)
         thread.start()
         try:
-            tier = args.tier or controller.preference or ("" if desktop else controller.catalog["recommended"])
+            tier = args.tier or controller.preference or controller.cached_tier() or ("" if desktop else controller.catalog["recommended"])
             if tier:
                 controller.select_startup(tier, args.allow_oversize, desktop)
             if not desktop and controller.thread:

@@ -308,5 +308,6 @@ func _on_model_response(result: int, code: int, _headers: PackedStringArray, byt
 	model_panel.configure(data)
 	if offer_setup and pages.home.visible:
 		offer_setup = false
-		if str(data.get("preference", "")).is_empty() or data.get("stage") == "confirmation":
+		var has_model: bool = ready or bool(data.get("has_cached_model", false)) or not str(data.get("preference", "")).is_empty() or str(data.get("stage", "")) in ["downloading", "loading", "ready"]
+		if not has_model:
 			open_page("models")

@@ -1,5 +1,7 @@
 """Verified, resumable acquisition of pinned model and llama.cpp files."""
 import hashlib
+import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -24,18 +26,91 @@ def digest(path):
     return sha.hexdigest()
 
 
+def _stamp_path(path):
+    return path.with_name(path.name + ".verified.json")
+
+
+def _stamp_matches(path, size, sha):
+    stamp = _stamp_path(path)
+    if not stamp.is_file():
+        return False
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+        stat = path.stat()
+        return (data.get("sha") == sha and data.get("size") == stat.st_size
+                and data.get("mtime_ns") == stat.st_mtime_ns
+                and (size is None or stat.st_size == size))
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _write_stamp(path, sha):
+    try:
+        stat = path.stat()
+        _stamp_path(path).write_text(
+            json.dumps({"sha": sha, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
 def verified(path, size, sha):
     if not path.is_file():
         return False
+    if _stamp_matches(path, size, sha):
+        return True
     stat = path.stat()
-    return (size is None or stat.st_size == size) and digest(path) == sha
+    ok = (size is None or stat.st_size == size) and digest(path) == sha
+    if ok:
+        _write_stamp(path, sha)
+    return ok
 
 
-def fetch(url, destination, size, sha, progress=lambda received, total: None):
+def hf_cached_file(repo, revision, name):
+    roots = []
+    if os.environ.get("HF_HUB_CACHE"):
+        roots.append(Path(os.environ["HF_HUB_CACHE"]))
+    if os.environ.get("HF_HOME"):
+        roots.append(Path(os.environ["HF_HOME"]) / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    slug = "models--" + repo.replace("/", "--")
+    for base in roots:
+        candidate = base / slug / "snapshots" / revision / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def is_model_cached(cache, key):
+    asset = MODELS.get(key)
+    if not asset:
+        return False
+    repo, revision, files = asset["repo"], asset["revision"], asset["files"]
+    root = cache / "models" / key / revision
+    for name, (size, _) in files.items():
+        local = root / name
+        if local.is_file() and (size is None or local.stat().st_size == size):
+            continue
+        hf = hf_cached_file(repo, revision, name)
+        if hf and (size is None or hf.stat().st_size == size):
+            continue
+        return False
+    return True
+
+
+def fetch(url, destination, size, sha, progress=lambda received, total: None, hf_source=None):
     if verified(destination, size, sha):
-        progress(destination.stat().st_size, size)
         return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if hf_source is not None and verified(hf_source, size, sha):
+        try:
+            destination.unlink(missing_ok=True)
+            destination.symlink_to(hf_source.resolve())
+            _write_stamp(destination, sha)
+            return destination
+        except OSError:
+            pass
     part = destination.with_name(destination.name + ".partial")
     if not verified(part, size, sha):
         offset = part.stat().st_size if part.is_file() else 0
@@ -87,9 +162,12 @@ def model(cache, key, publish):
     total = sum(size for size, _ in files.values())
     for name, (size, sha) in files.items():
         publish(f"Checking {repo}: {name}", done, total)
+        hf = hf_cached_file(repo, revision, name)
         fetch(f"https://huggingface.co/{repo}/resolve/{revision}/{quote(name)}", root / name,
-              size, sha, lambda n, _: publish(f"Downloading {repo}: {name}", done + n, total))
+              size, sha, lambda n, _: publish(f"Downloading {repo}: {name}", done + n, total),
+              hf_source=hf)
         done += size
+        publish(f"Verified {repo}: {name}", done, total)
     weights = sorted(root / name for name in files if name.endswith(".gguf"))
     return weights[0] if weights else root
 
