@@ -14,6 +14,7 @@ signal secrets_changed(notes: String)
 signal rest_requested(kind: String)
 signal menu_requested()
 
+const World2DV5 = preload("res://client/world_2d_v5.gd")
 const World25D = preload("res://client/world_25d.gd")
 const DiceTray = preload("res://client/dice_tray.gd")
 const DialogueStage = preload("res://client/dialogue_stage.gd")
@@ -22,7 +23,10 @@ const PresetEditor = preload("res://client/preset_editor.gd")
 const LoomTree = preload("res://client/loom_tree.gd")
 const NeuralAudio = preload("res://client/neural_audio.gd")
 
-var world := World25D.new()
+var world_2d := World2DV5.new()
+var world_3d := World25D.new()
+var use_3d := false
+var world: Node = world_2d
 var ui_layer := CanvasLayer.new()
 var dice_tray := DiceTray.new()
 var dialogue_stage := DialogueStage.new()
@@ -35,6 +39,7 @@ var top_bar := HBoxContainer.new()
 var title_label := Label.new()
 var clock_label := Label.new()
 var status_label := Label.new()
+var view_toggle_btn := Button.new()
 var journal_box := RichTextLabel.new()
 var input_line := LineEdit.new()
 var send_btn := Button.new()
@@ -44,13 +49,19 @@ var active_actor_id := ""
 var nearest_npc_id := ""
 var orbiting := false
 var panning := false
+var last_snapshot := {}
 
 func _init():
-	add_child(world)
+	add_child(world_2d)
+	add_child(world_3d)
+	world_2d.visible = true
+	world_3d.visible = false
+	world = world_2d
 	add_child(audio)
 	add_child(ui_layer)
-	world.hex_clicked.connect(func(hx: int): hex_move_requested.emit(hx))
-	world.actor_clicked.connect(func(aid: String): dialogue_requested.emit(aid))
+	for w in [world_2d, world_3d]:
+		w.hex_clicked.connect(func(hx: int): hex_move_requested.emit(hx))
+		w.actor_clicked.connect(func(aid: String): dialogue_requested.emit(aid))
 	_build_ui()
 
 func _build_ui() -> void:
@@ -72,6 +83,10 @@ func _build_ui() -> void:
 	_add_toggle_btn("Sheet", paper_doll)
 	_add_toggle_btn("Presets", preset_editor)
 	_add_toggle_btn("Loom", loom_tree)
+
+	view_toggle_btn.text = "View: 2D"
+	view_toggle_btn.pressed.connect(toggle_view_mode)
+	top_bar.add_child(view_toggle_btn)
 
 	talk_btn.text = "Talk"
 	talk_btn.pressed.connect(func():
@@ -213,12 +228,25 @@ func set_status(text: String) -> void:
 func append_stream_chunk(chunk: String) -> void:
 	journal_box.text += chunk
 
+func toggle_view_mode() -> void:
+	use_3d = not use_3d
+	world_2d.visible = not use_3d
+	world_3d.visible = use_3d
+	world = world_3d if use_3d else world_2d
+	view_toggle_btn.text = "View: 3D" if use_3d else "View: 2D"
+	if not last_snapshot.is_empty():
+		world.render_snapshot(last_snapshot)
+		if not active_actor_id.is_empty():
+			world.frame_actor(active_actor_id)
+
 func render_snapshot(snap: Dictionary, actor_id: String, preset := {}, secret_notes := "") -> void:
+	last_snapshot = snap.duplicate(true)
 	active_actor_id = actor_id
 	title_label.text = "%s · %s" % [str(snap.get("title", "And RPG")), str(snap.get("site", {}).get("name", ""))]
 	var clk: Dictionary = snap.get("clock", {"day": 1, "hour": 9, "minute": 0})
 	clock_label.text = "Day %d · %02d:%02d · [%s]" % [int(clk.day), int(clk.hour), int(clk.minute), str(snap.get("grounding_mode", "balanced"))]
-	world.render_snapshot(snap)
+	world_2d.render_snapshot(snap)
+	world_3d.render_snapshot(snap)
 	if not actor_id.is_empty():
 		world.frame_actor(actor_id)
 		paper_doll.render_actor(snap, actor_id)
