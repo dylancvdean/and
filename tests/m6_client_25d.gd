@@ -10,14 +10,19 @@ const DialogueStage = preload("res://client/dialogue_stage.gd")
 const PaperDoll = preload("res://client/paper_doll.gd")
 const PresetEditor = preload("res://client/preset_editor.gd")
 const NeuralAudio = preload("res://client/neural_audio.gd")
+const LaunchMenuV5 = preload("res://client/launch_menu_v5.gd")
 
 func _initialize():
+	await _run_all()
+	print("PASS m6_client_25d")
+	quit()
+
+func _run_all() -> void:
 	assert(_test_zero_legacy_client_coupling())
 	assert(_test_25d_world_camera_lighting_and_aoe())
 	assert(_test_dice_tray_and_dialogue_stage_flow())
 	assert(_test_paper_doll_preset_editor_and_audio())
-	print("PASS m6_client_25d")
-	quit()
+	assert(await _test_launch_menu_layout_under_plain_node())
 
 func _test_zero_legacy_client_coupling() -> bool:
 	var files := [
@@ -146,4 +151,19 @@ func _test_paper_doll_preset_editor_and_audio() -> bool:
 	doll.queue_free()
 	editor.queue_free()
 	audio.queue_free()
+	return true
+
+func _test_launch_menu_layout_under_plain_node() -> bool:
+	var host_node := Node.new()
+	root.add_child(host_node)
+	var menu := LaunchMenuV5.new()
+	host_node.add_child(menu)
+	await process_frame
+	assert(menu.size.x >= 600.0 and menu.size.y >= 400.0)
+	assert(menu.pages.home.visible)
+	assert(menu.pages.home.size.x > 400.0 and menu.pages.home.size.y > 300.0)
+	for p in ["new", "resume", "models", "join", "home"]:
+		menu.open_page(p)
+		assert(menu.pages[p].visible)
+	host_node.queue_free()
 	return true

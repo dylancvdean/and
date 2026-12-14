@@ -17,6 +17,7 @@ var model_request: HTTPRequest
 var model_pending := false
 var offer_setup := true
 
+var bg := ColorRect.new()
 var stack := Control.new()
 var pages := {}
 var status_lbl := Label.new()
@@ -40,13 +41,8 @@ var join_port := LineEdit.new()
 var join_invite := LineEdit.new()
 
 func _ready():
-	set_anchors_preset(Control.PRESET_FULL_RECT)
-	var bg := ColorRect.new()
 	bg.color = Color(0.06, 0.07, 0.09, 1.0)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-
-	stack.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(stack)
 
 	_build_home()
@@ -55,6 +51,9 @@ func _ready():
 	_build_models()
 	_build_join()
 	open_page("home")
+	_sync_viewport_size()
+	if get_viewport() and not get_viewport().size_changed.is_connected(_sync_viewport_size):
+		get_viewport().size_changed.connect(_sync_viewport_size)
 
 	if OS.has_environment("AND_MODEL_CONTROL"):
 		model_request = HTTPRequest.new()
@@ -69,18 +68,26 @@ func _ready():
 		poll.start()
 		_fetch_models()
 
+func _sync_viewport_size() -> void:
+	var vp := get_viewport()
+	var rect := vp.get_visible_rect().size if vp else Vector2(1280, 800)
+	size = rect if rect.x >= 320.0 and rect.y >= 240.0 else Vector2(1280, 800)
+	bg.position = Vector2.ZERO
+	bg.size = size
+	stack.position = Vector2.ZERO
+	stack.size = size
+	for k in pages:
+		var scroll: ScrollContainer = pages[k]
+		scroll.position = Vector2(64, 48)
+		scroll.size = Vector2(maxf(320.0, size.x - 128.0), maxf(240.0, size.y - 88.0))
+
 func _make_page(id: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scroll.offset_left = 64
-	scroll.offset_right = -64
-	scroll.offset_top = 48
-	scroll.offset_bottom = -40
+	stack.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 14)
 	scroll.add_child(box)
-	stack.add_child(scroll)
 	pages[id] = scroll
 	return box
 
