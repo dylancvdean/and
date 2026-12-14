@@ -130,6 +130,8 @@ func _run():
 	assert(r_sell and "sells" in r_sell.state.journal.back())
 	var r_close := await game.turn(r_sell.state, "host", "/trade_close", "", -1)
 	assert(r_close and Campaign.snapshot(r_close.state, "host").v5_snap.trade.is_empty())
+	assert("concludes trade" in r_close.state.journal.back() and "bought" in r_close.state.journal.back())
+	assert(V5Bridge.recent_trades(r_close.state, npc_id, "host").size() == 2)
 
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")

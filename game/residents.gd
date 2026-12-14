@@ -603,6 +603,8 @@ static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: Str
 		sheet += "\nClues the visitor knows: " + " ".join(facts.clues_found)
 	if facts.get("quest_brief", ""):
 		sheet += "\nVisitor's party leads & purse (belongs to %s, NOT %s): %s" % [facts.visitor, facts.name, str(facts.quest_brief)]
+	if facts.get("recent_trades", []):
+		sheet += "\nRecent completed trades between %s and %s: %s." % [facts.visitor, facts.name, ", ".join(facts.recent_trades)]
 	if facts.get("activity", ""):
 		sheet += "\nRight now: " + str(facts.activity)
 	if facts.get("faction", ""):
@@ -716,6 +718,9 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 			facts.faction = "%s (%s toward the company)" % [s.factions[faction].name, Factions.stance(int(s.factions[faction].standing))]
 		if Chronicle.dead_names(s):
 			facts.departed = Chronicle.dead_names(s)
+		var trades: Array = s.get("v5", {}).get("trade_log", {}).get("%s::%s" % [id, actor], [])
+		if not trades.is_empty():
+			facts.recent_trades = trades.slice(-4)
 		var proposal := await _dialogue(models,facts,memory,action)
 		if proposal:
 			response = proposal.line

@@ -598,7 +598,12 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 				s.open_trade_npc = parts[1]
 				return "%s opens wares for trade." % Residents.display_name(s, parts[1])
 		"/trade_close":
+			var prev_npc := str(s.get("open_trade_npc", ""))
 			s.erase("open_trade_npc")
+			if not prev_npc.is_empty():
+				var recent := V5Bridge.recent_trades(s, prev_npc, actor)
+				if not recent.is_empty():
+					return "%s concludes trade with %s (%s)." % [s.party[actor].name, Residents.display_name(s, prev_npc), ", ".join(recent.slice(-3))]
 			return "Trade concluded."
 		"/buy":
 			if parts.size() == 3:

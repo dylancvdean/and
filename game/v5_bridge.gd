@@ -553,8 +553,10 @@ static func buy_item(s: Dictionary, actor_id: String, npc_id: String, item_id: S
 	buyer.inventory.append(item_id)
 	if str(inst.get("catalog_id", "")) == "camp_supplies":
 		v5.camp_supplies = int(v5.get("camp_supplies", 80)) + 10
+	_record_trade(v5, npc_id, actor_id, "bought %s (%d gp)" % [str(inst.name), price])
 	_sync_back_to_v4(s, v5)
 	s.open_trade_npc = npc_id
+	LongMemory.record_fact(v5, "trade", "%s bought %s from %s for %d gp." % [buyer.name, str(inst.name), seller.name, price], {"site": str(s.world.id), "actors": [actor_id, npc_id]})
 	return "%s buys %s from %s for %d gold crown%s." % [buyer.name, str(inst.name), seller.name, price, "" if price == 1 else "s"]
 
 static func sell_item(s: Dictionary, actor_id: String, npc_id: String, item_id: String) -> String:
@@ -576,9 +578,27 @@ static func sell_item(s: Dictionary, actor_id: String, npc_id: String, item_id: 
 	seller_pc.inventory.erase(item_id)
 	merchant.stock.append(item_id)
 	seller_pc.gold_gp = int(seller_pc.get("gold_gp", 0)) + val
+	_record_trade(v5, npc_id, actor_id, "sold %s (%d gp)" % [str(inst.name), val])
 	_sync_back_to_v4(s, v5)
 	s.open_trade_npc = npc_id
+	LongMemory.record_fact(v5, "trade", "%s sold %s to %s for %d gp." % [seller_pc.name, str(inst.name), merchant.name, val], {"site": str(s.world.id), "actors": [actor_id, npc_id]})
 	return "%s sells %s to %s for %d gold crown%s." % [seller_pc.name, str(inst.name), merchant.name, val, "" if val == 1 else "s"]
+
+static func _record_trade(v5: Dictionary, npc_id: String, actor_id: String, note: String) -> void:
+	if not v5.has("trade_log") or not v5.trade_log is Dictionary:
+		v5.trade_log = {}
+	var key := "%s::%s" % [npc_id, actor_id]
+	var entries: Array = v5.trade_log.get(key, [])
+	entries.append(note)
+	if entries.size() > 4:
+		entries = entries.slice(-4)
+	v5.trade_log[key] = entries
+
+static func recent_trades(s: Dictionary, npc_id: String, actor_id: String) -> Array:
+	if not s.has("v5") or not s.v5 is Dictionary:
+		return []
+	var key := "%s::%s" % [npc_id, actor_id]
+	return s.v5.get("trade_log", {}).get(key, []).duplicate()
 
 static func trade_view(s: Dictionary, actor_id: String, npc_id: String) -> Dictionary:
 	var v5 := ensure(s)
