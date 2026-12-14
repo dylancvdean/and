@@ -19,6 +19,7 @@ const PaperDoll = preload("res://client/paper_doll.gd")
 const DialogueStage = preload("res://client/dialogue_stage.gd")
 const LoomTree = preload("res://client/loom_tree.gd")
 const World25D = preload("res://client/world_25d.gd")
+const TradePanel = preload("res://client/trade_panel.gd")
 const SURFACE_COLORS = {
 	"fire": Color("ff5a1f88"),
 	"oil": Color("2a231c99"),
@@ -104,6 +105,7 @@ var dice_tray := DiceTray.new()
 var paper_doll := PaperDoll.new()
 var dialogue_stage := DialogueStage.new()
 var loom_tree := LoomTree.new()
+var trade_panel := TradePanel.new()
 var view_25d_box: SubViewportContainer
 var world_25d
 var btn_25d: Button
@@ -233,6 +235,7 @@ func pick(cell: int) -> bool:
 		npc_head.add_theme_color_override("font_color",GOLD)
 		group.add_child(npc_head)
 		push_button(group,"Greet",choose.bind("/talk "+npc.id,cell))
+		push_button(group,"Trade",choose.bind("/trade "+npc.id,cell))
 		push_button(group,"Dialogue Stage",func():
 			context.hide()
 			open_dialogue_stage(npc))
@@ -444,6 +447,18 @@ func _ready():
 	loom_tree.z_index = 45
 	loom_tree.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
 	add_child(loom_tree)
+	trade_panel.visible = false
+	trade_panel.position = Vector2(140, 120)
+	trade_panel.size = Vector2(640, 440)
+	trade_panel.z_index = 55
+	trade_panel.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
+	trade_panel.buy_requested.connect(func(nid: String, iid: String):
+		send("/buy %s %s" % [nid, iid]))
+	trade_panel.sell_requested.connect(func(nid: String, iid: String):
+		send("/sell %s %s" % [nid, iid]))
+	trade_panel.trade_closed.connect(func():
+		send("/trade_close"))
+	add_child(trade_panel)
 	add_child(prologue)
 	prologue.dismissed.connect(func(meet_patron: bool):
 		ambience.play_page()
@@ -939,6 +954,11 @@ func present(data: Dictionary, notice: String):
 		loom_tree.render_tree(data.v5_snap.get("loom_tree", {}))
 	if view_25d_box and view_25d_box.visible and world_25d and data.has("v5_snap"):
 		world_25d.render_snapshot(data.v5_snap)
+	var trade_info: Dictionary = data.get("v5_snap", {}).get("trade", {})
+	if not trade_info.is_empty():
+		trade_panel.render_trade(trade_info)
+	elif trade_panel.visible:
+		trade_panel.visible = false
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
 	in_range.clear()
 	for cell in reachable:
@@ -1149,6 +1169,9 @@ func _unhandled_input(event):
 		paper_doll.hide()
 		dialogue_stage.hide()
 		loom_tree.hide()
+		if trade_panel.visible:
+			trade_panel.hide()
+			send("/trade_close")
 		input.release_focus()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and is_instance_valid(dice_tray) and dice_tray.animating:

@@ -592,6 +592,20 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 		"/equip":
 			if parts.size() >= 2:
 				return V5Bridge.equip_item(s, actor, parts[1], parts[2] if parts.size() >= 3 else "")
+		"/trade":
+			if parts.size() == 2:
+				V5Bridge.ensure_npc_stock(s, parts[1])
+				s.open_trade_npc = parts[1]
+				return "%s opens wares for trade." % Residents.display_name(s, parts[1])
+		"/trade_close":
+			s.erase("open_trade_npc")
+			return "Trade concluded."
+		"/buy":
+			if parts.size() == 3:
+				return V5Bridge.buy_item(s, actor, parts[1], parts[2])
+		"/sell":
+			if parts.size() == 3:
+				return V5Bridge.sell_item(s, actor, parts[1], parts[2])
 		"/autopilot":
 			if parts.size() == 3 and parts[2] in ["on","off"]:
 				return V5Bridge.set_autopilot(s, parts[1], parts[2] == "on")
@@ -921,6 +935,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	if tile == -1 and action.begins_with("/use "):
 		return await use_object(s,actor,action)
 	if tile != -1:
+		s.erase("open_trade_npc")
 		var move := {}
 		var fighting: bool = not s.combat.is_empty()
 		if action == "/jump":

@@ -114,6 +114,23 @@ func _run():
 	assert("Ashen Crown" in flaky.last_prompt and "Rowan" in flaky.last_prompt, "seed_secrets should pass v4 story title and party")
 	assert("Mira" in seeded.notes)
 
+	# 10. Lazy NPC trade stock + trade-intent detection + authoritative /buy, /sell, /trade_close
+	assert(Residents.wants_trade("I need gear for a journey"))
+	assert(not Residents.wants_trade("Who rules these lands?"))
+	var r_tr := await game.turn(s, "host", "/trade " + npc_id, "", -1)
+	assert(r_tr and r_tr.state.get("open_trade_npc", "") == npc_id)
+	var tsnap: Dictionary = Campaign.snapshot(r_tr.state, "host").v5_snap.trade
+	assert(not tsnap.is_empty() and tsnap.wares.size() >= 4, "Lazy NPC stock should populate wares")
+	var ware_id: String = str(tsnap.wares[0].id)
+	var before_gold: int = int(tsnap.gold_gp)
+	var r_buy := await game.turn(r_tr.state, "host", "/buy %s %s" % [npc_id, ware_id], "", -1)
+	assert(r_buy and "buys" in r_buy.state.journal.back())
+	assert(int(Campaign.snapshot(r_buy.state, "host").v5_snap.trade.gold_gp) < before_gold)
+	var r_sell := await game.turn(r_buy.state, "host", "/sell %s %s" % [npc_id, ware_id], "", -1)
+	assert(r_sell and "sells" in r_sell.state.journal.back())
+	var r_close := await game.turn(r_sell.state, "host", "/trade_close", "", -1)
+	assert(r_close and Campaign.snapshot(r_close.state, "host").v5_snap.trade.is_empty())
+
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")
 	quit(0)

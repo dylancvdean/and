@@ -38,18 +38,30 @@ const ROLE_TO_SRD = {
 }
 
 const CLASS_STARTER_GEAR = {
-	"fighter": ["longsword", "chain_mail", "shield", "potion_healing"],
-	"wizard": ["quarterstaff", "dagger", "potion_healing"],
-	"cleric": ["mace", "scale_mail", "shield", "potion_healing"],
-	"ranger": ["longbow", "shortsword", "studded_leather", "potion_healing"],
-	"paladin": ["longsword", "chain_mail", "shield", "potion_healing"],
-	"rogue": ["rapier", "dagger", "leather_armor", "thieves_tools", "potion_healing"],
-	"barbarian": ["greataxe", "handaxe", "potion_healing"],
-	"bard": ["rapier", "leather_armor", "potion_healing"],
-	"druid": ["quarterstaff", "leather_armor", "potion_healing"],
-	"monk": ["shortsword", "dart", "potion_healing"],
-	"sorcerer": ["dagger", "potion_healing"],
-	"warlock": ["dagger", "leather_armor", "potion_healing"]
+	"fighter": ["longsword", "chain_mail", "shield", "potion_of_healing"],
+	"wizard": ["quarterstaff", "dagger", "potion_of_healing"],
+	"cleric": ["mace", "scale_mail", "shield", "potion_of_healing"],
+	"ranger": ["longbow", "shortsword", "studded_leather", "potion_of_healing"],
+	"paladin": ["longsword", "chain_mail", "shield", "potion_of_healing"],
+	"rogue": ["rapier", "dagger", "leather_armor", "thieves_tools", "potion_of_healing"],
+	"barbarian": ["greataxe", "handaxe", "potion_of_healing"],
+	"bard": ["rapier", "leather_armor", "potion_of_healing"],
+	"druid": ["quarterstaff", "leather_armor", "potion_of_healing"],
+	"monk": ["shortsword", "dagger", "potion_of_healing"],
+	"sorcerer": ["dagger", "potion_of_healing"],
+	"warlock": ["dagger", "leather_armor", "potion_of_healing"]
+}
+
+const ROLE_STOCK = {
+	"tinker": ["torch", "oil_flask", "hempen_rope", "crowbar", "camp_supplies", "thieves_tools", "travelers_cloak"],
+	"peddler": ["torch", "oil_flask", "hempen_rope", "camp_supplies", "travelers_boots", "travelers_cloak", "healers_kit"],
+	"merchant": ["torch", "oil_flask", "hempen_rope", "camp_supplies", "healers_kit", "potion_of_healing", "travelers_cloak"],
+	"smith": ["dagger", "handaxe", "shortsword", "longsword", "shield", "iron_helm", "leather_armor"],
+	"guard": ["dagger", "shortsword", "shield", "torch", "hempen_rope", "camp_supplies"],
+	"knight": ["dagger", "longsword", "shield", "iron_helm", "camp_supplies", "healers_kit"],
+	"apothec": ["healers_kit", "potion_of_healing", "antitoxin", "oil_flask", "alchemists_fire", "camp_supplies"],
+	"herb": ["healers_kit", "potion_of_healing", "antitoxin", "camp_supplies", "torch"],
+	"default": ["torch", "hempen_rope", "oil_flask", "camp_supplies", "dagger", "travelers_boots", "healers_kit"]
 }
 
 const DEFAULT_SPELLS = {
@@ -479,6 +491,124 @@ static func recalled_memory_block(s: Dictionary, query_text: String, actor_id :=
 	var site_id := str(s.world.id) if s.has("world") else "court"
 	return LongMemory.format_recalled_block(s.v5, query_text, {"site": site_id, "actor": actor_id}, 4)
 
+# ---- M1/M3: Lazy NPC Stock & Authoritative Trading ----
+
+static func _stock_catalog_for(role: String) -> Array:
+	var low := role.to_lower()
+	for key in ROLE_STOCK:
+		if key != "default" and key in low:
+			return ROLE_STOCK[key]
+	return ROLE_STOCK["default"]
+
+static func ensure_npc_stock(s: Dictionary, npc_id: String) -> Array:
+	var v5 := ensure(s)
+	if npc_id not in v5.actors:
+		return []
+	var npc: Dictionary = v5.actors[npc_id]
+	if npc.has("stock") and npc.stock is Array and not npc.stock.is_empty():
+		return npc.stock
+	var stock := []
+	var role := str(npc.get("role", ""))
+	for cat_id in _stock_catalog_for(role):
+		if cat_id in Items.CATALOG:
+			var iid := "ware_%s_%s" % [npc_id.replace(":", "_"), cat_id]
+			if iid not in v5.items:
+				var inst := Items.create_instance(iid, cat_id)
+				if not inst.is_empty():
+					v5.items[iid] = inst
+					stock.append(iid)
+			else:
+				stock.append(iid)
+	npc.stock = stock
+	return stock
+
+static func _buy_price(inst: Dictionary, rapport: int) -> int:
+	var base := maxi(1, int(Items.template(inst).get("value_gp", 5)))
+	if rapport >= 1:
+		return maxi(1, int(round(base * 0.9)))
+	if rapport < 0:
+		return maxi(1, int(round(base * 1.15)))
+	return base
+
+static func _sell_price(inst: Dictionary) -> int:
+	return maxi(1, int(floor(float(Items.template(inst).get("value_gp", 2)) * 0.5)))
+
+static func buy_item(s: Dictionary, actor_id: String, npc_id: String, item_id: String) -> String:
+	var v5 := ensure(s)
+	ensure_npc_stock(s, npc_id)
+	if actor_id not in v5.actors or npc_id not in v5.actors or item_id not in v5.items:
+		return ""
+	var buyer: Dictionary = v5.actors[actor_id]
+	var seller: Dictionary = v5.actors[npc_id]
+	var stock: Array = seller.get("stock", [])
+	if item_id not in stock:
+		return ""
+	var inst: Dictionary = v5.items[item_id]
+	var price := _buy_price(inst, int(seller.get("rapport", 0)))
+	if int(buyer.get("gold_gp", 0)) < price:
+		return "%s does not have enough gold (%d needed, %d carried)." % [buyer.name, price, int(buyer.get("gold_gp", 0))]
+	buyer.gold_gp = int(buyer.get("gold_gp", 0)) - price
+	seller.gold_gp = int(seller.get("gold_gp", 0)) + price
+	stock.erase(item_id)
+	buyer.inventory.append(item_id)
+	if str(inst.get("catalog_id", "")) == "camp_supplies":
+		v5.camp_supplies = int(v5.get("camp_supplies", 80)) + 10
+	_sync_back_to_v4(s, v5)
+	s.open_trade_npc = npc_id
+	return "%s buys %s from %s for %d gold crown%s." % [buyer.name, str(inst.name), seller.name, price, "" if price == 1 else "s"]
+
+static func sell_item(s: Dictionary, actor_id: String, npc_id: String, item_id: String) -> String:
+	var v5 := ensure(s)
+	ensure_npc_stock(s, npc_id)
+	if actor_id not in v5.actors or npc_id not in v5.actors or item_id not in v5.items:
+		return ""
+	var seller_pc: Dictionary = v5.actors[actor_id]
+	var merchant: Dictionary = v5.actors[npc_id]
+	if item_id not in seller_pc.get("inventory", []):
+		return ""
+	var inst: Dictionary = v5.items[item_id]
+	var val := _sell_price(inst)
+	# Unequip if currently worn.
+	var eq: Dictionary = seller_pc.get("equipment", {})
+	for slot in eq.keys():
+		if str(eq[slot]) == item_id:
+			eq.erase(slot)
+	seller_pc.inventory.erase(item_id)
+	merchant.stock.append(item_id)
+	seller_pc.gold_gp = int(seller_pc.get("gold_gp", 0)) + val
+	_sync_back_to_v4(s, v5)
+	s.open_trade_npc = npc_id
+	return "%s sells %s to %s for %d gold crown%s." % [seller_pc.name, str(inst.name), merchant.name, val, "" if val == 1 else "s"]
+
+static func trade_view(s: Dictionary, actor_id: String, npc_id: String) -> Dictionary:
+	var v5 := ensure(s)
+	if actor_id not in v5.actors or npc_id not in v5.actors:
+		return {}
+	var stock_ids := ensure_npc_stock(s, npc_id)
+	var buyer: Dictionary = v5.actors[actor_id]
+	var npc: Dictionary = v5.actors[npc_id]
+	var rapport := int(npc.get("rapport", 0))
+	var wares := []
+	for iid in stock_ids:
+		if iid in v5.items:
+			var inst: Dictionary = v5.items[iid]
+			wares.append({
+				"id": iid, "name": str(inst.name), "category": str(Items.template(inst).get("category", "gear")),
+				"weight": float(inst.get("weight", 1.0)), "price": _buy_price(inst, rapport)
+			})
+	var pack := []
+	for iid in buyer.get("inventory", []):
+		if iid in v5.items:
+			var inst: Dictionary = v5.items[iid]
+			pack.append({
+				"id": iid, "name": str(inst.name), "category": str(Items.template(inst).get("category", "gear")),
+				"weight": float(inst.get("weight", 1.0)), "price": _sell_price(inst)
+			})
+	return {
+		"npc_id": npc_id, "npc_name": str(npc.name), "npc_role": str(npc.get("role", "Local")),
+		"gold_gp": int(buyer.get("gold_gp", 0)), "wares": wares, "pack": pack
+	}
+
 # ---- M6: Unified Snapshot Projection for PaperDoll, World25D, LoomTree & Surfaces ----
 
 static func project_snapshot(s: Dictionary, actor_id: String) -> Dictionary:
@@ -508,6 +638,8 @@ static func project_snapshot(s: Dictionary, actor_id: String) -> Dictionary:
 				"summary": str(j.back()).get_slice("\n", 0).left(42) if not j.is_empty() else "Branch"
 			}
 		loom_tree_data = {"head": str(lh.get("head", "")), "order": lh.get("order", []).duplicate(), "nodes": nodes_summary}
+	var trade_npc: String = str(s.get("open_trade_npc", ""))
+	var trade_data := trade_view(s, actor_id, trade_npc) if not trade_npc.is_empty() else {}
 	return {
 		"site": site_v5,
 		"actors": actors_out,
@@ -516,5 +648,6 @@ static func project_snapshot(s: Dictionary, actor_id: String) -> Dictionary:
 		"camp_supplies": int(v5.get("camp_supplies", 80)),
 		"bounty": int(v5.get("bounties", {}).get(site_id, 0)),
 		"confrontation": v5.get("active_confrontation", {}).duplicate(true),
-		"loom_tree": loom_tree_data
+		"loom_tree": loom_tree_data,
+		"trade": trade_data
 	}
