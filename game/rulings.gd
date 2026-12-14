@@ -201,7 +201,30 @@ static func apply(s, actor, op, proposal) -> String:
 		var bonds: Dictionary = s.residents[present[0]].bonds
 		bonds[actor] = clampi(bonds.get(actor,0) + delta,-3,3)
 		return ("Rapport %d" if s.has("story") else "Keeper rapport %d") % bonds[actor]
-	if op != "attempt" or not Reach.text_ok(proposal.get("object"),20):
+	if op != "attempt":
+		return ""
+	# Bounded composable world effects on freeform attempts:
+	if proposal.has("supply") and proposal.supply in [Party.TONIC, Party.ANTITOXIN, Party.SMOKE, Party.OIL]:
+		var pc: Dictionary = s.party[actor]
+		if pc.inventory.count(proposal.supply) < 4:
+			pc.inventory.append(proposal.supply)
+			return "%s recovers %s." % [pc.name, proposal.supply]
+		return ""
+	if proposal.has("condition") and proposal.condition in ["Blessed", "Poisoned", "Frightened", "Prone"]:
+		var pc: Dictionary = s.party[actor]
+		if proposal.condition not in pc.conditions:
+			pc.conditions.append(proposal.condition)
+			return "%s becomes %s." % [pc.name, proposal.condition]
+		return ""
+	if proposal.has("gold") and s.has("quests") and typeof(proposal.gold) in [TYPE_INT, TYPE_FLOAT]:
+		var delta := clampi(int(proposal.gold), -25, 15)
+		if delta < 0 and int(s.quests.get("gold", 0)) < absi(delta):
+			return ""
+		if delta != 0:
+			s.quests.gold = maxi(0, int(s.quests.get("gold", 0)) + delta)
+			return "Gold %+d crowns (%d held)." % [delta, int(s.quests.gold)]
+		return ""
+	if not Reach.text_ok(proposal.get("object"),20):
 		return ""
 	var label: String = proposal.object.strip_edges()
 	if "\n" in label or ":" in label or label.to_lower() in ["none","null"]:
@@ -224,7 +247,11 @@ static func apply(s, actor, op, proposal) -> String:
 static func extract(s,actor,op,prose,models) -> String:
 	if not models or not prose or op not in ["attempt","talk"]:
 		return ""
-	var question := """If an enduring small physical object or marking was left on the ground here, return {"object":"short label"}. Otherwise return {}. No inventory, landmarks or characters."""
+	var question := """Extract ONE bounded mechanical consequence from this narration, or return {}. Allowed single-key JSON forms:
+- {"object":"short label"} if an enduring physical mark/object was left on the ground
+- {"supply":"Tonic"|"Antitoxin"|"Smoke vial"|"Whetstone oil"} if the character salvaged/improvised a common supply
+- {"condition":"Blessed"|"Poisoned"|"Frightened"|"Prone"} if a condition was clearly inflicted or granted
+- {"gold":-25..15} if gold crowns were spent (negative, e.g. bribe/tip) or recovered (positive, small find)"""
 	if op == "talk":
 		question = """If the speaker's trust changed, return {"bond":"warmer"} or {"bond":"cooler"}. Otherwise return {}."""
 	var effect = await models.structured(question + "\nNarration: " + prose)

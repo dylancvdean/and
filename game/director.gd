@@ -514,10 +514,22 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 	if models and "config" in models and models.config is Dictionary:
 		guard_on = bool(models.config.get("review_guard", true))
 		base_temp = float(models.config.get("base_temp", 0.72))
+	var gmode: String = str(s.get("grounding_mode", "balanced"))
 	var alt_ov := {"temperature": clampf(base_temp + 0.06, 0.0, 1.8), "top_p": 0.92}
 
-	# Low-stakes or unguarded turns: fast 1x Base with context-flush rescue on any defect.
-	if not guard_on or not _is_high_stakes(result):
+	# Fast streaming / deterministic-only mode: 1x Base + <1ms defect filter (skips Instruct grounding review).
+	if gmode == "stream_fast":
+		var raw_fast = await Memory.request(s, models, false, prompt, suffix, 2)
+		var cf_fast := _clean_prose(str(raw_fast))
+		if narration_defect(s, cf_fast, action).is_empty():
+			return cf_fast
+		var raw_retry = await Memory.request(s, models, false, prompt, suffix, 0, alt_ov)
+		var cr := _clean_prose(str(raw_retry))
+		return cr if narration_defect(s, cr, action).is_empty() else ""
+
+	# Low-stakes or unguarded turns (or stream_async): fast 1x Base with context-flush rescue.
+	var use_best2: bool = guard_on and (gmode == "strict" or (gmode == "balanced" and _is_high_stakes(result)))
+	if not use_best2:
 		var raw1 = await Memory.request(s, models, false, prompt, suffix, 2)
 		var c1 := _clean_prose(str(raw1))
 		if await grounded(s,action,result,c1):

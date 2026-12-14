@@ -10,6 +10,7 @@ const Factions = preload("res://game/factions.gd")
 const Party = preload("res://game/party.gd")
 const People = preload("res://game/people.gd")
 const Stories = preload("res://game/stories.gd")
+const Grid = preload("res://game/board.gd")
 # Daily routines by role keyword: where a resident's attention is each phase.
 const ROUTINES = {
 	"keep":["unbarring the doors","haggling with carters","watching the road","banking the hearth"],
@@ -61,9 +62,106 @@ const CAST = {
 }
 const TOPICS = ["greeting","identity","survey","courier","local"]
 const SHIFTS = {"warmer":1,"cooler":-1,"steady":0}
+const AMBIENT_CAST = [
+	{"name":"Bramwell","role":"Road peddler","appearance":"b9845a","voice":"profile1",
+		"goal":"I trade salt, lamp oil, and road gossip to anyone whose silver rings true."},
+	{"name":"Maren Ash","role":"Off-duty scout","appearance":"6d9b85","voice":"profile3",
+		"goal":"I am nursing a bruised shoulder and tracking whatever drove the game off the ridge."},
+	{"name":"Oswin Bell","role":"Traveling tinker","appearance":"8f82b8","voice":"profile6",
+		"goal":"I mend buckles and locks for coin, and I hear half the secrets spoken in the yard."},
+	{"name":"Cora Flint","role":"Hearth singer","appearance":"c97777","voice":"profile8",
+		"goal":"I collect old ballads and recent warnings before the winter roads close."},
+	{"name":"Dorian Pike","role":"Caravan guard","appearance":"7099ad","voice":"profile2",
+		"goal":"My wagon lost an axle two miles back; I will pay well for safe escort or news."},
+	{"name":"Hester Reed","role":"Herb gatherer","appearance":"a99a5b","voice":"profile5",
+		"goal":"The bog-roots are turning black at the stems, and I mean to learn why."}
+]
+
+static func _taken_names(s: Dictionary) -> Array:
+	var out := []
+	for pc in s.get("party", {}).values():
+		out.append(str(pc.get("name", "")).to_lower())
+	for person in s.get("residents", {}).values():
+		out.append(str(person.get("name", "")).to_lower())
+	for list in s.get("site_cast", {}).values():
+		for npc in list:
+			out.append(str(npc.get("name", "")).to_lower())
+	return out
+
+static func ensure_site_cast(s: Dictionary) -> void:
+	if not s.has("story") or not s.get("world") is Dictionary:
+		return
+	if not s.has("site_cast"):
+		s.site_cast = {}
+	var taken := _taken_names(s)
+	var seed_base: int = abs(hash(str(s.story.get("title", "story"))))
+	var cursor := seed_base % AMBIENT_CAST.size()
+	for site_id in s.world.get("places", {}):
+		if site_id in s.site_cast:
+			continue
+		var scene := World.scene_at(s, site_id)
+		if scene.is_empty() or not scene.has("keeper"):
+			continue
+		var reserved := {}
+		for key in ["keeper", "gate", "relic"]:
+			if scene.has(key):
+				reserved[int(scene[key])] = true
+		if site_id == s.world.id:
+			reserved[int(s.get("at", -1))] = true
+		var place: Dictionary = s.world.places[site_id]
+		for exit_tile in place.get("exits", {}).values():
+			reserved[int(exit_tile)] = true
+		var dists := Grid.distances(scene, int(scene.keeper))
+		var candidates := []
+		for tile in dists:
+			var t := int(tile)
+			var d := int(dists[tile])
+			if d >= 2 and d <= 6 and t not in reserved and Grid.occupiable(scene, t):
+				candidates.append([d, t])
+		candidates.sort_custom(func(a, b): return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+		var want := 2 if site_id == "court" else 1
+		var group := []
+		for i in mini(want, candidates.size()):
+			var tmpl: Dictionary = AMBIENT_CAST[cursor % AMBIENT_CAST.size()]
+			cursor += 1
+			var npc_name: String = tmpl.name
+			while npc_name.to_lower() in taken:
+				npc_name += " II"
+			taken.append(npc_name.to_lower())
+			var tile_pick: int = candidates[i][1]
+			reserved[tile_pick] = true
+			group.append({
+				"id": "cast:%s:%d" % [site_id, i + 1],
+				"at": tile_pick,
+				"name": npc_name,
+				"role": tmpl.role,
+				"goal": tmpl.goal,
+				"appearance": tmpl.appearance,
+				"voice": tmpl.voice,
+				"bonds": {},
+				"contacts": {}
+			})
+		if not group.is_empty():
+			s.site_cast[site_id] = group
+
+static func find_cast(s: Dictionary, site_id: String, id: String) -> Dictionary:
+	for npc in s.get("site_cast", {}).get(site_id, []):
+		if str(npc.get("id", "")) == id:
+			return npc
+	return {}
+
+static func display_name(s: Dictionary, id: String) -> String:
+	if id in s.get("residents", {}):
+		return str(s.residents[id].name)
+	var cast_npc := find_cast(s, str(s.world.id), id)
+	if not cast_npc.is_empty():
+		return str(cast_npc.name)
+	return id
 
 static func initialize(s: Dictionary) -> void:
 	if "residents" in s:
+		if s.has("story") and not s.has("site_cast"):
+			ensure_site_cast(s)
 		return
 	s.residents = CAST.duplicate(true)
 	if s.has("story"):
@@ -77,6 +175,8 @@ static func initialize(s: Dictionary) -> void:
 		# Older campaigns may already have a companion with this name.
 		while s.party.values().any(func(pc): return pc.name.to_lower() == person.name.to_lower()):
 			person.name += " II"
+	if s.has("story"):
+		ensure_site_cast(s)
 
 static func _bonds(s: Dictionary, id: String) -> Dictionary:
 	return s.get("residents",{}).get(id,{}).get("bonds",{})
@@ -164,6 +264,22 @@ static func valid(s: Dictionary) -> bool:
 			var visits = memory.get("visits")
 			if typeof(visits) not in [TYPE_INT,TYPE_FLOAT] or visits <= 0 or visits != int(visits):
 				return false
+	if s.has("site_cast"):
+		if not s.site_cast is Dictionary:
+			return false
+		for site_id in s.site_cast:
+			var list = s.site_cast[site_id]
+			if not list is Array or list.size() > 6:
+				return false
+			for npc in list:
+				if not npc is Dictionary or not npc.has_all(["id","at","name","role","goal","appearance","voice","bonds","contacts"]):
+					return false
+				if not _line(npc.get("id"),64) or not _line(npc.get("name"),48) or not _line(npc.get("role"),48) or not _line(npc.get("goal"),Stories.GOAL_LIMIT):
+					return false
+				if typeof(npc.get("at")) not in [TYPE_INT,TYPE_FLOAT] or npc.get("voice") not in VOICES:
+					return false
+				if not npc.get("bonds") is Dictionary or not npc.get("contacts") is Dictionary:
+					return false
 	return true
 
 static func routine(person: Dictionary, turn: int) -> String:
@@ -182,9 +298,15 @@ static func public_view(s: Dictionary, actor: String) -> Array:
 		return []
 	var person: Dictionary = s.residents[id]
 	var scores := _bonds(s,id)
-	return [{"id":id,"post_id":person.post,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
+	var out := [{"id":id,"post_id":person.post,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
 		"voice":person.voice,"appearance":person.appearance,
 		"rapport":int(scores.get(actor,0)),"met":actor in scores,"invite":invite_refusal(s,actor,id).is_empty()}]
+	for npc in s.get("site_cast", {}).get(str(s.world.id), []):
+		var bonds: Dictionary = npc.get("bonds", {})
+		out.append({"id":npc.id,"post_id":"","at":int(npc.at),"name":npc.name,"role":npc.role,
+			"voice":npc.voice,"appearance":npc.appearance,
+			"rapport":int(bonds.get(actor,0)),"met":actor in bonds,"invite":false})
+	return out
 
 const RECRUIT_RAPPORT = 2
 const INVITATIONS = ["join us","join me","join the party","join our","join my","join the company","join the expedition",
@@ -353,9 +475,7 @@ static func _topic(action: String) -> String:
 		return "greeting"
 	return "local"
 
-static func _story_advice(s: Dictionary, id: String, topic: String, world: Dictionary) -> String:
-	var person: Dictionary = s.residents[id]
-	var site_id: String = s.world.id
+static func _story_advice(s: Dictionary, person: Dictionary, topic: String, world: Dictionary) -> String:
 	var exits: Dictionary = world.get("exits", {})
 	var lore := Sites.discovered_lore(s)
 	if topic == "survey":
@@ -374,11 +494,12 @@ static func _story_advice(s: Dictionary, id: String, topic: String, world: Dicti
 		return "So you've seen the marks out there yourself. %s" % person.goal
 	return person.goal
 
-static func _advice(s: Dictionary, id: String, topic: String, quest: Dictionary, world: Dictionary) -> String:
+static func _advice(s: Dictionary, id: String, topic: String, quest: Dictionary, world: Dictionary, person_override := {}) -> String:
+	var person: Dictionary = person_override if not person_override.is_empty() else s.residents[id]
 	if topic == "identity":
-		return "%s, %s. %s" % [s.residents[id].name,s.residents[id].role.to_lower(),s.residents[id].goal]
+		return "%s, %s. %s" % [person.name,person.role.to_lower(),person.goal]
 	if s.has("story"):
-		return _story_advice(s, id, topic, world)
+		return _story_advice(s, person, topic, world)
 	if topic == "survey":
 		if world.scraps == 4:
 			return "The guilds finally share the chart. Every pilot has a copy."
@@ -502,22 +623,31 @@ static func _revives(departed: Array, reply: String) -> bool:
 	return false
 
 static func talk(s: Dictionary, actor: String, id: String, action: String, models) -> String:
-	if s.combat or actor not in s.party or id != local_id(s) or s.party[actor].at != s.scene.keeper or not Chronicle.alive(s, id):
+	if s.combat or actor not in s.party:
 		return ""
+	var is_cast := false
+	var person := {}
+	if id == local_id(s) and id in s.residents and s.party[actor].at == s.scene.keeper and Chronicle.alive(s, id):
+		person = s.residents[id]
+	else:
+		var cast_npc := find_cast(s, str(s.world.id), id)
+		if cast_npc.is_empty() or int(s.party[actor].at) != int(cast_npc.at):
+			return ""
+		person = cast_npc
+		is_cast = true
 	action = action.strip_edges()
 	if action.is_empty() or action == "/talk " + id:
 		action = "Hello"
 	if not _line(action,500):
 		return ""
-	var person: Dictionary = s.residents[id]
-	var scores := _bonds(s,id)
+	var scores: Dictionary = person.bonds if is_cast else _bonds(s,id)
 	var base := int(scores.get(actor,0))
-	var score := clampi(base + Factions.attitude(s, id), -3, 3)
+	var score := clampi(base + (0 if is_cast else Factions.attitude(s, id)), -3, 3)
 	var memory: Dictionary = person.contacts.get(actor,{})
 	var quest := Survey.public_view(s)
 	var world := World.public_view(s)
 	var topic := _topic(action)
-	var advice := _advice(s,id,topic,quest,world).replace("\n"," ").replace("\r"," ")
+	var advice := _advice(s,id,topic,quest,world,person).replace("\n"," ").replace("\r"," ")
 	var pc: String = s.party[actor].name
 	var response := _scripted(person,pc,memory,score,advice,world,topic)
 	var shift := 0
@@ -546,7 +676,7 @@ static func talk(s: Dictionary, actor: String, id: String, action: String, model
 		var known := Chronicle.heard(s, str(s.world.id), 3)
 		if known:
 			facts.ledger = known
-		var faction := Factions.of_resident(s, id)
+		var faction := "" if is_cast else Factions.of_resident(s, id)
 		if faction:
 			facts.faction = "%s (%s toward the company)" % [s.factions[faction].name, Factions.stance(int(s.factions[faction].standing))]
 		if Chronicle.dead_names(s):

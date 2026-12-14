@@ -14,6 +14,7 @@ const Ambience = preload("res://client/ambience.gd")
 const Assets = preload("res://client/assets.gd")
 const Props = preload("res://client/props.gd")
 const Loom = preload("res://client/loom.gd")
+const DiceTray = preload("res://client/dice_tray.gd")
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
 	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
@@ -86,6 +87,8 @@ var sound_btn: Button
 var dashboard := Dashboard.new()
 var history := History.new()
 var loom := Loom.new()
+var dice_tray := DiceTray.new()
+var last_dice_entry := ""
 const Glyph = preload("res://client/glyph.gd")
 const PartyRules = preload("res://game/party.gd")
 const PAGES = {KEY_P:"Party",KEY_M:"Region",KEY_J:"History",KEY_K:"Loom",KEY_V:"Voices",KEY_I:"Party"}
@@ -177,6 +180,16 @@ func choose(action: String, cell: int):
 	else:
 		walk(cell)
 
+func npc_at(cell: int) -> Dictionary:
+	for npc in snapshot.get("npcs", []):
+		if int(npc.get("at", -1)) == cell:
+			return npc
+	return {}
+
+func active_npc() -> Dictionary:
+	var here := npc_at(snapshot.get("at", -1))
+	return here if not here.is_empty() else local_npc
+
 func pick(cell: int) -> bool:
 	context.hide()
 	var group := VBoxContainer.new()
@@ -192,13 +205,14 @@ func pick(cell: int) -> bool:
 			push_button(group,contextual(item,op),choose.bind("/use %s %s" % [item.id,op],cell))
 	if cell == snapshot.get("at",-1) and destination:
 		push_button(group,"Travel together",choose.bind("/travel "+destination,cell))
-	if cell == snapshot.get("at",-1) and local_npc.get("at",-1) == cell:
+	var npc := npc_at(cell)
+	if cell == snapshot.get("at",-1) and not npc.is_empty():
 		var npc_head := Label.new()
-		npc_head.text = local_npc.name + " · " + local_npc.role.capitalize()
+		npc_head.text = npc.name + " · " + npc.role.capitalize()
 		npc_head.clip_text = true
 		npc_head.add_theme_color_override("font_color",GOLD)
 		group.add_child(npc_head)
-		push_button(group,"Greet",choose.bind("/talk "+local_npc.id,cell))
+		push_button(group,"Greet",choose.bind("/talk "+npc.id,cell))
 		push_button(group,"Ask their story",choose.bind("Who are you and what do you want?",cell))
 		push_button(group,"Ask for rumors & leads",choose.bind("What rumors or clues have you heard nearby?",cell))
 		push_button(group,"Pledge your aid",choose.bind("We swear to help—thank you for trusting us.",cell))
@@ -334,6 +348,14 @@ func _ready():
 	add_child(dashboard)
 	add_child(history)
 	add_child(loom)
+	dice_tray.position = Vector2(330, 210)
+	dice_tray.size = Vector2(260, 260)
+	dice_tray.z_index = 60
+	dice_tray.roll_finished.connect(func(_r):
+		get_tree().create_timer(1.5).timeout.connect(func():
+			if is_instance_valid(dice_tray) and not dice_tray.animating:
+				dice_tray.visible = false))
+	add_child(dice_tray)
 	add_child(prologue)
 	prologue.dismissed.connect(func(meet_patron: bool):
 		ambience.play_page()
@@ -401,8 +423,8 @@ func interact():
 			if foe.id != focus:
 				change_target(foe)
 				break
-	elif local_npc and local_npc.at == snapshot.at:
-		send("/talk " + local_npc.id)
+	elif not active_npc().is_empty() and int(active_npc().at) == snapshot.at:
+		send("/talk " + active_npc().id)
 	elif destination:
 		send("/travel "+destination)
 	elif local_npc and not selected:
@@ -542,6 +564,33 @@ func refresh_nearby(count: int):
 		entry.tooltip_text = entry.text
 		nearby.add_child(entry)
 
+func _present_dice_from_log(entry: String) -> void:
+	var rx := RegEx.new()
+	rx.compile("d20 \\((\\d+)\\) \\+ (\\-?\\d+) vs (DC|AC) (\\d+)")
+	var m := rx.search(entry)
+	if not m:
+		return
+	var die := int(m.get_string(1))
+	var mod := int(m.get_string(2))
+	var target_val := int(m.get_string(4))
+	var skill := "Roll"
+	for line in entry.split("\n"):
+		if line.begins_with("Table: ") and " · d20" in line:
+			skill = line.substr(7).get_slice(" · d20", 0).strip_edges()
+			break
+	var mode := "advantage" if "(advantage)" in entry else ("disadvantage" if "(disadvantage)" in entry else "normal")
+	var ok := ("Success" in entry or "hits " in entry or "Critical Success" in entry or "Critical Hit" in entry) and not ("Failure" in entry or "misses " in entry)
+	var actor_name := str(party.get(actor, {}).get("name", "Hero"))
+	dice_tray.present_roll({
+		"actor_name": actor_name,
+		"skill": skill,
+		"dc": target_val,
+		"die": die,
+		"mode": mode,
+		"bonuses": [{"label": "%+d Mod" % mod, "value": mod}],
+		"success": ok
+	})
+
 func refresh_actions():
 	for group in [ops,tools,rail,initiative,nearby]:
 		for child in group.get_children():
@@ -589,11 +638,12 @@ func refresh_actions():
 			destination = key
 	selected = target_at(snapshot.at)
 	quick.text = {"gate":"Open gate", "relic":"Take pearl"}.get(selected,"Talk to keeper") if court else "View routes"
-	if local_npc:
-		if local_npc.at == snapshot.at:
-			quick.text = "Talk to " + local_npc.name if local_npc.name.length() <= 11 else "Talk"
+	var focus_npc := active_npc()
+	if not focus_npc.is_empty():
+		if int(focus_npc.at) == snapshot.at:
+			quick.text = "Talk to " + focus_npc.name if focus_npc.name.length() <= 11 else "Talk"
 		elif not selected:
-			quick.text = "Meet " + local_npc.name if local_npc.name.length() <= 11 else "Approach local"
+			quick.text = "Meet " + focus_npc.name if focus_npc.name.length() <= 11 else "Approach local"
 	if destination:
 		quick.text = "Travel together"
 	primary = ""
@@ -628,9 +678,9 @@ func refresh_actions():
 				hint.text = "Move on teal tiles, then choose an action. Gold edges mark attack range." if in_range else "Move on teal tiles or advance toward the foe to close the distance."
 	elif primary and not selected in ["gate","relic"]:
 		hint.text = "Click the object for all actions. You can also describe what you want to do."
-	elif local_npc and snapshot.at == local_npc.at:
-		var bond := "Rapport %+d" % local_npc.rapport if local_npc.met else "First meeting"
-		hint.text = "%s   ·   %s\n%s" % [local_npc.name,local_npc.role.capitalize(),bond]
+	elif not focus_npc.is_empty() and snapshot.at == int(focus_npc.at):
+		var bond := "Rapport %+d" % focus_npc.rapport if focus_npc.met else "First meeting"
+		hint.text = "%s   ·   %s\n%s" % [focus_npc.name,focus_npc.role.capitalize(),bond]
 		input.placeholder_text = "Speak or describe an action…"
 	elif destination:
 		hint.text = "Crossing to " + world.destinations[destination] + ". Travel will move everyone."
@@ -773,6 +823,9 @@ func present(data: Dictionary, notice: String):
 			ambience.play_spell()
 		elif "d20 (" in latest:
 			ambience.play_dice()
+		if DisplayServer.get_name() != "headless" and "d20 (" in latest and latest != last_dice_entry:
+			last_dice_entry = latest
+			_present_dice_from_log(latest)
 		for prev_cell in prev_foes:
 			var pf: Dictionary = prev_foes[prev_cell]
 			var matched := false
@@ -996,6 +1049,10 @@ func _unhandled_input(event):
 		history.hide()
 		loom.hide()
 		input.release_focus()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and is_instance_valid(dice_tray) and dice_tray.animating:
+		dice_tray.skip_animation()
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and snapshot and not waiting:
 		var editor := get_viewport().gui_get_focus_owner()
@@ -1820,7 +1877,7 @@ func draw_party():
 			if id in moving_pawns:
 				point = (moving_pawns[id]-MAP_CENTER-pan)/map_scale
 			elif group.size() == 1:
-				var shared = target_at(cell) or cell == local_npc.get("at",-1) or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
+				var shared = target_at(cell) or not npc_at(cell).is_empty() or cell in world.get("exits",{}).values() or snapshot.get("props",[]).any(func(item): return item.at==cell)
 				point += Vector2(19,8) if shared else Vector2.ZERO
 			else:
 				point += Vector2((index-(group.size()-1)*0.5)*25,6+(index%2)*7)

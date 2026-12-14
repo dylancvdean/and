@@ -581,6 +581,10 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2 and parts[1] in ["profile1","profile2","profile3","profile4","profile5","profile6","profile7","profile8"]:
 				s.party[actor].voice = parts[1]
 				return "Voice selected."
+		"/grounding":
+			if parts.size() == 2 and parts[1] in ["balanced","stream_async","stream_fast","strict"]:
+				s.grounding_mode = parts[1]
+				return "Grounding mode set to %s." % parts[1]
 		"/op":
 			if parts.size() != 2:
 				return ""
@@ -953,7 +957,12 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			choices.append_array(tools.keys())
 			if s.at == s.scene.keeper and public.npcs:
 				choices.append("invite")
-		var present: bool = not s.combat and s.at == s.scene.keeper
+		var here_npc := {}
+		for npc in public.npcs:
+			if int(npc.at) == int(s.at):
+				here_npc = npc
+				break
+		var present: bool = not s.combat and not here_npc.is_empty()
 		var legal := Rulings.clarification_actions(s,actor) if director.models or ambiguity else []
 		if ambiguity.get("unmatched",false):
 			var candidates: Array = ambiguity.options.map(func(option): return option.target)
@@ -982,8 +991,8 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		if director.models and present and op == "talk" and Chronicle.intent(action) in ["killed","harmed"] and public.npcs:
 			op = "attempt"
 		keep_clarification = not context.is_empty() and op in ["talk","ask"]
-		if present and public.npcs and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
-			var reply := await converse(s,actor,public.npcs[0].id,action)
+		if present and op in ["talk","ask"] and not action.to_lower().begins_with("dm:"):
+			var reply := await converse(s,actor,here_npc.id,action)
 			if reply and keep_clarification:
 				reply.keep_clarification = true
 			return reply
@@ -992,7 +1001,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 			return await use_object(s,actor,interactions[op],action)
 		if op in tools:
 			return await _turn(original,actor,action,target,tools[op])
-		elif op == "invite" and present and public.npcs:
+		elif op == "invite" and s.at == s.scene.keeper and public.npcs:
 			outcome = Residents.invite(s,actor,public.npcs[0].id,action)
 		elif op in orders:
 			group = await group_action(s,actor,orders[op])
@@ -1044,7 +1053,7 @@ func converse(s: Dictionary, actor: String, id: String, action: String) -> Dicti
 	var reply := await Residents.talk(s,actor,id,action,director.models)
 	if not reply:
 		return {}
-	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,s.residents[id].name,reply]
+	var line := "%s: %s\n%s: %s" % [s.party[actor].name,action,Residents.display_name(s,id),reply]
 	if s.has("story"):
 		var receipt := Quests.on_talk(s,s.world.id,s.party[actor]).strip_edges()
 		if receipt:
