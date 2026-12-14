@@ -13,7 +13,7 @@ run() {
   echo "$output"
   if echo "$output" | grep -q 'SCRIPT ERROR'; then exit 1; fi
 }
-for test in tests/{run,party,tactics,world,content,expedition,decisions,history,timeline,survey,residents,chronicle,desync,landing,shore,arrival,board,stories,new_game,verticality,party_sites,recruit,loom,m1_entities,m2_orchestration}.gd client/checks.gd; do
+for test in tests/{run,party,tactics,world,content,expedition,decisions,history,timeline,survey,residents,chronicle,desync,landing,shore,arrival,board,stories,new_game,verticality,party_sites,recruit,loom,m1_entities,m2_orchestration,m3_living_scenes}.gd client/checks.gd; do
   run --script "$test" | grep PASS
 done
 run -- --offline --slot="$slot" --smoke | grep 'Snapshot 4'
