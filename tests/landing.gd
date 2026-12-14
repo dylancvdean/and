@@ -20,10 +20,21 @@ func capture(title: String):
 func run():
 	await capture("home")
 	assert(app.menu.page == "home" and app.state.is_empty())
+	assert(not app.menu.live and not app.menu.allow_offline)
+	app.menu.open("new")
+	assert(not app.menu.controls.has("mode"))
+	assert(app.menu.controls.go.disabled)
+	app.menu.start()
+	assert(app.menu.warning.text and app.menu.page == "new" and app.state.is_empty())
+	app.menu.open("resume")
+	assert(app.menu.controls.go.disabled)
 	app.menu.open("join")
+	assert(not app.menu.controls.go.disabled)
 	app.menu.controls.port.text = "0"
 	app.menu.start()
 	assert(app.menu.warning.text)
+	app.offline_allowed = true
+	app.menu.allow_offline = true
 	app.menu.open("new")
 	var fields = app.menu.controls
 	fields.slot.text = "../other"

@@ -154,9 +154,16 @@ func select(index:int):
 	suggestion = ""
 	use_button.disabled = true
 	draft_button.disabled = not live
-	preview.text = "Drafting uses the pretrained model. Your text stays here until you accept a suggestion." if live else "Launch with ./play.sh to draft with the base model. You can write or edit a campaign offline."
+	preview.text = "Drafting uses the pretrained model. Your text stays here until you accept a suggestion." if live else "Waiting for local models. Drafting will unlock once your models are ready."
 	describe()
 	tabs(false)
+
+func set_live(enabled: bool):
+	live = enabled
+	if not drafting:
+		draft_button.disabled = not live
+		if suggestion.is_empty():
+			preview.text = "Drafting uses the pretrained model. Your text stays here until you accept a suggestion." if live else "Waiting for local models. Drafting will unlock once your models are ready."
 
 func draft():
 	if drafting or not live:
@@ -173,8 +180,8 @@ func draft():
 	models.queue_free()
 	drafting = false
 	setup.pack.disabled = false
-	setup.go.disabled = false
-	draft_button.disabled = false
+	setup.go.disabled = not live
+	draft_button.disabled = not live
 	use_button.disabled = suggestion.is_empty()
 	preview.text = suggestion if suggestion else "No usable draft returned. Your notes are unchanged."
 	preview.scroll_to_line(0)

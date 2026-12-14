@@ -84,7 +84,7 @@ func chained_follow(game: Campaign, original: Dictionary):
 
 func switched_companion_order(original: Dictionary):
 	var app = Main.instantiate()
-	app.args = PackedStringArray(["--slot=party_orders_" + str(OS.get_process_id())])
+	app.args = PackedStringArray(["--offline","--slot=party_orders_" + str(OS.get_process_id())])
 	root.add_child(app)
 	app.state = original.duplicate(true)
 	assert(Campaign.add_member(app.state,"p4","Astarion","Rogue",true))

@@ -23,6 +23,7 @@ var args := OS.get_cmdline_user_args()
 var testing := false
 var menu: Landing
 var live_available := false
+var offline_allowed := false
 var provider: Node
 
 func option(key: String, fallback: String) -> String:
@@ -33,6 +34,7 @@ func option(key: String, fallback: String) -> String:
 
 func _ready():
 	live_available = "--live" in args
+	offline_allowed = "--offline" in args and DisplayServer.get_name() == "headless"
 	if "--server" not in args and ("--menu" in args or (DisplayServer.get_name() != "headless" and (args.is_empty() or args == PackedStringArray(["--live"])))):
 		return show_menu()
 	start_game(args)
@@ -68,6 +70,7 @@ func show_menu(reason := ""):
 	busy = true
 	menu = Landing.new()
 	menu.live = live_available
+	menu.allow_offline = offline_allowed
 	add_child(menu)
 	menu.launch.connect(start_game)
 	if reason:
@@ -91,6 +94,9 @@ func start_game(options: PackedStringArray):
 	var dedicated := "--server" in args
 	var joining := option("--join","")
 	var live := "--live" in args
+	var offline := "--offline" in args and DisplayServer.get_name() == "headless"
+	if not live and not joining and not offline:
+		return fail("A model is required to play. Launch with ./play.sh or --live.")
 	var slot := option("--slot", "live" if live else "demo")
 	if not slot.is_valid_identifier():
 		return fail("Invalid save slot.")

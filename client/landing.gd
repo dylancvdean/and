@@ -13,6 +13,7 @@ const MUTED = Color("a6957c")
 const LEFT = 56
 var serif := Dashboard.serif_font()
 var live := false
+var allow_offline := false
 var page := "home"
 var fields := Control.new()
 var warning: Label
@@ -67,15 +68,8 @@ func model_response(result: int, code: int, _headers: PackedStringArray, bytes: 
 		return
 	model_status = data
 	var ready: bool = not str(data.get("active","")).is_empty() and data.get("stage") not in ["downloading","loading"]
-	if live != ready:
-		live = ready
-		if page in ["home","new","resume"]:
-			if page == "home":
-				open("home")
-			elif controls.has("mode"):
-				controls.mode.set_item_disabled(1,not live)
-				if not live:
-					controls.mode.select(0)
+	live = ready
+	sync_model_ui()
 	OS.set_environment("AND_LOOM_BRANCHES",str(data.get("loom",0)))
 	if offer_setup and page == "home":
 		offer_setup = false
@@ -83,6 +77,41 @@ func model_response(result: int, code: int, _headers: PackedStringArray, bytes: 
 			open("models")
 	if page == "models":
 		model_panel.configure(data)
+
+func can_host() -> bool:
+	return live or allow_offline
+
+func model_summary() -> String:
+	if live:
+		return "Living Dungeon Master   ·   Dual-Model Engine"
+	if OS.has_environment("AND_MODEL_CONTROL"):
+		var msg := str(model_status.get("message",""))
+		return msg if msg else "Local Models Required   ·   Open Local Models to set up"
+	return "Models Required   ·   Launch with ./play.sh or --live"
+
+func model_block_reason() -> String:
+	if OS.has_environment("AND_MODEL_CONTROL"):
+		if model_status.get("stage","") in ["downloading","loading"]:
+			var msg := str(model_status.get("message","Preparing local models"))
+			return msg + ". Wait for models to finish loading."
+		return "Select and activate a model in Home → Local Models to start."
+	return "A model is required to play. Launch with ./play.sh or --live."
+
+func sync_model_ui():
+	if page == "home" and controls.has("foot"):
+		controls.foot.text = model_summary()
+		controls.foot.add_theme_color_override("font_color",MINT if live else GOLD)
+	if page in ["new","resume"]:
+		if controls.has("model_note"):
+			controls.model_note.text = "Dual-model engine ready. Only the host runs inference." if live else model_block_reason()
+			controls.model_note.add_theme_color_override("font_color",MINT if live else GOLD)
+		if controls.has("go"):
+			if page == "resume":
+				controls.go.disabled = saves.is_empty() or not can_host()
+			else:
+				controls.go.disabled = not can_host() or (editor != null and editor.drafting)
+		if page == "new" and editor != null:
+			editor.set_live(live)
 
 func place(widget: Control, x, y, w, h, font := 17) -> Control:
 	fields.add_child(widget)
@@ -165,8 +194,9 @@ func open(which: String):
 		button("Depart",LEFT,580,436,get_tree().quit)
 		if OS.has_environment("AND_MODEL_CONTROL"):
 			button("Local Models",LEFT,646,436,open.bind("models"))
-		var foot := label("Living Dungeon Master   ·   Dual-Model Engine" if live else "Offline Chronicle   ·   Scripted Table",722,14,MINT)
+		var foot := label(model_summary(),722,14,MINT if live else GOLD)
 		foot.add_theme_font_override("font",serif)
+		controls.foot = foot
 		return
 	warning = label("",643,15,GOLD)
 	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -221,10 +251,10 @@ func open(which: String):
 			describe(0)
 	label("Table",454)
 	choice("table",["Single player","Creative Mode","Host on LAN   ·   UDP 7134"],LEFT,488,436)
-	var narration := choice("mode",["Scripted","Live models"],LEFT,563,436)
-	narration.select(1 if live else 0)
-	narration.set_item_disabled(1,not live)
-	label("Only the host runs inference." if live else "Use ./play.sh to enable live narration.",610,15)
+	var model_note := label("",563,15,MINT if live else GOLD)
+	model_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	model_note.size.y = 56
+	controls.model_note = model_note
 	if which == "new":
 		editor = Composer.new()
 		for widget in fields.get_children().slice(settings_start):
@@ -232,6 +262,7 @@ func open(which: String):
 				editor.settings.append(widget)
 		fields.add_child(editor)
 		editor.build(controls,live)
+	sync_model_ui()
 	queue_redraw()
 
 func fresh_slot() -> String:
@@ -284,6 +315,9 @@ func start():
 			return
 		options.append_array(["--join="+address,"--port="+port,"--profile="+profile])
 	else:
+		if not can_host():
+			warning.text = model_block_reason()
+			return
 		if page == "new":
 			var slot: String = controls.slot.text.strip_edges()
 			var hero: String = controls.hero.text.strip_edges()
@@ -320,8 +354,10 @@ func start():
 			options.append("--creative")
 		if controls.table.selected == 2:
 			options.append("--host")
-		if controls.mode.selected == 1 and live:
+		if live:
 			options.append("--live")
+		elif allow_offline:
+			options.append("--offline")
 	open("loading")
 	launch.emit(options)
 

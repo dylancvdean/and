@@ -18,7 +18,7 @@ class SalvageModel:
 		return "Salt flakes off the rope."
 
 func _initialize():
-	app.args = PackedStringArray(["--slot=shore_" + str(OS.get_process_id())])
+	app.args = PackedStringArray(["--offline","--slot=shore_" + str(OS.get_process_id())])
 	root.add_child(app)
 	run.call_deferred()
 

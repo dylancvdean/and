@@ -5,7 +5,7 @@ const Campaign = preload("res://game/expedition.gd")
 var app = Main.instantiate()
 
 func _initialize():
-	app.args = PackedStringArray(["--slot=arrival_" + str(OS.get_process_id())])
+	app.args = PackedStringArray(["--offline","--slot=arrival_" + str(OS.get_process_id())])
 	root.add_child(app)
 	run.call_deferred()
 

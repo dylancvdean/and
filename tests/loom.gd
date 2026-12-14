@@ -100,7 +100,7 @@ func run():
 	assert((await fresh.weave_loom(next_turn,2)).any(func(branch): return branch.kind == "replay"))
 	assert(store.write(restored) and not restored.has("timeline"))
 	var app = preload("res://main.tscn").instantiate()
-	app.args = PackedStringArray(["--creative","--slot=loom_" + str(OS.get_process_id())])
+	app.args = PackedStringArray(["--offline","--creative","--slot=loom_" + str(OS.get_process_id())])
 	get_root().add_child(app)
 	assert(app.state.has("timeline") and Campaign.valid(app.state))
 	assert(not Loom.replay_source(app.state).is_empty())

@@ -6,7 +6,7 @@ var app = Main.instantiate()
 
 func _initialize():
 	var slot := "timeline_" + str(OS.get_process_id())
-	app.args = PackedStringArray(["--creative","--slot="+slot])
+	app.args = PackedStringArray(["--offline","--creative","--slot="+slot])
 	root.add_child(app)
 	run.call_deferred(slot)
 

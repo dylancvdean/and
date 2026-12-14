@@ -16,10 +16,10 @@ run() {
 for test in tests/{run,party,tactics,world,content,expedition,decisions,history,timeline,survey,residents,chronicle,desync,landing,shore,arrival,board,stories,new_game,verticality,party_sites,recruit,loom}.gd client/checks.gd; do
   run --script "$test" | grep PASS
 done
-run -- --slot="$slot" --smoke | grep 'Snapshot 4'
-run -- --slot="$slot" --smoke | grep 'Snapshot 4'
+run -- --offline --slot="$slot" --smoke | grep 'Snapshot 4'
+run -- --offline --slot="$slot" --smoke | grep 'Snapshot 4'
 for mode in server host; do
-  "$godot" --headless --quit-after 1800 -- "--$mode" --port="$port" --slot="${slot}_$mode" &
+  "$godot" --headless --quit-after 1800 -- --offline "--$mode" --port="$port" --slot="${slot}_$mode" &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true' EXIT
   sleep 1

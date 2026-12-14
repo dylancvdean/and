@@ -7,7 +7,7 @@ var slot := "composer_" + str(OS.get_process_id())
 var live := "--live" in OS.get_cmdline_user_args()
 
 func _initialize():
-	app.args = PackedStringArray(["--menu","--live"] if live else ["--menu"])
+	app.args = PackedStringArray(["--menu","--live"] if live else ["--menu","--offline"])
 	root.add_child(app)
 	run.call_deferred()
 
