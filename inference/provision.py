@@ -88,7 +88,9 @@ def is_model_cached(cache, key):
         return False
     repo, revision, files = asset["repo"], asset["revision"], asset["files"]
     root = cache / "models" / key / revision
-    for name, (size, _) in files.items():
+    weights = [(n, s) for n, (s, _) in files.items() if n.endswith((".safetensors", ".gguf"))]
+    checked = weights or [(n, s) for n, (s, _) in files.items()]
+    for name, size in checked:
         local = root / name
         if local.is_file() and (size is None or local.stat().st_size == size):
             continue
