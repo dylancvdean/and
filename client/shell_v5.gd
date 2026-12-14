@@ -5,6 +5,7 @@ extends Node
 # Paper-Doll Inventory/Sheet, 5-Role Preset Editor, Visual Loom Tree, and Neural Audio.
 
 signal action_submitted(text: String)
+signal hex_move_requested(hex_id: int)
 signal dialogue_requested(npc_id: String)
 signal dialogue_spoken(npc_id: String, text: String, angle: Dictionary)
 signal grounding_changed(mode: String)
@@ -42,11 +43,14 @@ var talk_btn := Button.new()
 var active_actor_id := ""
 var nearest_npc_id := ""
 var orbiting := false
+var panning := false
 
 func _init():
 	add_child(world)
 	add_child(audio)
 	add_child(ui_layer)
+	world.hex_clicked.connect(func(hx: int): hex_move_requested.emit(hx))
+	world.actor_clicked.connect(func(aid: String): dialogue_requested.emit(aid))
 	_build_ui()
 
 func _build_ui() -> void:
@@ -167,16 +171,38 @@ func _on_submit(text: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_RIGHT:
-			orbiting = event.pressed
+		if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			world.handle_click(event.position)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.shift_pressed:
+				panning = event.pressed
+			else:
+				orbiting = event.pressed
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			panning = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			world.orbit_delta(0.0, 0.0, -1.5)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			world.orbit_delta(0.0, 0.0, 1.5)
-	elif event is InputEventMouseMotion and orbiting:
-		world.orbit_delta(-event.relative.x * 0.008, -event.relative.y * 0.005, 0.0)
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_SPACE and dice_tray.animating:
-		dice_tray.skip_animation()
+	elif event is InputEventMouseMotion:
+		if orbiting:
+			world.orbit_delta(-event.relative.x * 0.008, -event.relative.y * 0.005, 0.0)
+		elif panning:
+			world.pan_camera(Vector2(-event.relative.x, event.relative.y) * 0.03)
+		else:
+			world.update_hover(event.position)
+	elif event is InputEventKey and event.pressed:
+		if event.keycode == KEY_SPACE and dice_tray.animating:
+			dice_tray.skip_animation()
+		elif not (get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit):
+			match event.keycode:
+				KEY_W, KEY_UP: world.pan_camera(Vector2(0.0, 1.2))
+				KEY_S, KEY_DOWN: world.pan_camera(Vector2(0.0, -1.2))
+				KEY_A, KEY_LEFT: world.pan_camera(Vector2(-1.2, 0.0))
+				KEY_D, KEY_RIGHT: world.pan_camera(Vector2(1.2, 0.0))
+				KEY_F:
+					if not active_actor_id.is_empty():
+						world.frame_actor(active_actor_id)
 
 func set_status(text: String) -> void:
 	status_label.text = text

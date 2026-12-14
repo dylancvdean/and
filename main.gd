@@ -98,6 +98,7 @@ func start_campaign(cfg: Dictionary) -> void:
 		shell = ShellV5.new()
 		add_child(shell)
 		shell.action_submitted.connect(_on_action)
+		shell.hex_move_requested.connect(_on_move_hex)
 		shell.dialogue_requested.connect(_on_dialogue_open)
 		shell.dialogue_spoken.connect(_on_dialogue_speak)
 		shell.grounding_changed.connect(_on_grounding_changed)
@@ -213,6 +214,40 @@ func _sync_view(status_text := "") -> void:
 	shell.render_snapshot(snap, active_actor_id, state.preset, str(state.secrets.get("notes", "")))
 	if not status_text.is_empty():
 		shell.set_status(status_text)
+
+func _on_move_hex(hex_id: int) -> void:
+	if busy or state.is_empty() or active_actor_id.is_empty() or active_actor_id not in state.actors:
+		return
+	var hero: Dictionary = state.actors[active_actor_id]
+	var site_id: String = str(hero.site_id)
+	if not hero.alive or hex_id < 0:
+		return
+	if state.has("combat_active") and not state.combat_active.is_empty():
+		var moved := Combat.move_in_combat(state, active_actor_id, hex_id, rng)
+		if moved.get("ok", false):
+			V5Store.save_atomic(save_path, state)
+			if shell:
+				shell.audio.play_sfx("footstep")
+			_sync_view("Moved to hex %d (%d ft left)" % [hex_id, int(moved.remaining_ft)])
+		elif shell:
+			shell.set_status("Cannot move: %s" % str(moved.get("error", "blocked")))
+		return
+	# Exploration movement: move active hero & bring nearby party followers along
+	var prev_hex: int = int(hero.at)
+	if hex_id == prev_hex:
+		return
+	hero.at = hex_id
+	var offset := 1
+	for pid in state.party_ids:
+		if pid != active_actor_id and pid in state.actors:
+			var ally: Dictionary = state.actors[pid]
+			if ally.alive and not ally.in_camp and ally.site_id == site_id:
+				ally.at = maxi(0, prev_hex if offset == 1 else hex_id + offset)
+				offset += 1
+	V5Store.save_atomic(save_path, state)
+	if shell:
+		shell.audio.play_sfx("footstep")
+	_sync_view("Walked to hex %d" % hex_id)
 
 func _on_action(text: String) -> void:
 	if busy or state.is_empty() or active_actor_id.is_empty():

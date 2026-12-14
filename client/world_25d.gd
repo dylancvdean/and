@@ -54,6 +54,8 @@ var grid_width := 12
 var grid_height := 10
 var actor_nodes := {}
 var wall_nodes := {}
+var actor_hexes := {}
+var hover_ring := MeshInstance3D.new()
 
 func _init():
 	add_child(camera_rig)
@@ -63,6 +65,17 @@ func _init():
 	sun.shadow_enabled = true
 	for group in [terrain_root, walls_root, props_root, surfaces_root, actors_root, lights_root, overlays_root]:
 		add_child(group)
+	var hm := CylinderMesh.new()
+	hm.top_radius = HEX_SIZE * 0.48
+	hm.bottom_radius = HEX_SIZE * 0.48
+	hm.height = 0.05
+	var hmat := StandardMaterial3D.new()
+	hmat.albedo_color = Color(0.95, 0.85, 0.45, 0.55)
+	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.material = hmat
+	hover_ring.mesh = hm
+	hover_ring.visible = false
+	add_child(hover_ring)
 	_apply_camera()
 
 static func hex_to_world(hex_id: int, width: int, elevation_ft := 0) -> Vector3:
@@ -88,7 +101,54 @@ func frame_actor(actor_id: String) -> bool:
 		return false
 	pan_target = actor_nodes[actor_id].position
 	_apply_camera()
+	_update_wall_cutaway()
 	return true
+
+func pan_camera(screen_delta: Vector2) -> void:
+	var right := Vector3(cos(orbit_yaw), 0.0, -sin(orbit_yaw))
+	var forward := Vector3(-sin(orbit_yaw), 0.0, -cos(orbit_yaw))
+	pan_target += (right * screen_delta.x + forward * screen_delta.y)
+	_apply_camera()
+	_update_wall_cutaway()
+
+func screen_to_hex(screen_pos: Vector2) -> int:
+	if not camera:
+		return -1
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.0001:
+		return -1
+	var t := -origin.y / dir.y
+	if t <= 0.0:
+		return -1
+	var hit := origin + dir * t
+	var row := roundi(hit.z / (HEX_SIZE * 0.866))
+	if row < 0 or row >= grid_height:
+		return -1
+	var x_off := 0.5 if (row & 1) == 1 else 0.0
+	var col := roundi((hit.x / HEX_SIZE) - x_off)
+	if col < 0 or col >= grid_width:
+		return -1
+	return row * grid_width + col
+
+func update_hover(screen_pos: Vector2) -> int:
+	var hx := screen_to_hex(screen_pos)
+	if hx < 0:
+		hover_ring.visible = false
+		return -1
+	hover_ring.position = hex_to_world(hx, grid_width) + Vector3(0, 0.05, 0)
+	hover_ring.visible = true
+	return hx
+
+func handle_click(screen_pos: Vector2) -> int:
+	var hx := screen_to_hex(screen_pos)
+	if hx < 0:
+		return -1
+	if hx in actor_hexes:
+		actor_clicked.emit(str(actor_hexes[hx]))
+		return hx
+	hex_clicked.emit(hx)
+	return hx
 
 func _apply_camera() -> void:
 	var offset := Vector3(
@@ -130,6 +190,7 @@ func render_snapshot(snap: Dictionary) -> void:
 		_clear_group(group)
 	actor_nodes.clear()
 	wall_nodes.clear()
+	actor_hexes.clear()
 
 	var site: Dictionary = snap.get("site", {})
 	var layout: Dictionary = site.get("layout", {})
@@ -243,6 +304,8 @@ func render_snapshot(snap: Dictionary) -> void:
 		holder.add_child(ri)
 		actors_root.add_child(holder)
 		actor_nodes[aid] = holder
+		if a.get("alive", true) and a.get("control") == "npc":
+			actor_hexes[int(a.get("at", -1))] = aid
 
 	_apply_camera()
 	_update_wall_cutaway()
