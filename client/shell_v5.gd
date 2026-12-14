@@ -95,15 +95,18 @@ func _build_ui() -> void:
 	top_bar.add_child(menu_btn)
 	root_ctrl.add_child(top_panel)
 
-	# Bottom-left DM Journal & Freeform Action Bar
-	var bottom_panel := PanelContainer.new()
-	bottom_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	bottom_panel.offset_top = -230
-	bottom_panel.offset_right = 640
-	bottom_panel.offset_left = 12
-	bottom_panel.offset_bottom = -12
+	# Right sidebar: DM Journal / Chat & Freeform Action Bar
+	var chat_panel := PanelContainer.new()
+	chat_panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	chat_panel.offset_left = -392
+	chat_panel.offset_right = -12
+	chat_panel.offset_top = 52
+	chat_panel.offset_bottom = -12
 	var bvbox := VBoxContainer.new()
-	bottom_panel.add_child(bvbox)
+	chat_panel.add_child(bvbox)
+	var chat_hdr := Label.new()
+	chat_hdr.text = "Tabletop Chronicle & DM"
+	bvbox.add_child(chat_hdr)
 	journal_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	journal_box.scroll_following = true
 	bvbox.add_child(journal_box)
@@ -116,16 +119,16 @@ func _build_ui() -> void:
 	ibar.add_child(input_line)
 	ibar.add_child(send_btn)
 	bvbox.add_child(ibar)
-	root_ctrl.add_child(bottom_panel)
+	root_ctrl.add_child(chat_panel)
 
-	# Right dockable drawers (hidden by default)
+	# Dockable drawers (Sheet, Presets, Loom) open beside the right chat sidebar
 	for panel in [paper_doll, preset_editor, loom_tree]:
 		panel.visible = false
-		panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-		panel.offset_left = -490
+		panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+		panel.offset_left = -890
+		panel.offset_right = -404
 		panel.offset_top = 52
-		panel.offset_right = -12
-		panel.offset_bottom = 620
+		panel.offset_bottom = -12
 		root_ctrl.add_child(panel)
 
 	# Spotlight overlays: Dialogue Stage & 3D Dice Tray
