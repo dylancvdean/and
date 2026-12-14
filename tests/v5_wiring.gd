@@ -4,7 +4,24 @@ const Campaign = preload("res://game/expedition.gd")
 const V5Bridge = preload("res://game/v5_bridge.gd")
 const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
+const Stories = preload("res://game/stories.gd")
+const Presets = preload("res://game/presets.gd")
 const Store = preload("res://engine/store.gd")
+
+class FlakySecretModel extends RefCounted:
+	var calls := 0
+	var last_prompt := ""
+	func structured(prompt: String):
+		calls += 1
+		last_prompt = prompt
+		if calls == 1:
+			return {"bad": true}
+		return {
+			"factions": [{"name": "Barrow Wardens", "agenda": "Keep Aldric's seal broken."}],
+			"npcs": {"keeper": {"name": "Mira", "secret": "She broke the seal herself.", "reveal_dc": 15}},
+			"clues": ["A snapped oath-ring hidden beneath the floorboards."],
+			"notes": "Mira secretly shattered Aldric's seal to cover an old betrayal."
+		}
 
 func _initialize():
 	call_deferred("_run")
@@ -86,6 +103,16 @@ func _run():
 		assert(tr_q and tr_q.state.world.id == "quay")
 		assert(tr_q.state.get("site_cast", {}).has("quay"), "Lazy site arrival should populate ambient site_cast")
 		assert(Campaign.snapshot(tr_q.state, "host").npcs.size() >= 2, "Quay should have primary + ambient NPCs")
+
+	# 9. Story quality & Session-Zero secret seeding retry
+	assert(not Stories._description_quality_ok("A leaning sign leans over black water.", {}))
+	assert(not Stories._description_quality_ok("Rusted spears glint along the muddy track.", {"quay": {"description": "Rusted spears glint along the muddy road fork."}}))
+	assert(Stories._description_quality_ok("Floodwater laps against moss-slick ferry pilings.", {"quay": {"description": "Rusted spears glint along the muddy road fork."}}))
+	var flaky := FlakySecretModel.new()
+	var seeded := await Presets.seed_secrets(s, flaky)
+	assert(flaky.calls == 2, "seed_secrets should retry after malformed output")
+	assert("Ashen Crown" in flaky.last_prompt and "Rowan" in flaky.last_prompt, "seed_secrets should pass v4 story title and party")
+	assert("Mira" in seeded.notes)
 
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")

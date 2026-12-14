@@ -201,6 +201,35 @@ static func _authored(title: String, premise: String, biome: String) -> Dictiona
 		sites[SLOTS[i]] = {"name":place,"npc":row[1],"role":row[2],"goal":row[3],"description":row[4]}
 	return {"title":title,"premise":premise,"biome":biome,"sites":sites}
 
+static func _desc_words(text: String) -> PackedStringArray:
+	var rx := RegEx.new()
+	rx.compile("[a-z]+")
+	var out := PackedStringArray()
+	for m in rx.search_all(text.to_lower()):
+		out.append(m.get_string())
+	return out
+
+static func _description_quality_ok(desc: String, existing: Dictionary) -> bool:
+	var words := _desc_words(desc)
+	if words.size() < 2:
+		return false
+	# Reject immediate stem/word stutters like "A leaning sign leans over..."
+	for i in words.size():
+		if words[i].length() < 4:
+			continue
+		var stem := words[i].left(4)
+		for j in range(i + 1, mini(words.size(), i + 4)):
+			if words[j].length() >= 4 and words[j].left(4) == stem:
+				return false
+	# Reject duplicated 4-word opening phrases across real multi-word site descriptions.
+	if words.size() >= 5:
+		var opener := "%s %s %s %s" % [words[0], words[1], words[2], words[3]]
+		for other in existing.values():
+			var ow := _desc_words(str(other.get("description", "")))
+			if ow.size() >= 5 and "%s %s %s %s" % [ow[0], ow[1], ow[2], ow[3]] == opener:
+				return false
+	return true
+
 static func _generate_sites(story: Dictionary, models) -> Dictionary:
 	var facts := "Campaign: %s\nSetting: %s\nPlayer-approved premise: %s" % [story.title,story.biome,story.premise]
 	var pitch := _clean_completion(await models.generate(false,"""DM notes: D&D 5e tabletop campaign. Four nearby places, four people with different hopes. Keep every path open.
@@ -221,7 +250,7 @@ Return exactly two top-level JSON keys: A and B. Each value is an object with th
 name (place), npc (unique personal name, never Rowan, Lark, Tess or Orin), role (occupation), goal (one sentence starting with I), description (one vivid visible detail).
 Use under 12 words per field. Preserve player choice and keep secrets out.
 %s""" % [task,facts]
-		for attempt in 2:
+		for attempt in 3:
 			var result = await models.structured(request)
 			for i in 2:
 				var key: String = pair[i]
@@ -230,23 +259,26 @@ Use under 12 words per field. Preserve player choice and keep secrets out.
 				var entry = result.get(["A","B"][i])
 				var candidate := sites.duplicate()
 				candidate[key] = entry
-				if _sites_ok(candidate,candidate.keys()):
+				if _sites_ok(candidate,candidate.keys()) and _description_quality_ok(str(entry.get("description", "")), sites):
 					sites = candidate
 			if sites.has_all(pair):
 				break
 			# Repair a single bad location without overwriting a valid neighbor.
 			if pair[0] in sites or pair[1] in sites:
 				var missing: String = pair[0] if not sites.has(pair[0]) else pair[1]
-				var repair = await models.structured("""One additional location for this D&D campaign. Give it a new place name and a new resident with a distinct full name.
+				for rep in 2:
+					var repair = await models.structured("""One additional location for this D&D campaign. Give it a new place name, a distinct resident name, and a fresh vivid description (no repeated words or shared opening phrases with existing sites).
 Return a single flat JSON object with exactly five string keys: name, npc, role, goal, description. One short phrase per key. No nested values.
 Existing places and people: %s
 %s""" % [JSON.stringify(sites.values()),facts])
-				var fixed := sites.duplicate()
-				fixed[missing] = repair
-				if _sites_ok(fixed,fixed.keys()):
-					sites = fixed
-				break
-			request += "\nInvalid pair. Use two distinct new full names and place names. No extra keys."
+					var fixed := sites.duplicate()
+					fixed[missing] = repair
+					if _sites_ok(fixed,fixed.keys()) and _description_quality_ok(str(repair.get("description", "")), sites):
+						sites = fixed
+						break
+				if sites.has_all(pair):
+					break
+			request += "\nInvalid or repetitive pair. Use two distinct new full names, place names, and fresh non-repetitive descriptions. No extra keys."
 	# Keep all valid model choices. Fill gaps from the matching authored cast.
 	for key in SLOTS:
 		if key in sites:

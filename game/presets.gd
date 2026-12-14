@@ -129,26 +129,46 @@ static func valid_secrets(secrets) -> bool:
 	return secrets.get("factions") is Array and secrets.get("npcs") is Dictionary \
 		and secrets.get("clues") is Array and secrets.get("notes") is String
 
+static func _campaign_title(s: Dictionary) -> String:
+	if s.has("story") and s.story is Dictionary and not str(s.story.get("title", "")).strip_edges().is_empty():
+		return str(s.story.title).strip_edges()
+	var t := str(s.get("title", "")).strip_edges()
+	return t if not t.is_empty() else "the frontier"
+
+static func _campaign_premise(s: Dictionary) -> String:
+	if s.has("story") and s.story is Dictionary:
+		return str(s.story.get("premise", "")).strip_edges()
+	return str(s.get("premise", s.get("guide", ""))).strip_edges().left(600)
+
 static func _fallback_secrets(s: Dictionary) -> Dictionary:
-	var title: String = str(s.get("title", "the frontier"))
+	var title := _campaign_title(s)
 	var npc_secrets := {}
-	for aid in s.get("actors", {}):
-		var a: Dictionary = s.actors[aid]
-		if a.get("control") == "npc":
-			npc_secrets[aid] = {
-				"name": a.name,
-				"secret": "%s is quietly passing information about %s to an unseen patron." % [a.name, title],
+	if s.get("actors") is Dictionary:
+		for aid in s.actors:
+			var a: Dictionary = s.actors[aid]
+			if a.get("control") == "npc":
+				npc_secrets[aid] = {
+					"name": str(a.get("name", aid)),
+					"secret": "%s is quietly passing information about %s to an unseen patron." % [a.name, title],
+					"reveal_dc": 14
+				}
+	elif s.get("residents") is Dictionary:
+		for rid in s.residents:
+			var r: Dictionary = s.residents[rid]
+			npc_secrets[rid] = {
+				"name": str(r.get("name", rid)),
+				"secret": "%s is hiding a personal tie to the crisis in %s." % [str(r.get("name", rid)), title],
 				"reveal_dc": 14
 			}
 	return {
 		"factions": [
-			{"name": "The Red Ledger", "agenda": "Seize control of trade routes around %s by framing local authorities." % title}
+			{"name": "The Unseen Hand", "agenda": "Exploit the crisis around %s to seize leverage before anyone notices." % title}
 		],
 		"npcs": npc_secrets,
 		"clues": [
-			"A wax-sealed ledger hidden in a locked strongbox links the local watch to the smuggling ring."
+			"A hidden sigil or letter ties a respected local to the deeper trouble in %s." % title
 		],
-		"notes": "Private DM truth for %s: the surface crisis masks a deliberate power grab." % title
+		"notes": "Private DM truth for %s: the surface crisis masks a deeper hidden motive." % title
 	}
 
 # Session-Zero Secret Seeder: runs before Turn 1 to populate host-private `s.secrets`.
@@ -157,38 +177,55 @@ static func seed_secrets(s: Dictionary, models = null) -> Dictionary:
 	if not models:
 		s.secrets = fallback
 		return s.secrets
+	var title := _campaign_title(s)
+	var premise := _campaign_premise(s)
 	var roster := []
-	for aid in s.get("party_ids", []):
-		if aid in s.actors:
-			var a: Dictionary = s.actors[aid]
-			roster.append({"name": a.name, "species": a.species, "bio": a.bio})
+	if s.get("actors") is Dictionary and not s.get("party_ids", []).is_empty():
+		for aid in s.get("party_ids", []):
+			if aid in s.actors:
+				var a: Dictionary = s.actors[aid]
+				roster.append({"name": a.name, "species": a.get("species", "human"), "bio": a.get("bio", "")})
+	elif s.get("party") is Dictionary:
+		for pid in s.party:
+			var pc: Dictionary = s.party[pid]
+			roster.append({"name": pc.get("name", pid), "role": pc.get("role", ""), "bio": pc.get("bio", "")})
 	var npcs := []
-	for aid in s.get("actors", {}):
-		var a: Dictionary = s.actors[aid]
-		if a.get("control") == "npc":
-			npcs.append({"id": aid, "name": a.name, "disposition": a.disposition})
+	if s.get("actors") is Dictionary and not s.actors.is_empty():
+		for aid in s.actors:
+			var a: Dictionary = s.actors[aid]
+			if a.get("control") == "npc":
+				npcs.append({"id": aid, "name": a.name, "disposition": a.get("disposition", "neutral")})
+	elif s.get("residents") is Dictionary:
+		for rid in s.residents:
+			var r: Dictionary = s.residents[rid]
+			npcs.append({"id": rid, "name": r.get("name", rid), "role": r.get("role", ""), "goal": r.get("goal", "")})
 	var seeder_guide: String = str(s.get("preset", {}).get("roles", {}).get("world_seeder", ""))
-	var prompt := """Session-Zero Secret Seeder.
+	var base_prompt := """Session-Zero Secret Seeder.
 Instructions: %s
 Campaign title: %s
+Campaign premise: %s
 Party: %s
 Known NPCs: %s
-Generate private DM-only secrets to seed the campaign before Turn 1. Return ONLY JSON with keys:
+Generate private DM-only secrets grounded strictly in THIS campaign's premise, title, and NPCs before Turn 1. Return ONLY JSON with keys:
 - "factions": array of 1-3 {"name":"...","agenda":"hidden true goal"}
 - "npcs": object mapping npc id -> {"name":"...","secret":"what they hide","reveal_dc":12..18}
 - "clues": array of 2-4 hidden physical/social clues the party can uncover
 - "notes": concise private DM truth (under 400 chars)""" % [
-		seeder_guide, str(s.get("title", "")), JSON.stringify(roster), JSON.stringify(npcs)
+		seeder_guide, title, premise, JSON.stringify(roster), JSON.stringify(npcs)
 	]
-	var proposed = await models.structured(prompt)
-	if valid_secrets(proposed) and not str(proposed.notes).strip_edges().is_empty():
-		s.secrets = {
-			"factions": proposed.factions.slice(0, 4),
-			"npcs": proposed.npcs,
-			"clues": proposed.clues.slice(0, 6),
-			"notes": str(proposed.notes).strip_edges().left(800)
-		}
-		return s.secrets
+	var prompt := base_prompt
+	for attempt in 3:
+		var proposed = await models.structured(prompt)
+		if valid_secrets(proposed) and not str(proposed.notes).strip_edges().is_empty() \
+		and not proposed.clues.is_empty() and not proposed.factions.is_empty():
+			s.secrets = {
+				"factions": proposed.factions.slice(0, 4),
+				"npcs": proposed.npcs,
+				"clues": proposed.clues.slice(0, 6),
+				"notes": str(proposed.notes).strip_edges().left(800)
+			}
+			return s.secrets
+		prompt = base_prompt + "\nPrevious response was invalid or missing required keys. Return ONLY a valid JSON object with non-empty factions, npcs, clues, and notes tied directly to %s." % title
 	s.secrets = fallback
 	return s.secrets
 

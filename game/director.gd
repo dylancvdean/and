@@ -498,6 +498,10 @@ func narrate(s, action, result) -> String:
 	var recalled := V5Bridge.recalled_memory_block(s, action)
 	if recalled:
 		facts += "\n" + recalled
+	if s.has("secrets") and s.secrets is Dictionary:
+		var dm_truth := str(s.secrets.get("notes", "")).strip_edges()
+		if not dm_truth.is_empty():
+			facts += "\nPrivate DM truth (keep world motives consistent; never spoil directly unless uncovered): " + dm_truth.left(300)
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""
