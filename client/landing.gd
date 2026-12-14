@@ -337,6 +337,7 @@ func start():
 				warning.text = editor.problem
 				return
 			options.append("--lineup="+JSON.stringify(group))
+			options.append("--preset-config="+JSON.stringify(editor.preset_config()))
 			if editor.classic():
 				if controls.pack.selected == 1:
 					options.append("--pack=res://content/harbor.xml")

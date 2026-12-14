@@ -8,6 +8,7 @@ const Store = preload("res://engine/store.gd")
 const Journal = preload("res://engine/journal.gd")
 const Loom = preload("res://engine/loom.gd")
 const Models = preload("res://inference/models.gd")
+const Presets = preload("res://game/presets.gd")
 const View = preload("res://client/view.gd")
 const Landing = preload("res://client/landing.gd")
 
@@ -176,6 +177,24 @@ func start_game(options: PackedStringArray):
 		saved.discretion = false
 	if option("--guide",""):
 		saved.guide = guide
+	var preset_raw := option("--preset-config","")
+	if preset_raw:
+		var pcfg = JSON.parse_string(preset_raw)
+		if pcfg is Dictionary and Presets.valid_preset(pcfg.get("preset")):
+			saved.preset = pcfg.preset
+			saved.grounding_mode = str(pcfg.get("grounding","balanced"))
+			var dm_voice: String = str(pcfg.preset.roles.dm_narrator).strip_edges()
+			if not dm_voice.is_empty() and option("--guide","").is_empty():
+				var base_prefix: String = (str(saved.story.title) + ". " + str(saved.story.premise) + " ") if saved.has("story") else ""
+				saved.guide = (base_prefix + dm_voice).left(2000)
+			if bool(pcfg.get("seed_secrets",false)) and not notes:
+				var seeded := await Presets.seed_secrets(saved, provider)
+				var secret_notes: String = str(seeded.get("notes","")).strip_edges()
+				var clues: Array = seeded.get("clues",[])
+				if not clues.is_empty():
+					secret_notes += " Clues: " + "; ".join(clues.slice(0,3))
+				if not secret_notes.is_empty():
+					saved.notes = secret_notes.left(2000)
 	if branch:
 		saved.origin = {"slot":branch,"turn":saved.turn}
 		saved.erase("loom_history")

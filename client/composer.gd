@@ -4,6 +4,8 @@ const Party = preload("res://game/party.gd")
 const Stories = preload("res://game/stories.gd")
 const Models = preload("res://inference/models.gd")
 const Dashboard = preload("res://client/dashboard.gd")
+const Presets = preload("res://game/presets.gd")
+const CampaignV5 = preload("res://game/campaign.gd")
 const BIOMES = ["grove","ember","frost"]
 const GOLD = Color("d8a95a")
 const MINT = Color("b69c74")
@@ -14,6 +16,7 @@ const CLASSICS = [
 var setup: Dictionary
 var live: bool
 var story := Control.new()
+var presets_panel := Control.new()
 var party := Control.new()
 var page := story
 var title := LineEdit.new()
@@ -22,7 +25,17 @@ var biome := OptionButton.new()
 var tip := Label.new()
 var preview := RichTextLabel.new()
 var story_tab := Button.new()
+var presets_tab := Button.new()
 var party_tab := Button.new()
+var preset_picker := OptionButton.new()
+var grounding_picker := OptionButton.new()
+var role_picker := OptionButton.new()
+var role_desc := Label.new()
+var role_edit := TextEdit.new()
+var seed_secrets_chk := CheckBox.new()
+var active_preset := Presets.get_builtin("dark_fantasy")
+var active_role_key := "dm_narrator"
+var active_grounding := "balanced"
 var draft_button := Button.new()
 var use_button := Button.new()
 var roster := []
@@ -65,8 +78,15 @@ func button(control:Button,text,x,y,w,callback):
 	control.pressed.connect(callback)
 
 func tabs(show_party:bool):
+	open_tab("party" if show_party else "story")
+
+func open_tab(which: String):
+	var show_party := which == "party"
+	var show_presets := which == "presets"
+	var show_story := not show_party and not show_presets
+	story_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("6b221b") if show_story else Color("241b15"),8,GOLD if show_story else Color("6e5435")))
+	presets_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("6b221b") if show_presets else Color("241b15"),8,GOLD if show_presets else Color("6e5435")))
 	party_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("6b221b") if show_party else Color("241b15"),8,GOLD if show_party else Color("6e5435")))
-	story_tab.add_theme_stylebox_override("normal",Dashboard.style(Color("241b15") if show_party else Color("6b221b"),8,Color("6e5435") if show_party else GOLD))
 	for control in settings:
 		control.visible = not show_party
 	for field in original_fields:
@@ -78,7 +98,8 @@ func tabs(show_party:bool):
 	if show_party:
 		update_roster()
 	party.visible = show_party
-	story.visible = not show_party
+	presets_panel.visible = show_presets
+	story.visible = show_story
 
 func build(fields:Dictionary,enabled:bool):
 	setup = fields
@@ -86,13 +107,17 @@ func build(fields:Dictionary,enabled:bool):
 	position = Vector2(548,0)
 	size = Vector2(732,800)
 	page = self
-	button(story_tab,"Campaign premise",40,41,307,tabs.bind(false))
-	button(party_tab,"Build your party",362,41,324,tabs.bind(true))
+	button(story_tab,"Campaign premise",40,41,208,open_tab.bind("story"))
+	button(presets_tab,"Model presets",258,41,208,open_tab.bind("presets"))
+	button(party_tab,"Build your party",476,41,210,open_tab.bind("party"))
 	add_child(story)
+	add_child(presets_panel)
 	add_child(party)
 	story.size = size
+	presets_panel.size = size
 	party.size = size
 	story.mouse_filter = MOUSE_FILTER_IGNORE
+	presets_panel.mouse_filter = MOUSE_FILTER_IGNORE
 	party.mouse_filter = MOUSE_FILTER_IGNORE
 	page = story
 	label("Campaign title",40,108,405)
@@ -121,8 +146,72 @@ func build(fields:Dictionary,enabled:bool):
 	biome.item_selected.connect(func(_v): describe())
 	setup.pack.item_selected.connect(select)
 	select(setup.pack.selected)
+	build_presets()
 	build_party()
-	tabs(false)
+	open_tab("story")
+
+func build_presets():
+	page = presets_panel
+	label("Prompt preset   /   Applies to all 5 model roles",40,108,420)
+	put(preset_picker,40,142,310,45)
+	Dashboard.compact(preset_picker)
+	for p in Presets.list_builtin():
+		preset_picker.add_item(str(p.name))
+		preset_picker.set_item_metadata(preset_picker.item_count - 1, str(p.id))
+	preset_picker.item_selected.connect(_on_preset_picked)
+
+	label("Grounding mode",372,108,314)
+	put(grounding_picker,372,142,314,45)
+	Dashboard.compact(grounding_picker)
+	for m in CampaignV5.GROUNDING_MODES:
+		grounding_picker.add_item(m)
+	grounding_picker.item_selected.connect(func(idx: int): active_grounding = CampaignV5.GROUNDING_MODES[idx])
+
+	label("Model role instructions   /   Customize any role",40,210,646)
+	put(role_picker,40,244,646,45)
+	Dashboard.compact(role_picker)
+	for r in CampaignV5.PRESET_ROLES:
+		role_picker.add_item(str(Presets.ROLE_DOCS[r].title))
+		role_picker.set_item_metadata(role_picker.item_count - 1, r)
+	role_picker.item_selected.connect(_on_role_picked)
+
+	put(role_desc,40,298,646,56,15)
+	role_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	role_desc.add_theme_color_override("font_color",GOLD)
+
+	put(role_edit,40,362,646,240,17)
+	role_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	role_edit.text_changed.connect(func():
+		Presets.update_role(active_preset, active_role_key, role_edit.text))
+
+	seed_secrets_chk.text = "Seed hidden DM secrets with Instruct before Turn 1 (private to host)"
+	seed_secrets_chk.button_pressed = true
+	put(seed_secrets_chk,40,620,646,38,16)
+
+	_sync_role_editor()
+
+func _on_preset_picked(idx: int):
+	var pid: String = str(preset_picker.get_item_metadata(idx))
+	var chosen := Presets.get_builtin(pid)
+	if not chosen.is_empty():
+		active_preset = chosen
+		_sync_role_editor()
+
+func _on_role_picked(idx: int):
+	active_role_key = str(role_picker.get_item_metadata(idx))
+	_sync_role_editor()
+
+func _sync_role_editor():
+	var doc: Dictionary = Presets.ROLE_DOCS.get(active_role_key, {})
+	role_desc.text = str(doc.get("summary", ""))
+	role_edit.text = str(active_preset.get("roles", {}).get(active_role_key, ""))
+
+func preset_config() -> Dictionary:
+	return {
+		"preset": active_preset.duplicate(true),
+		"grounding": active_grounding,
+		"seed_secrets": seed_secrets_chk.button_pressed
+	}
 
 func values() -> Dictionary:
 	return {"title":title.text.strip_edges(),"premise":premise.text.strip_edges(),"biome":BIOMES[biome.selected]}
