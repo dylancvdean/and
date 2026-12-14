@@ -1,0 +1,148 @@
+name: Release Builds (Linux, macOS, Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      godot_version:
+        description: "Godot release version"
+        required: false
+        default: "4.7-stable"
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: ${{ inputs.godot_version || '4.7-stable' }}
+
+jobs:
+  verify:
+    name: Headless Verification Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run Python inference unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py"
+
+      - name: Install Godot ${{ env.GODOT_VERSION }}
+        run: |
+          BASE_URL="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          curl -fsSL "${BASE_URL}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip
+          chmod +x "Godot_v${GODOT_VERSION}_linux.x86_64"
+          sudo mv "Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
+          rm godot.zip
+
+      - name: Run v5 M1-M7 headless test suite
+        run: |
+          export HOME="$PWD/.godot/test-home"
+          export XDG_DATA_HOME="$HOME"
+          mkdir -p "$HOME"
+          for t in tests/m1_entities.gd tests/m2_orchestration.gd tests/m3_living_scenes.gd tests/m4_tactical_5e.gd tests/m5_world_and_memory.gd tests/m6_client_25d.gd tests/m7_release.gd; do
+            echo "=== Running $t ==="
+            out=$(godot --headless --quit-after 1200 --script "$t" 2>&1)
+            echo "$out"
+            echo "$out" | grep -q "PASS"
+            if echo "$out" | grep -q "SCRIPT ERROR"; then exit 1; fi
+          done
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            preset: "Linux x86_64"
+            archive_ext: tar.gz
+          - target: linux-arm64
+            preset: "Linux arm64"
+            archive_ext: tar.gz
+          - target: macos-arm64
+            preset: "macOS arm64"
+            archive_ext: zip
+          - target: windows-x86_64
+            preset: "Windows x86_64"
+            archive_ext: zip
+          - target: windows-arm64
+            preset: "Windows arm64"
+            archive_ext: zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} & Export Templates
+        run: |
+          BASE_URL="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          curl -fsSL "${BASE_URL}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip
+          chmod +x "Godot_v${GODOT_VERSION}_linux.x86_64"
+          sudo mv "Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
+          rm godot.zip
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION//-/.}"
+          mkdir -p "$TEMPLATE_DIR"
+          curl -fsSL "${BASE_URL}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o templates.tpz
+          unzip -q templates.tpz -d templates_tmp
+          mv templates_tmp/templates/* "$TEMPLATE_DIR/"
+          rm -rf templates.tpz templates_tmp
+
+      - name: Export ${{ matrix.preset }}
+        run: |
+          mkdir -p "dist/${{ matrix.target }}"
+          godot --headless --export-release "${{ matrix.preset }}"
+
+      - name: Bundle inference launcher & licenses
+        run: |
+          STAGE="dist/${{ matrix.target }}"
+          cp -r inference "$STAGE/inference"
+          rm -rf "$STAGE/inference/__pycache__"
+          cp LICENSE LICENSES.md README.md "$STAGE/"
+          if [[ "${{ matrix.target }}" == linux-* || "${{ matrix.target }}" == macos-* ]]; then
+            cp play.sh setup.sh "$STAGE/"
+          fi
+          mkdir -p release-assets
+          if [[ "${{ matrix.archive_ext }}" == "tar.gz" ]]; then
+            tar -czf "release-assets/and-rpg-${{ matrix.target }}.tar.gz" -C dist "${{ matrix.target }}"
+          else
+            (cd dist && zip -qr "../release-assets/and-rpg-${{ matrix.target }}.zip" "${{ matrix.target }}")
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: and-rpg-${{ matrix.target }}
+          path: release-assets/and-rpg-${{ matrix.target }}.${{ matrix.archive_ext }}
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
