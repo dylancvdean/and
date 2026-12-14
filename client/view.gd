@@ -428,13 +428,10 @@ func _ready():
 	add_child(dashboard)
 	add_child(history)
 	add_child(loom)
-	dice_tray.position = Vector2(330, 210)
-	dice_tray.size = Vector2(260, 260)
+	dice_tray.position = Vector2(320, 200)
+	dice_tray.size = Vector2(280, 290)
 	dice_tray.z_index = 60
-	dice_tray.roll_finished.connect(func(_r):
-		get_tree().create_timer(1.5).timeout.connect(func():
-			if is_instance_valid(dice_tray) and not dice_tray.animating:
-				dice_tray.visible = false))
+	dice_tray.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
 	add_child(dice_tray)
 	paper_doll.visible = false
 	paper_doll.position = Vector2(180, 90)
@@ -700,13 +697,24 @@ func _present_dice_from_log(entry: String) -> void:
 	var die := int(m.get_string(1))
 	var mod := int(m.get_string(2))
 	var target_val := int(m.get_string(4))
-	var skill := "Roll"
-	for line in entry.split("\n"):
-		if line.begins_with("Table: ") and " · d20" in line:
-			skill = line.substr(7).get_slice(" · d20", 0).strip_edges()
-			break
+	var skill := "Check"
+	var sk_rx := RegEx.new()
+	sk_rx.compile("\\(([A-Za-z ]+) · d20")
+	var sk_m := sk_rx.search(entry)
+	if sk_m:
+		skill = sk_m.get_string(1).strip_edges()
+	else:
+		var paren_rx := RegEx.new()
+		paren_rx.compile("\\(([A-Za-z ]+)\\) d20")
+		var pm := paren_rx.search(entry)
+		if pm:
+			skill = pm.get_string(1).strip_edges()
 	var mode := "advantage" if "(advantage)" in entry else ("disadvantage" if "(disadvantage)" in entry else "normal")
-	var ok := ("Success" in entry or "hits " in entry or "Critical Success" in entry or "Critical Hit" in entry) and not ("Failure" in entry or "misses " in entry)
+	var ok := (die == 20) or (die != 1 and (die + mod) >= target_val)
+	if "Critical Failure" in entry or "misses " in entry or "— Failure" in entry:
+		ok = false
+	elif "Critical Success" in entry or "Critical Hit" in entry or "hits " in entry or "— Success" in entry:
+		ok = true
 	var actor_name := str(party.get(actor, {}).get("name", "Hero"))
 	dice_tray.present_roll({
 		"actor_name": actor_name,
@@ -716,7 +724,7 @@ func _present_dice_from_log(entry: String) -> void:
 		"mode": mode,
 		"bonuses": [{"label": "%+d Mod" % mod, "value": mod}],
 		"success": ok
-	})
+	}, false)
 
 func refresh_actions():
 	for group in [ops,tools,rail,initiative,nearby]:
@@ -1186,6 +1194,9 @@ func _unhandled_input(event):
 			prologue.hide()
 			ambience.play_page()
 			return
+		if is_instance_valid(dice_tray) and dice_tray.visible:
+			dice_tray.dismiss()
+			return
 		context.hide()
 		dashboard.hide()
 		history.hide()
@@ -1198,8 +1209,8 @@ func _unhandled_input(event):
 			send("/trade_close")
 		input.release_focus()
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and is_instance_valid(dice_tray) and dice_tray.animating:
-		dice_tray.skip_animation()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and is_instance_valid(dice_tray) and dice_tray.visible:
+		dice_tray.on_primary_action()
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and snapshot and not waiting:
@@ -1280,6 +1291,9 @@ func _unhandled_input(event):
 		preview = path_to(cell)
 		queue_redraw()
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if is_instance_valid(dice_tray) and dice_tray.visible:
+			dice_tray.on_primary_action()
+			return
 		context.hide()
 		if traversal:
 			if hover in traversal_tiles():

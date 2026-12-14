@@ -6,6 +6,7 @@ extends PanelContainer
 # dual-die presentation, and snaps immediately on Click or Space (`skip_animation`).
 
 signal roll_finished(result: Dictionary)
+signal dismissed()
 
 var title_label := Label.new()
 var dc_label := Label.new()
@@ -18,6 +19,7 @@ var die_mesh := MeshInstance3D.new()
 var die_cam := Camera3D.new()
 
 var active_roll := {}
+var phase := "idle" # idle | ready | rolling | done
 var animating := false
 var anim_elapsed := 0.0
 var anim_duration := 0.85
@@ -57,16 +59,15 @@ func _init():
 	root.add_child(bonus_box)
 	root.add_child(total_label)
 	root.add_child(verdict_label)
-	skip_btn.text = "Skip (Space)"
-	skip_btn.pressed.connect(skip_animation)
+	skip_btn.text = "Roll (Space)"
+	skip_btn.pressed.connect(on_primary_action)
 	root.add_child(skip_btn)
 
 # Starts a dice presentation from an authoritative host check result.
 # `spec`: {actor_name, skill, dc, die, alt_die (optional), mode ("normal"|"advantage"|"disadvantage"),
 #          bonuses: [{"label": "+3 CHA", "value": 3}, {"label": "+1d4 Guidance", "value": 3}], success: bool}
-func present_roll(spec: Dictionary) -> void:
+func present_roll(spec: Dictionary, auto_start := true) -> void:
 	active_roll = spec.duplicate(true)
-	animating = true
 	anim_elapsed = 0.0
 	visible = true
 	title_label.text = "%s · %s" % [str(spec.get("actor_name", "Hero")), str(spec.get("skill", "Check")).capitalize()]
@@ -90,8 +91,37 @@ func present_roll(spec: Dictionary) -> void:
 		kept = mini(die, alt_die)
 	active_roll.kept_die = kept
 	active_roll.total = kept + bonus_sum
+	verdict_label.text = ""
+	if auto_start:
+		start_roll()
+	else:
+		phase = "ready"
+		animating = false
+		total_label.text = "Ready to roll"
+		skip_btn.text = "Click to Roll (Space)"
+
+func start_roll() -> void:
+	phase = "rolling"
+	animating = true
+	anim_elapsed = 0.0
 	total_label.text = "Rolling..."
 	verdict_label.text = ""
+	skip_btn.text = "Skip (Space)"
+
+func dismiss() -> void:
+	phase = "idle"
+	animating = false
+	visible = false
+	dismissed.emit()
+
+func on_primary_action() -> void:
+	match phase:
+		"ready":
+			start_roll()
+		"rolling":
+			skip_animation()
+		"done":
+			dismiss()
 
 func _process(delta: float) -> void:
 	if not animating:
@@ -106,6 +136,7 @@ func skip_animation() -> void:
 	if not animating:
 		return
 	animating = false
+	phase = "done"
 	var kept := int(active_roll.get("kept_die", 10))
 	var total := int(active_roll.get("total", kept))
 	var mode: String = str(active_roll.get("mode", "normal"))
@@ -113,10 +144,15 @@ func skip_animation() -> void:
 	if mode != "normal" and int(active_roll.get("alt_die", 0)) > 0:
 		dice_txt = "%d / %d (%s)" % [int(active_roll.die), int(active_roll.alt_die), mode]
 	total_label.text = "Roll: %s → Total %d" % [dice_txt, total]
+	var ok := bool(active_roll.get("success", false))
 	if kept == 20:
 		verdict_label.text = "CRITICAL SUCCESS!"
+		verdict_label.add_theme_color_override("font_color", Color("d8a95a"))
 	elif kept == 1:
 		verdict_label.text = "CRITICAL FAILURE!"
+		verdict_label.add_theme_color_override("font_color", Color("ff7a70"))
 	else:
-		verdict_label.text = "SUCCESS" if bool(active_roll.get("success", false)) else "FAILURE"
+		verdict_label.text = "SUCCESS" if ok else "FAILURE"
+		verdict_label.add_theme_color_override("font_color", Color("8de8bc") if ok else Color("ff7a70"))
+	skip_btn.text = "Continue (Space)"
 	roll_finished.emit(active_roll.duplicate(true))
