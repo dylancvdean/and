@@ -705,7 +705,7 @@ func use_object(s: Dictionary, actor: String, action: String, request := "") -> 
 		var line := "%s: %s · %s\nTable: %s" % [s.party[actor].name,op.capitalize(),item.label,outcome]
 		if outcome and request:
 			line = "%s: %s\nTable: %s" % [s.party[actor].name,request,outcome]
-			var prose: String = await director.narrate(s,request,outcome)
+			var prose: String = await director.narrate(s,request,outcome,s.party[actor].name)
 			if prose:
 				line += "\nDM: " + prose
 		if outcome and push_entry(s,line):
@@ -906,6 +906,26 @@ static func settle(s: Dictionary, before: Dictionary, actor: String) -> void:
 		s.journal[-1] = s.journal.back() + "\nTable: " + notes
 	Chronicle.advance(s)
 
+static func named_companion(s: Dictionary, actor: String, action: String) -> String:
+	var clean := action.strip_edges()
+	var low := clean.to_lower()
+	if low.is_empty() or low.begins_with("/") or low.begins_with("dm:"):
+		return ""
+	var site := str(s.world.id)
+	for id in s.party:
+		if id == actor:
+			continue
+		var pc: Dictionary = s.party[id]
+		if int(pc.get("hp", 0)) <= 0 or str(pc.get("site", site)) != site or not can_direct(s, actor, id):
+			continue
+		var n := str(pc.name).to_lower()
+		if n.is_empty():
+			continue
+		for pat in [n + " ", n + ",", n + ":", "have " + n + " ", "let " + n + " ", "ask " + n + " to "]:
+			if low.begins_with(pat):
+				return id
+	return ""
+
 func _turn(original: Dictionary, actor: String, action: String, target: String, tile: int, context := {}) -> Dictionary:
 	var s := original.duplicate(true)
 	if s.has("chronicle"):
@@ -916,6 +936,10 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var motion := ""
 	var keep_clarification := false
 	var group := {"motions":[],"left":[]}
+	if tile == -1 and s.combat.is_empty():
+		var delegated := named_companion(s, actor, action)
+		if not delegated.is_empty():
+			actor = delegated
 	var who: String = s.party[actor].name
 	s.at = s.party[actor].at
 	if tile == -1:
@@ -1092,7 +1116,7 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 				var consequence := await Chronicle.propose(s,actor,action,"",null)
 				if consequence:
 					outcome += " " + consequence
-			var narration: String = await director.narrate(s,action,outcome)
+			var narration: String = await director.narrate(s,action,outcome,who)
 			if narration:
 				prose = "\n" + ("Keeper: " if op == "talk" else "DM: ") + narration
 				if success and op not in orders:

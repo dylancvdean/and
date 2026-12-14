@@ -145,6 +145,12 @@ func _run():
 	var assigned := seats.assign(2, claims, full_party, false)
 	assert(assigned == "p2", "Joining peer should take over unclaimed AI companion seat")
 
+	# 12. Named companion delegation ("Lark looks at the books" delegates to Lark)
+	assert(Campaign.add_member(s, "p2", "Lark", "Mage", true))
+	assert(Campaign.named_companion(s, "host", "Lark looks at the books") == "p2")
+	assert(Campaign.named_companion(s, "host", "Have Lark read the bookshelf") == "p2")
+	assert(Campaign.named_companion(s, "host", "What books are on the bookshelf?") == "")
+
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")
 	quit(0)
