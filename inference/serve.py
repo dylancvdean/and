@@ -15,6 +15,7 @@ import mlx.core as mx
 from huggingface_hub import snapshot_download
 from mlx_lm import load, stream_generate
 from mlx_lm.sample_utils import make_sampler, make_logits_processors
+from mlx_lm.utils import MODEL_REMAPPING
 
 
 REVISIONS = {
@@ -31,21 +32,25 @@ def checkpoint(name):
 
 
 class Pool:
-    def __init__(self, limit, budget):
+    def __init__(self, limit, budget, paths=None, pinned=False):
         self.limit = limit
         self.budget = budget
         self.models = OrderedDict()
         self.estimates = {}
+        self.paths = paths or {}
+        self.pinned = pinned
 
     def acquire(self, name):
         if name in self.models:
             self.models.move_to_end(name)
         else:
-            path = checkpoint(name)
+            path = self.paths.get(name) or checkpoint(name)
             # Include conversion overhead. Replace the disk estimate with the
             # measured allocation after the first load.
             weights = sum(p.stat().st_size for p in Path(path).glob("*.safetensors"))
-            required = self.estimates.get(name, int(weights * 1.6) or self.budget)
+            required = self.estimates.get(name, weights if self.pinned else int(weights * 1.6) or self.budget)
+            if self.pinned and mx.get_active_memory() + required > self.budget:
+                raise RuntimeError("Both model weights exceed the configured Metal budget")
             while self.models and (len(self.models) >= self.limit or
                                    mx.get_active_memory() + required > self.budget):
                 self.models.popitem(last=False)
@@ -53,8 +58,10 @@ class Pool:
                 mx.clear_cache()
             print("Loading", name, flush=True)
             before = mx.get_active_memory()
-            self.models[name] = load(path)
+            self.models[name] = load(path, tokenizer_config={"trust_remote_code": False})
             self.estimates[name] = max(weights, mx.get_active_memory() - before)
+            if self.pinned and mx.get_active_memory() > self.budget:
+                raise RuntimeError("Both models exceed the configured Metal budget after load")
         return self.models[name]
 
 
@@ -64,16 +71,15 @@ def complete(body, chat):
         raise ValueError("Model outside configured pair")
     model, tokenizer = pool.acquire(name)
     if chat:
-        prompt = tokenizer.apply_chat_template(
-            body["messages"], tokenize=False, add_generation_prompt=True,
-            reasoning_effort="none"
-        )
-        if name == "thinkingmachines/Inkling-2-Mini":
+        options = {"reasoning_effort": "none"} if inkling_chat else {"enable_thinking": False}
+        prompt = tokenizer.apply_chat_template(body["messages"], tokenize=False,
+                                               add_generation_prompt=True, **options)
+        if inkling_chat:
             prompt += "<|message_model|><|content_text|>"
         prompt = tokenizer.encode(prompt, add_special_tokens=False)
     else:
         prompt = tokenizer.encode(body["prompt"], add_special_tokens=False)
-    check_context(len(prompt), min(body["max_tokens"], 800))
+    check_context(len(prompt), min(body["max_tokens"], 800), capacity)
     temp = max(0.0, min(2.0, float(body.get("temperature", 0.7))))
     top_p = max(0.0, min(1.0, float(body.get("top_p", 0.0))))
     min_p = max(0.0, min(0.5, float(body.get("min_p", 0.0))))
@@ -145,6 +151,11 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8291)
     parser.add_argument("--base", default="thinkingmachines/Inkling-2-Mini-Base")
     parser.add_argument("--instruct", default="thinkingmachines/Inkling-2-Mini")
+    parser.add_argument("--base-path")
+    parser.add_argument("--instruct-path")
+    parser.add_argument("--ctx", type=int, default=512 * 1024)
+    parser.add_argument("--preload", action="store_true")
+    parser.add_argument("--inkling-chat", action="store_true")
     args = request_limit(parser)
     allowed = {args.base, args.instruct}
     if args.download:
@@ -154,7 +165,16 @@ if __name__ == "__main__":
     recommended = mx.device_info()["max_recommended_working_set_size"]
     budget = args.budget_gib * 2**30 if args.budget_gib else int(recommended * .8)
     print(f"MLX model budget {budget / 2**30:.1f} GiB, up to {args.slots} resident", flush=True)
-    pool = Pool(args.slots, budget)
+    capacity = args.ctx
+    inkling_chat = args.inkling_chat or args.instruct == "thinkingmachines/Inkling-2-Mini"
+    # The Inkling pin contains the Qwen4 loader under its pre-release architecture name.
+    MODEL_REMAPPING.setdefault("qwen4_moe", "qwen4_exp")
+    if args.preload and args.slots != 2:
+        parser.error("--preload requires two slots")
+    pool = Pool(args.slots, budget, {args.base: args.base_path, args.instruct: args.instruct_path}, args.preload)
     with HTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.max_request_bytes = args.max_request_kib * 1024
+        if args.preload:
+            for name in (args.base, args.instruct):
+                pool.acquire(name)
         server.serve_forever()

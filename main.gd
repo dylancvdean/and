@@ -437,11 +437,13 @@ func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",mot
 	snapshot.can_fork = peer == 1 and can_fork()
 	snapshot.can_loom = peer == 1
 	snapshot.loom_ready = peer == 1 and Loom.safe(state) and state.has("loom_history")
-	snapshot.loom_replay = snapshot.loom_ready and not Loom.replay_source(state).is_empty()
 	var provider = game.director.models if game and game.director else null
+	var loom_config: Dictionary = provider.config if provider else Models.sanitize(
+		JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {})
+	snapshot.loom_replay = snapshot.loom_ready and loom_config.loom_branches > 0 and not Loom.replay_source(state).is_empty()
 	snapshot.live_models = provider != null
 	if peer == 1:
-		snapshot.model_config = provider.config.duplicate() if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {})
+		snapshot.model_config = loom_config.duplicate()
 	snapshot.switchable = state.party.keys().filter(func(id): return Campaign.can_direct(state,seats.peers[peer],id) and state.party[id].hp > 0)
 	snapshot.can_switch = snapshot.switchable.any(func(id): return id != actor)
 	snapshot.hosting = peer == 1 and "--host" in args

@@ -5,6 +5,7 @@ const Composer = preload("res://client/composer.gd")
 var editor: Composer
 const Dashboard = preload("res://client/dashboard.gd")
 const Store = preload("res://engine/store.gd")
+const ModelSetup = preload("res://client/model_setup.gd")
 const CREAM = Color("efe4cb")
 const MINT = Color("b69c74")
 const GOLD = Color("d8a95a")
@@ -17,12 +18,71 @@ var fields := Control.new()
 var warning: Label
 var controls := {}
 var saves := []
+var model_status := {}
+var model_request: HTTPRequest
+var model_panel: ModelSetup
+var offer_setup := true
+var model_pending := false
 
 func _ready():
 	size = Vector2(1280,800)
 	fields.size = size
 	add_child(fields)
 	open("home")
+	if OS.has_environment("AND_MODEL_CONTROL"):
+		model_request = HTTPRequest.new()
+		model_request.timeout = 3
+		model_request.body_size_limit = 128 * 1024
+		add_child(model_request)
+		model_request.request_completed.connect(model_response)
+		var poll := Timer.new()
+		poll.wait_time = 0.5
+		poll.timeout.connect(fetch_models)
+		add_child(poll)
+		poll.start()
+		fetch_models()
+
+func fetch_models(tier := "", confirmed := false):
+	if not model_request:
+		return
+	if model_pending:
+		if tier:
+			model_request.cancel_request()
+		else:
+			return
+	var headers := PackedStringArray(["Authorization: " + OS.get_environment("AND_MODEL_TOKEN"),"Content-Type: application/json"])
+	model_pending = model_request.request(OS.get_environment("AND_MODEL_CONTROL"),headers,HTTPClient.METHOD_POST if tier else HTTPClient.METHOD_GET,
+		JSON.stringify({"tier":tier,"confirm":confirmed}) if tier else "") == OK
+
+func model_response(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray):
+	model_pending = false
+	var data = JSON.parse_string(bytes.get_string_from_utf8())
+	if result != HTTPRequest.RESULT_SUCCESS or not data is Dictionary:
+		if page == "models":
+			model_panel.status.text = "Local model manager unavailable. Restart the launcher."
+		return
+	if code not in [200,202]:
+		if page == "models":
+			model_panel.status.text = data.get("message","Could not apply model tier.")
+		return
+	model_status = data
+	var ready: bool = not str(data.get("active","")).is_empty() and data.get("stage") not in ["downloading","loading"]
+	if live != ready:
+		live = ready
+		if page in ["home","new","resume"]:
+			if page == "home":
+				open("home")
+			elif controls.has("mode"):
+				controls.mode.set_item_disabled(1,not live)
+				if not live:
+					controls.mode.select(0)
+	OS.set_environment("AND_LOOM_BRANCHES",str(data.get("loom",0)))
+	if offer_setup and page == "home":
+		offer_setup = false
+		if data.get("preference","").is_empty() or data.get("stage") == "confirmation":
+			open("models")
+	if page == "models":
+		model_panel.configure(data)
 
 func place(widget: Control, x, y, w, h, font := 17) -> Control:
 	fields.add_child(widget)
@@ -79,6 +139,15 @@ func open(which: String):
 	controls.clear()
 	page = which
 	queue_redraw()
+	if page == "models":
+		model_panel = ModelSetup.new()
+		fields.add_child(model_panel)
+		model_panel.position = Vector2(56,65)
+		model_panel.size = Vector2(752,670)
+		model_panel.selected.connect(fetch_models)
+		model_panel.closed.connect(open.bind("home"))
+		model_panel.configure(model_status)
+		return
 	var kicker := label("F O L I O   O F   F A T E   ·   5 E   T A B L E T O P",50,12,GOLD)
 	kicker.add_theme_font_override("font",serif)
 	if page == "home":
@@ -94,6 +163,8 @@ func open(which: String):
 		button("Resume Chronicle",LEFT,448,436,open.bind("resume"))
 		button("Join a Table",LEFT,514,436,open.bind("join"))
 		button("Depart",LEFT,580,436,get_tree().quit)
+		if OS.has_environment("AND_MODEL_CONTROL"):
+			button("Local Models",LEFT,646,436,open.bind("models"))
 		var foot := label("Living Dungeon Master   ·   Dual-Model Engine" if live else "Offline Chronicle   ·   Scripted Table",722,14,MINT)
 		foot.add_theme_font_override("font",serif)
 		return
@@ -262,6 +333,9 @@ func _unhandled_input(event):
 			open("home")
 
 func _draw():
+	if page == "models":
+		draw_rect(Rect2(0,0,1280,800),Color("130f0c"))
+		return
 	# Left folio panel: deep candlelit walnut with gilded brass border & rivets
 	draw_rect(Rect2(0,0,1280,800),Color("130f0c"))
 	draw_rect(Rect2(14,14,520,772),Color("18130f"))

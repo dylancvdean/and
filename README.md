@@ -6,7 +6,7 @@ An experimental offline-first tabletop RPG built in Godot 4.7. Choose a starting
 
 ## Play
 
-On the development Mac, run `./play.sh` to start the shared MLX runtime for both Inkling models and open the title screen. Choose **New campaign**, **Resume campaign** or **Join a host**. For the previous live save, select **live** under Resume. Running the project directly from Godot offers scripted play and multiplayer joining without installing models.
+The local launcher opens the title screen and recommends a model pair for the host's hardware. **Local Models** is available on the Home screen and opens automatically on first setup. It shows the narration and rules models, download size, and estimated memory fit. Download a pair there or return Home to play scripted or join another table without models. Only the host runs inference.
 
 Open **New campaign** to choose a premise, edit it or start from scratch. **Draft with base model** generates a suggestion for review. In **Build your party**, create up to four adventurers. Roll and swap ability scores, choose classes, prepare spells and select starting equipment. Each character also has a background, appearance, voice and backstory. See the [campaign library and party guide](docs/campaigns.md).
 
@@ -21,7 +21,7 @@ For a new Apple Silicon installation, install Godot 4.7, Git and uv. Set GODOT t
 
 Local inference accepts up to 4 MiB of JSON per request. Override this with `MAX_REQUEST_KIB=8192 ./play.sh` or pass `--max-request-kib` to either adapter. The narrator and action interpreter use the public journal until a prompt plus its reply budget would exceed 524,288 tokens or a smaller request or model limit. The game then summarizes older entries and retries. Original entries stay searchable. Long prompts can require substantial memory and processing time.
 
-The setup script creates an isolated Python 3.13 environment and downloads the pinned checkpoints. Subsequent play is offline. Use a new slot name to begin again. On the 128 GB M4 Max, the launcher permits two resident models, with an estimated budget of 80% of Metal's recommended working set. Set SLOTS=1 to force eviction or BUDGET_GIB to constrain the model estimate. These settings do not cap total system RAM. A single model must still fit. The [GGUF adapter](docs/gguf.md) is an alternative for llama.cpp and Vulkan, pending real AMD hardware validation.
+On Apple Silicon, setup uses `uv` to install MLX in an isolated Python 3.13 environment. On Linux run `./play.sh`; on Windows run `py -3 inference/launcher.py` from the project root. Install Python 3.12+ and Godot 4.7 on Windows/Linux (pass `--godot PATH` if Godot isn't on PATH). The launcher acquires a pinned llama.cpp build on Windows/Linux. It verifies and caches model files on first use and keeps both roles loaded; subsequent launches can work offline. Default pairs use **Gemma 4 Base** for narration and **Qwen Instruct** for rules, except the original Inkling pair on Apple 128 GB+. See [tiers, requirements and overrides](docs/gguf.md).
 
 ### First journey
 
