@@ -262,10 +262,10 @@ static func brief(s: Dictionary) -> String:
 	if active.size() > 0:
 		parts.append("Active leads: " + "; ".join(active.slice(0, 2)))
 	if q.keys.size() > 0:
-		parts.append("Keys held: " + ", ".join(q.keys))
+		parts.append("Party keys: " + ", ".join(q.keys))
 	if q.evidence.size() > 0:
-		parts.append("Evidence held: " + ", ".join(q.evidence))
-	parts.append("Gold: %d crowns" % int(q.gold))
+		parts.append("Party evidence: " + ", ".join(q.evidence))
+	parts.append("Party purse: %d gold crowns" % int(q.gold))
 	return " | ".join(parts)
 
 static func public_view(s: Dictionary) -> Dictionary:

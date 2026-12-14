@@ -33,6 +33,9 @@ const BUILTIN = {
 		"id": "dark_fantasy",
 		"name": "Gritty Dark Fantasy",
 		"description": "Rain-slicked stone, fragile truces, hard consequences, and grounded low-to-mid magic.",
+		"title": "Barrow of the Drowned King",
+		"biome": "grove",
+		"premise": "Autumn floods have unearthed a sunken crown-road in the Thornwood, and the dead of King Aldric's vanguard have begun walking the mire with rusted spears. At the ford, a disgraced oath-knight offers forty gold crowns—and the king's iron signet—to any company bold enough to seal the barrow before the new moon.",
 		"roles": {
 			"dm_narrator": "Write grounded, tactile dark-fantasy tabletop DM prose—iron, mud, tallow smoke, weather, consequence. 2-3 vivid sentences. Never sound like an assistant.",
 			"rules_planner": "Adjudicate actions fairly by 5e rules. Reward clever use of environment and leverage with Rule-of-Cool DC discounts, but enforce real risk on reckless stunts.",
@@ -45,6 +48,9 @@ const BUILTIN = {
 		"id": "high_magic",
 		"name": "High-Magic Frontier",
 		"description": "Arcane skyships, rival wizard enclaves, planar rifts, and bold heroic adventure.",
+		"title": "Spires of the Aether Drift",
+		"biome": "ember",
+		"premise": "A shattered sky-citadel hangs over the frontier, raining luminescent drift-shards across rival wizard enclaves and airship docks. At the lantern-lit guild hall, a rogue artificer offers arcane patronage—and a star-chart to the central vault—to any crew daring enough to claim the first spire.",
 		"roles": {
 			"dm_narrator": "Write vivid, wondrous high-fantasy DM prose full of arcane light, ancient ruins, and heroic momentum. 2-3 punchy sentences. Never sound like an assistant.",
 			"rules_planner": "Encourage creative spellcraft and heroic stunts under 5e rules. Offer clear skill/arcana checks with meaningful magical consequences.",
@@ -57,6 +63,9 @@ const BUILTIN = {
 		"id": "city_intrigue",
 		"name": "City of Masks & Knives",
 		"description": "Noble conspiracies, thieves' guilds, courtroom leverage, and urban heists.",
+		"title": "The Velvet Ledger",
+		"biome": "frost",
+		"premise": "On the eve of the Winter Masquerade, the High Magistrate vanishes with the guild-bank's master cipher. In a candlelit parlor above the frozen canals, a masked broker offers amnesty, silver, and a seat at court to any crew sharp enough to untangle the conspiracy before dawn.",
 		"roles": {
 			"dm_narrator": "Write razor-sharp urban intrigue DM prose—whispered parlors, lantern-lit alleys, veiled threats, and social tells. 2-3 sentences. Never sound like an assistant.",
 			"rules_planner": "Emphasize social checks (Persuasion, Deception, Insight), stealth, sleight of hand, witnesses, and leverage. Escalate cleanly when covers blow.",
@@ -69,6 +78,9 @@ const BUILTIN = {
 		"id": "blank_sandbox",
 		"name": "Custom Blank Sandbox",
 		"description": "Clean neutral tabletop defaults ready for your own setting and prompt instructions.",
+		"title": "",
+		"biome": "grove",
+		"premise": "",
 		"roles": {
 			"dm_narrator": "Write clear, evocative 5e tabletop DM narration grounded strictly in engine facts. 2-3 sentences. Never sound like an assistant.",
 			"rules_planner": "Translate player intent into fair 5e checks and validated atomic world effects.",

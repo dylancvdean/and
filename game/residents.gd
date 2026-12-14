@@ -589,7 +589,7 @@ static func _dialogue(models, facts: Dictionary, memory: Dictionary, action: Str
 	if facts.get("clues_found", []):
 		sheet += "\nClues the visitor knows: " + " ".join(facts.clues_found)
 	if facts.get("quest_brief", ""):
-		sheet += "\nActive leads & evidence: " + str(facts.quest_brief)
+		sheet += "\nVisitor's party leads & purse (belongs to %s, NOT %s): %s" % [facts.visitor, facts.name, str(facts.quest_brief)]
 	if facts.get("activity", ""):
 		sheet += "\nRight now: " + str(facts.activity)
 	if facts.get("faction", ""):
