@@ -73,7 +73,8 @@ func model_response(result: int, code: int, _headers: PackedStringArray, bytes: 
 	OS.set_environment("AND_LOOM_BRANCHES",str(data.get("loom",0)))
 	if offer_setup and page == "home":
 		offer_setup = false
-		if data.get("preference","").is_empty() or data.get("stage") == "confirmation":
+		var has_model: bool = ready or bool(data.get("has_cached_model", false)) or not str(data.get("preference", "")).is_empty() or str(data.get("stage", "")) in ["downloading", "loading", "ready"]
+		if (not has_model) or data.get("stage") == "confirmation":
 			open("models")
 	if page == "models":
 		model_panel.configure(data)
