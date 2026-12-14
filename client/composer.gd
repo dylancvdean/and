@@ -325,7 +325,7 @@ func build_member(i: int):
 	var active := CheckBox.new()
 	put(active,0,0,330,31,15)
 	active.text = "Your adventurer" if not i else "Include this AI companion"
-	active.button_pressed = i == 0
+	active.button_pressed = true
 	active.disabled = not i
 	var stats := label("",320,0,326,15)
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

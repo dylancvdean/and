@@ -50,6 +50,9 @@ func run():
 		edit.accept()
 		assert(edit.premise.text == edit.suggestion)
 	edit.tabs(true)
+	assert(edit.lineup().size() == 4)
+	edit.roster[2].active.button_pressed = false
+	edit.roster[3].active.button_pressed = false
 	edit.roster[0].background.select(1)
 	edit.roster[0].bio.text = "Raised by a traveling troupe."
 	var companion = edit.roster[1]

@@ -269,6 +269,12 @@ func admit():
 			pc.site = next.world.id
 			pc.following = ""
 			next.party[actor] = pc
+		elif next.party[actor].get("ai", false):
+			next.party[actor].ai = false
+			next.party[actor].following = ""
+			if next.has("v5") and next.v5 is Dictionary and actor in next.v5.get("actors", {}):
+				next.v5.actors[actor].control = "player"
+				next.v5.actors[actor].autopilot = false
 		if not Campaign.valid(next) or not store.write(next):
 			seats.leave(peer)
 			refused.rpc_id(peer,"Could not save seat.")

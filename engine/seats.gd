@@ -35,10 +35,17 @@ func assign(peer: int, claims: Dictionary, party: Dictionary, combat: bool) -> S
 			return ""
 		if not claims.has("host"):
 			actor = "host"
-		elif party.size() < 4:
-			actor = "p" + str(party.size()+1)
 		else:
-			return ""
+			# Replace an unclaimed AI companion first if one exists, otherwise open a new slot up to 4.
+			for id in party:
+				if id != "host" and id not in claims and party[id].get("ai", false):
+					actor = id
+					break
+			if actor == null:
+				if party.size() < 4:
+					actor = "p" + str(party.size()+1)
+				else:
+					return ""
 	if actor in peers.values():
 		return ""
 	claims[actor] = fingerprint

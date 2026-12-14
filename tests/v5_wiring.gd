@@ -6,6 +6,7 @@ const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
 const Stories = preload("res://game/stories.gd")
 const Presets = preload("res://game/presets.gd")
+const Seats = preload("res://engine/seats.gd")
 const Store = preload("res://engine/store.gd")
 
 class FlakySecretModel extends RefCounted:
@@ -132,6 +133,17 @@ func _run():
 	assert(r_close and Campaign.snapshot(r_close.state, "host").v5_snap.trade.is_empty())
 	assert("concludes trade" in r_close.state.journal.back() and "bought" in r_close.state.journal.back())
 	assert(V5Bridge.recent_trades(r_close.state, npc_id, "host").size() == 2)
+
+	# 11. Joining multiplayer peer replaces an unclaimed AI companion seat cleanly
+	var seats := Seats.new()
+	var full_party := {
+		"host": {"ai": false}, "p2": {"ai": true}, "p3": {"ai": true}, "p4": {"ai": true}
+	}
+	var claims := {"host": "local"}
+	var fake_key := "a".repeat(64)
+	seats.enqueue(2, fake_key)
+	var assigned := seats.assign(2, claims, full_party, false)
+	assert(assigned == "p2", "Joining peer should take over unclaimed AI companion seat")
 
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")
