@@ -2,6 +2,8 @@ extends SceneTree
 
 const Campaign = preload("res://game/expedition.gd")
 const V5Bridge = preload("res://game/v5_bridge.gd")
+const Residents = preload("res://game/residents.gd")
+const Memory = preload("res://engine/memory.gd")
 const Store = preload("res://engine/store.gd")
 
 func _initialize():
@@ -70,6 +72,20 @@ func _run():
 	assert(recovered is Dictionary and recovered.turn == s.turn, "Store should recover from .bak")
 	DirAccess.remove_absolute(st.path)
 	DirAccess.remove_absolute(st.path + ".bak")
+
+	# 8. Playtest oddity regressions: assistant-tone filter, bare-walk filter, lazy site_cast on travel
+	assert(Residents._is_assistant_tone("Rowan, I'm sorry to hear that you're in need of help. How can I assist you today?"))
+	assert(not Residents._is_assistant_tone("Take the east track past the stones if you want the barrow."))
+	assert(Memory._is_bare_walk("Rowan: Walk to tile 18\nTable: Walk to tile 18."))
+	assert(not Memory._is_bare_walk("Rowan: Hello\nMira: Forty gold."))
+	var quay_exit: int = int(Campaign.snapshot(s, "host").world.exits.get("quay", -1))
+	if quay_exit >= 0:
+		var walk_q := await game.turn(s, "host", "", "", quay_exit)
+		assert(walk_q)
+		var tr_q := await game.turn(walk_q.state, "host", "/travel quay", "", -1)
+		assert(tr_q and tr_q.state.world.id == "quay")
+		assert(tr_q.state.get("site_cast", {}).has("quay"), "Lazy site arrival should populate ambient site_cast")
+		assert(Campaign.snapshot(tr_q.state, "host").npcs.size() >= 2, "Quay should have primary + ambient NPCs")
 
 	assert(Campaign.valid(s))
 	print("PASS v5_wiring (M1-M7 live runtime integration)")

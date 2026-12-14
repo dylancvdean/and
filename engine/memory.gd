@@ -52,7 +52,13 @@ static func _is_room_boundary(entry: String) -> bool:
 		or "You return to " in entry
 	)
 
+static func _is_bare_walk(entry: String) -> bool:
+	var lines := entry.split("\n", false)
+	return lines.size() == 2 and ": Walk to tile " in lines[0] and lines[1].begins_with("Table: Walk to tile ")
+
 static func _short_note(entry: String) -> String:
+	if _is_bare_walk(entry):
+		return ""
 	var first := entry.get_slice("\n", 0).strip_edges()
 	var table_idx := entry.find("\nTable: ")
 	if table_idx >= 0:
@@ -89,12 +95,18 @@ static func request(s: Dictionary, models, chat: bool, prefix: String, suffix: S
 						earlier_notes.append(note)
 				shown = []
 			else:
-				var cut := maxi(visit_start, history.size() - max_recent)
-				for item in history.slice(maxi(0, cut - 6), cut):
+				var substantive := []
+				for idx in range(visit_start, history.size()):
+					if not _is_bare_walk(str(history[idx])):
+						substantive.append(history[idx])
+				var keep_from := maxi(0, substantive.size() - max_recent)
+				var earlier_pool := history.slice(maxi(0, visit_start - 6), visit_start)
+				earlier_pool.append_array(substantive.slice(0, keep_from))
+				for item in earlier_pool.slice(maxi(0, earlier_pool.size() - 6)):
 					var note := _short_note(str(item))
 					if note:
 						earlier_notes.append(note)
-				shown = history.slice(cut)
+				shown = substantive.slice(keep_from)
 			if earlier_notes.size() > 0:
 				recap_parts.append("; ".join(earlier_notes))
 		var recap: String = "\nEarlier in this campaign: " + " | ".join(recap_parts) if recap_parts.size() > 0 else ""

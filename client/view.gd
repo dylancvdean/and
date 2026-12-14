@@ -987,7 +987,10 @@ func filter_log(tab: String):
 	for npc in people:
 		speakers[npc.name] = Color.from_string(npc.appearance,GOLD).lightened(0.25)
 	for line in data.journal:
-		for part in line.split("\n"):
+		var raw_parts: PackedStringArray = str(line).split("\n")
+		if tab != "Table" and raw_parts.size() == 2 and ": Walk to tile " in raw_parts[0] and raw_parts[1].begins_with("Table: Walk to tile "):
+			continue
+		for part in raw_parts:
 			if tab != "All" and part.begins_with("Table:") != (tab == "Table"):
 				continue
 			var is_table: bool = part.begins_with("Table:")

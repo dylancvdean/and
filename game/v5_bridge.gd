@@ -463,6 +463,9 @@ static func hide_actor(s: Dictionary, actor_id: String, rng: RandomNumberGenerat
 # ---- M5: Long-Horizon Memory ----
 
 static func record_turn_memory(s: Dictionary, actor_id: String, entry: String) -> void:
+	var lines := entry.split("\n", false)
+	if lines.size() == 2 and ": Walk to tile " in lines[0] and lines[1].begins_with("Table: Walk to tile "):
+		return
 	var v5 := ensure(s)
 	var clean := entry.replace("\n", " ").strip_edges().left(240)
 	if clean.is_empty():

@@ -456,6 +456,8 @@ func report_travel(s: Dictionary, actor: String, destination: String) -> Diction
 	if not report.outcome:
 		return {}
 	Survey.initialize(s)
+	if s.has("story"):
+		Residents.ensure_site_cast(s)
 	if returning and Survey.public_view(s).ending == "bell":
 		var healed := false
 		for id in travelers:
