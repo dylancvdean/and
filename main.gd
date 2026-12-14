@@ -14,6 +14,7 @@ const V5Store = preload("res://engine/v5_store.gd")
 const Transport = preload("res://engine/transport.gd")
 const Models = preload("res://inference/models.gd")
 const ShellV5 = preload("res://client/shell_v5.gd")
+const LaunchMenuV5 = preload("res://client/launch_menu_v5.gd")
 
 var state := {}
 var save_path := ""
@@ -21,6 +22,7 @@ var active_actor_id := ""
 var rng := RandomNumberGenerator.new()
 var provider: Node
 var shell: ShellV5
+var menu: LaunchMenuV5
 var net := Transport.new()
 var busy := false
 var args := OS.get_cmdline_user_args()
@@ -34,14 +36,61 @@ func option(key: String, fallback: String) -> String:
 func _ready():
 	rng.randomize()
 	var dedicated := "--server" in args
-	var live := "--live" in args
 	var smoke := "--smoke" in args
-	var slot := option("--slot", "v5_campaign")
+	var direct_slot := not option("--slot", "").is_empty() or "--new" in args or not option("--join", "").is_empty()
+	if not dedicated and not smoke and not direct_slot and DisplayServer.get_name() != "headless":
+		show_menu()
+		return
+	var preset_id := option("--preset", "dark_fantasy")
+	var preset := Presets.get_builtin(preset_id)
+	if preset.is_empty():
+		preset = Presets.get_builtin("dark_fantasy")
+	await start_campaign({
+		"mode": "new" if "--new" in args else "auto",
+		"slot": option("--slot", "v5_campaign"),
+		"title": option("--title", "The Ash & Iron Frontier"),
+		"hero": option("--hero", "Rowan"),
+		"class_id": option("--class", "fighter"),
+		"species_id": option("--species", "human"),
+		"background_id": option("--background", "soldier"),
+		"preset": preset,
+		"grounding_mode": option("--grounding", "balanced"),
+		"host": dedicated or "--host" in args,
+		"dedicated": dedicated,
+		"live": "--live" in args,
+		"smoke": smoke
+	})
+
+func show_menu() -> void:
+	if shell:
+		shell.queue_free()
+		shell = null
+	if provider:
+		provider.queue_free()
+		provider = null
+	state = {}
+	busy = false
+	if menu:
+		menu.queue_free()
+	menu = LaunchMenuV5.new()
+	menu.live = "--live" in args
+	add_child(menu)
+	menu.launch_campaign.connect(func(cfg: Dictionary):
+		if menu:
+			menu.queue_free()
+			menu = null
+		start_campaign(cfg))
+
+func start_campaign(cfg: Dictionary) -> void:
+	var dedicated: bool = bool(cfg.get("dedicated", false))
+	var live: bool = bool(cfg.get("live", "--live" in args))
+	var smoke: bool = bool(cfg.get("smoke", false))
+	var slot: String = str(cfg.get("slot", "v5_campaign"))
 	if not slot.is_valid_identifier():
 		slot = "v5_campaign"
 	save_path = ProjectSettings.globalize_path("user://%s.v5.json" % slot)
 
-	if live:
+	if live and not provider:
 		provider = Models.new()
 		add_child(provider)
 
@@ -55,12 +104,13 @@ func _ready():
 		shell.preset_changed.connect(_on_preset_changed)
 		shell.secrets_changed.connect(_on_secrets_changed)
 		shell.rest_requested.connect(_on_rest)
+		shell.menu_requested.connect(show_menu)
 		shell.set_status("Initializing campaign...")
 
-	if dedicated or "--host" in args:
+	if bool(cfg.get("host", false)):
 		_start_host_transport()
 
-	await _load_or_create_campaign()
+	await _load_or_create_campaign(cfg)
 
 	if smoke:
 		await _run_smoke_sequence()
@@ -81,30 +131,30 @@ func _start_host_transport() -> void:
 		multiplayer.multiplayer_peer = peer
 		print("Hosting encrypted v5 table on UDP %d · Invite: %s" % [port, info.invite_code])
 
-func _load_or_create_campaign() -> void:
+func _load_or_create_campaign(cfg := {}) -> void:
+	var mode: String = str(cfg.get("mode", "auto"))
 	var loaded := V5Store.load_safe(save_path)
-	if loaded.ok and "--new" not in args:
+	if loaded.ok and mode != "new":
 		state = loaded.state
 		if not state.party_ids.is_empty():
 			active_actor_id = str(state.party_ids[0])
 		return
 
-	var preset_id := option("--preset", "dark_fantasy")
-	var preset := Presets.get_builtin(preset_id)
+	var preset: Dictionary = cfg.get("preset", Presets.get_builtin("dark_fantasy"))
 	if preset.is_empty():
 		preset = Presets.get_builtin("dark_fantasy")
-	var grounding := option("--grounding", "balanced")
-	var title := option("--title", "The Ash & Iron Frontier")
+	var grounding: String = str(cfg.get("grounding_mode", "balanced"))
+	var title: String = str(cfg.get("title", "The Ash & Iron Frontier"))
 	state = Campaign.new_campaign(title, preset, grounding)
 
 	var seeded := await Region.seed_region(state, provider)
 	var hub: String = str(seeded.hub_id)
 	# Seed starting party & a local hub cast
 	var hero := Entities.create_actor(state, {
-		"name": option("--hero", "Rowan"),
-		"class_id": option("--class", "fighter"),
-		"species_id": "human",
-		"background_id": "soldier",
+		"name": str(cfg.get("hero", "Rowan")),
+		"class_id": str(cfg.get("class_id", "fighter")),
+		"species_id": str(cfg.get("species_id", "human")),
+		"background_id": str(cfg.get("background_id", "soldier")),
 		"control": "player",
 		"seat": "host",
 		"site_id": hub,

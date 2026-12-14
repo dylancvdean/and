@@ -11,6 +11,7 @@ signal grounding_changed(mode: String)
 signal preset_changed(preset: Dictionary)
 signal secrets_changed(notes: String)
 signal rest_requested(kind: String)
+signal menu_requested()
 
 const World25D = preload("res://client/world_25d.gd")
 const DiceTray = preload("res://client/dice_tray.gd")
@@ -83,6 +84,11 @@ func _build_ui() -> void:
 	lr_btn.text = "Long Rest"
 	lr_btn.pressed.connect(func(): rest_requested.emit("long"))
 	top_bar.add_child(lr_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "Menu"
+	menu_btn.pressed.connect(func(): menu_requested.emit())
+	top_bar.add_child(menu_btn)
 	root_ctrl.add_child(top_panel)
 
 	# Bottom-left DM Journal & Freeform Action Bar
