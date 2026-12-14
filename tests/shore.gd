@@ -30,11 +30,16 @@ func capture(title: String):
 		root.get_texture().get_image().save_png("/tmp/shore-" + title + ".png")
 
 func click(at: Vector2):
-	var event := InputEventMouseButton.new()
-	event.pressed = true
-	event.position = at
-	event.button_index = MOUSE_BUTTON_LEFT
-	app.view._unhandled_input(event)
+	var down := InputEventMouseButton.new()
+	down.pressed = true
+	down.position = at
+	down.button_index = MOUSE_BUTTON_RIGHT
+	app.view._unhandled_input(down)
+	var up := InputEventMouseButton.new()
+	up.pressed = false
+	up.position = at
+	up.button_index = MOUSE_BUTTON_RIGHT
+	app.view._unhandled_input(up)
 
 func run():
 	var v = app.view

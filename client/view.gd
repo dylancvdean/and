@@ -157,6 +157,8 @@ var fit_scale := 1.0
 var map_scale := 1.0
 var pan := Vector2.ZERO
 var dragging := false
+var right_press_pos := Vector2.ZERO
+var right_dragged := false
 var zoom_controls := HBoxContainer.new()
 var clock := 0.0
 var floaters := []
@@ -228,20 +230,42 @@ func pick(cell: int) -> bool:
 	if cell == snapshot.get("at",-1) and destination:
 		push_button(group,"Travel together",choose.bind("/travel "+destination,cell))
 	var npc := npc_at(cell)
-	if cell == snapshot.get("at",-1) and not npc.is_empty():
+	if not npc.is_empty():
 		var npc_head := Label.new()
 		npc_head.text = npc.name + " · " + npc.role.capitalize()
 		npc_head.clip_text = true
 		npc_head.add_theme_color_override("font_color",GOLD)
 		group.add_child(npc_head)
-		push_button(group,"Greet",choose.bind("/talk "+npc.id,cell))
-		push_button(group,"Trade",choose.bind("/trade "+npc.id,cell))
-		push_button(group,"Dialogue Stage",func():
-			context.hide()
-			open_dialogue_stage(npc))
-		push_button(group,"Ask their story",choose.bind("Who are you and what do you want?",cell))
-		push_button(group,"Ask for rumors & leads",choose.bind("What rumors or clues have you heard nearby?",cell))
-		push_button(group,"Pledge your aid",choose.bind("We swear to help—thank you for trusting us.",cell))
+		if cell == snapshot.get("at",-1):
+			push_button(group,"Greet",choose.bind("/talk "+npc.id,cell))
+			push_button(group,"Trade",choose.bind("/trade "+npc.id,cell))
+			push_button(group,"Dialogue Stage",func():
+				context.hide()
+				open_dialogue_stage(npc))
+			push_button(group,"Ask their story",choose.bind("Who are you and what do you want?",cell))
+			push_button(group,"Ask for rumors & leads",choose.bind("What rumors or clues have you heard nearby?",cell))
+			push_button(group,"Pledge your aid",choose.bind("We swear to help—thank you for trusting us.",cell))
+		elif can_walk(cell):
+			push_button(group,"Walk to " + npc.name,choose.bind("",cell))
+	for pid in party:
+		if pid == actor:
+			continue
+		var m: Dictionary = party[pid]
+		if m.get("site", world.get("id", "")) == world.get("id", "") and int(m.get("at", -1)) == cell:
+			var phead := Label.new()
+			phead.text = "%s · %s" % [m.name, m.role]
+			phead.clip_text = true
+			phead.add_theme_color_override("font_color",SEA)
+			group.add_child(phead)
+			var comp_info: Dictionary = snapshot.get("companions", {}).get(pid, {})
+			var cchoices: Dictionary = comp_info.get("choices", {})
+			if cchoices.is_empty():
+				push_button(group,"Talk to " + m.name,choose.bind("/companion %s check_in" % pid, cell))
+			else:
+				for ck in cchoices:
+					push_button(group,str(cchoices[ck]),choose.bind("/companion %s %s" % [pid, ck], cell))
+			if pid in snapshot.get("switchable", []):
+				push_button(group,"Control " + m.name,choose.bind("/switch " + pid, cell))
 	if not group.get_child_count():
 		group.free()
 		return false
@@ -1219,13 +1243,30 @@ func _unhandled_input(event):
 		return
 	if not event is InputEventMouse:
 		return
-	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		dragging = event.pressed and MAP_RECT.has_point(event.position)
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed and MAP_RECT.has_point(event.position):
+			dragging = true
+			right_press_pos = event.position
+			right_dragged = false
+		else:
+			var was_drag := right_dragged
+			dragging = false
+			right_dragged = false
+			if not was_drag and MAP_RECT.has_point(event.position) and not combat:
+				var rcell := hit_cell(event.position)
+				if rcell >= 0:
+					pick(rcell)
 		return
 	if event is InputEventMouseMotion and dragging:
 		dragging = bool(event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE))
 		if dragging:
-			set_camera(map_scale,pan+event.relative)
+			if (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) and event.position.distance_to(right_press_pos) > 6.0:
+				right_dragged = true
+			if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) or right_dragged:
+				set_camera(map_scale,pan+event.relative)
 			return
 	if not MAP_RECT.has_point(event.position):
 		cancel_preview()
@@ -1239,6 +1280,7 @@ func _unhandled_input(event):
 		preview = path_to(cell)
 		queue_redraw()
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		context.hide()
 		if traversal:
 			if hover in traversal_tiles():
 				var op := traversal
@@ -1246,8 +1288,6 @@ func _unhandled_input(event):
 				traversal = ""
 				status("Resolving %s…" % op)
 				command.emit("/"+op,"",tile,snapshot.get("revision",snapshot.turn))
-			return
-		if not combat and pick(hover):
 			return
 		if hover in foes:
 			change_target(foes[hover])

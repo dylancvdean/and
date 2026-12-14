@@ -354,6 +354,8 @@ func build_member(i: int):
 	description.add_theme_color_override("font_color",GOLD)
 	label("Background",0,145,106,14)
 	var background := choice(["No background"]+Party.BACKGROUNDS.keys().map(func(k): return k+"  ·  "+Party.BACKGROUNDS[k].capitalize()),108,144,250)
+	if i:
+		background.select([0, 4, 6, 1][i])
 	var training := label("",368,145,278,14)
 	training.clip_text = true
 	var source := label("",0,197,212,15)
@@ -406,6 +408,13 @@ func build_member(i: int):
 	put(bio,0,612,646,68,15)
 	bio.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	bio.placeholder_text = "A promise, a secret ambition, a tie to another adventurer…  (240 characters)"
+	if i:
+		bio.text = [
+			"",
+			"Expelled from the lantern college for copying a forbidden star-chart; travels to prove the margin notes were right.",
+			"Tended plague-ward beds until the abbey closed its doors; keeps an oath to leave no traveler bleeding in the mud.",
+			"Mapped three lost caravan roads before losing a brother to the border fog; never sleeps with his back to a door."
+		][i]
 	var m := {"active":active,"hero":hero,"role":role,"background":background,"coat":coat,"voice":voice,"bio":bio,
 		"stats":stats,"card":card,"portrait":portrait,"description":description,"training":training,"source":source,
 		"scores":scores,"results":results,"names":names,"gear":gear,"kit":kit,"spells":spells,"spell_title":spell_title,
