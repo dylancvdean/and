@@ -1,7 +1,7 @@
 config_version=5
 
 [application]
-config/name="Lantern Reach"
+config/name="And RPG"
 run/main_scene="res://main.tscn"
 
 [display]
@@ -12,6 +12,7 @@ window/stretch/aspect="keep"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.043, 0.086, 0.113, 1)
 
 [audio]

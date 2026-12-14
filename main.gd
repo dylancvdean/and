@@ -1,487 +1,245 @@
 extends Node
 
-const Campaign = preload("res://game/expedition.gd")
-const Party = preload("res://game/party.gd")
-const Reach = preload("res://game/reach.gd")
-const Seats = preload("res://engine/seats.gd")
-const Store = preload("res://engine/store.gd")
-const Journal = preload("res://engine/journal.gd")
-const Loom = preload("res://engine/loom.gd")
+# v5 Composition Root: wires Campaign, Presets, Region, Orchestrator, Dialogue,
+# Combat, V5Store, Encrypted Transport, Local/API Models, and the 2.5D Shell.
+
+const Campaign = preload("res://game/campaign.gd")
+const Entities = preload("res://engine/entities.gd")
+const Presets = preload("res://game/presets.gd")
+const Region = preload("res://game/region.gd")
+const Orchestrator = preload("res://game/orchestrator.gd")
+const Dialogue = preload("res://game/dialogue.gd")
+const Combat = preload("res://game/combat.gd")
+const V5Store = preload("res://engine/v5_store.gd")
+const Transport = preload("res://engine/transport.gd")
 const Models = preload("res://inference/models.gd")
-const View = preload("res://client/view.gd")
-const Landing = preload("res://client/landing.gd")
+const ShellV5 = preload("res://client/shell_v5.gd")
 
 var state := {}
-var request_revision := 0
-var seats := Seats.new()
-var controls := {}
-var game: Campaign
-var store
-var view
-var busy := true
-var args := OS.get_cmdline_user_args()
-var testing := false
-var menu: Landing
-var live_available := false
-var offline_allowed := false
+var save_path := ""
+var active_actor_id := ""
+var rng := RandomNumberGenerator.new()
 var provider: Node
+var shell: ShellV5
+var net := Transport.new()
+var busy := false
+var args := OS.get_cmdline_user_args()
 
 func option(key: String, fallback: String) -> String:
 	for arg in args:
 		if arg.begins_with(key + "="):
-			return arg.substr(key.length()+1)
+			return arg.substr(key.length() + 1)
 	return fallback
 
 func _ready():
-	live_available = "--live" in args
-	offline_allowed = "--offline" in args and DisplayServer.get_name() == "headless"
-	if "--server" not in args and ("--menu" in args or (DisplayServer.get_name() != "headless" and (args.is_empty() or args == PackedStringArray(["--live"])))):
-		return show_menu()
-	start_game(args)
-
-func show_menu(reason := ""):
-	if menu:
-		if menu.page != "loading":
-			return
-		menu.queue_free()
-	if multiplayer.peer_disconnected.is_connected(disconnected):
-		multiplayer.peer_disconnected.disconnect(disconnected)
-	if multiplayer.connected_to_server.is_connected(connected):
-		multiplayer.connected_to_server.disconnect(connected)
-	if multiplayer.connection_failed.is_connected(connection_lost):
-		multiplayer.connection_failed.disconnect(connection_lost)
-		multiplayer.server_disconnected.disconnect(connection_lost)
-	if multiplayer.multiplayer_peer:
-		multiplayer.multiplayer_peer.close()
-	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	if view:
-		view.queue_free()
-		view = null
-	if provider:
-		provider.queue_free()
-		provider = null
-	if DisplayServer.get_name() != "headless":
-		DisplayServer.tts_stop()
-	state = {}
-	game = null
-	store = null
-	seats = Seats.new()
-	controls.clear()
-	busy = true
-	menu = Landing.new()
-	menu.live = live_available
-	menu.allow_offline = offline_allowed
-	add_child(menu)
-	menu.launch.connect(start_game)
-	if reason:
-		var error = menu.label(reason,650,14,Landing.GOLD)
-		error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		error.size.y = 60
-
-func connected():
-	var address := option("--join","") + ":" + str(int(option("--port","7134")))
-	var token := Seats.credential(address,option("--profile","default"))
-	if not token:
-		return fail("Could not save reconnect credential.")
-	register_player.rpc_id(1,token)
-
-func connection_lost():
-	fail("Connection lost. Check the host and port.")
-
-func start_game(options: PackedStringArray):
-	args = options
-	testing = "--smoke" in args
+	rng.randomize()
 	var dedicated := "--server" in args
-	var joining := option("--join","")
 	var live := "--live" in args
-	var offline := "--offline" in args and DisplayServer.get_name() == "headless"
-	if not live and not joining and not offline:
-		return fail("A model is required to play. Launch with ./play.sh or --live.")
-	var slot := option("--slot", "live" if live else "demo")
+	var smoke := "--smoke" in args
+	var slot := option("--slot", "v5_campaign")
 	if not slot.is_valid_identifier():
-		return fail("Invalid save slot.")
-	if not dedicated:
-		view = View.new()
-		view.visible = menu == null
-		add_child(view)
-		view.command.connect(submit)
-		view.browse.connect(browse)
-		view.leave_requested.connect(show_menu)
-		view.status("Connecting…" if joining else "Preparing the crossing…")
-	if dedicated or "--host" in args or joining:
-		var peer := ENetMultiplayerPeer.new()
-		var port := int(option("--port","7134"))
-		var err := peer.create_server(port,4) if not joining else peer.create_client(joining,port)
-		if err != OK:
-			return fail("Network unavailable.")
-		multiplayer.multiplayer_peer = peer
-		multiplayer.server_disconnected.connect(connection_lost)
-		multiplayer.connection_failed.connect(connection_lost)
-		if joining:
-			multiplayer.connected_to_server.connect(connected)
-			return
-		multiplayer.peer_disconnected.connect(disconnected)
-	store = Store.new(slot)
-	provider = Models.new() if live else null
-	if provider:
+		slot = "v5_campaign"
+	save_path = ProjectSettings.globalize_path("user://%s.v5.json" % slot)
+
+	if live:
+		provider = Models.new()
 		add_child(provider)
-	game = Campaign.new(provider)
-	var existing := FileAccess.file_exists(store.path)
-	if (existing and "--new" in args) or (not existing and "--resume-slot" in args):
-		return fail("Save list changed. Choose a slot again.")
-	var branch := option("--branch-from","")
-	var pack := option("--pack","")
-	var guide := Reach.NOTES
-	if option("--guide",""):
-		guide = FileAccess.get_file_as_string(option("--guide","")).strip_edges()
-		if not Reach.text_ok(guide,2000):
-			return fail("The public-facing guide must contain 1–2000 characters.")
-	var saved
-	if branch:
-		if existing or not branch.is_valid_identifier() or pack:
-			return fail("Branch requires a source slot and a new destination slot.")
-		var source := Store.new(branch)
-		if not FileAccess.file_exists(source.path):
-			return fail("Branch source does not exist.")
-		saved = source.read()
-	elif existing:
-		saved = store.read()
-	elif option("--story",""):
-		var seed = JSON.parse_string(option("--story",""))
-		if not seed is Dictionary or not seed.get("title") is String or not seed.get("premise") is String or not seed.get("biome") is String:
-			return fail("Invalid campaign idea.")
-		saved = await game.begin_story(seed)
-	elif pack:
-		saved = Campaign.authored(pack)
-	else:
-		saved = await game.director.begin(guide)
-	if not saved is Dictionary or not await game.initialize(saved,dedicated,option("--difficulty","standard")):
-		return fail("Could not initialize campaign. Check the slot, difficulty and endpoints. Existing save preserved.")
-	if "--new" in args:
-		if option("--lineup",""):
-			var group = JSON.parse_string(option("--lineup",""))
-			if not Campaign.form_party(saved,group):
-				return fail("Check names, roles and backstories. Each character needs a distinct name.")
-		else:
-			if not Campaign.add_member(saved,"host",option("--hero","Rowan"),option("--role","Guardian"),false):
-				return fail("Character name or role unavailable.")
-			saved.customized.append("host")
-	var notes := option("--notes","")
-	if notes:
-		var text := FileAccess.get_file_as_string(notes).strip_edges()
-		if not Reach.text_ok(text,2000):
-			return fail("Notes must contain 1–2000 characters.")
-		saved.notes = text
-	if "--strict" in args:
-		saved.discretion = false
-	if option("--guide",""):
-		saved.guide = guide
-	if branch:
-		saved.origin = {"slot":branch,"turn":saved.turn}
-		saved.erase("loom_history")
-		saved.erase("checkpoint_lineage")
-	if branch or (can_fork() and not saved.has("timeline")):
-		Loom.begin_timeline(saved)
-	if dedicated and saved.claims.get("host") == "local":
-		saved.claims.erase("host")
-		Campaign.clear_clarification(saved,"host")
-	if not dedicated:
-		seats.peers[1] = "host"
-		if not saved.claims.has("host"):
-			saved.claims.host = "local"
-	if not existing and FileAccess.file_exists(store.path):
-		return fail("That save name is now in use.")
-	if not Campaign.valid(saved) or not store.write(saved):
-		return fail("Cannot write campaign.")
-	state = saved
-	request_revision += 1
-	print("Ready: ", store.path)
-	publish([])
 
-func disconnected(peer: int):
-	seats.leave(peer)
-	controls.erase(peer)
-	if not busy:
-		publish([])
+	if not dedicated and DisplayServer.get_name() != "headless":
+		shell = ShellV5.new()
+		add_child(shell)
+		shell.action_submitted.connect(_on_action)
+		shell.dialogue_requested.connect(_on_dialogue_open)
+		shell.dialogue_spoken.connect(_on_dialogue_speak)
+		shell.grounding_changed.connect(_on_grounding_changed)
+		shell.preset_changed.connect(_on_preset_changed)
+		shell.secrets_changed.connect(_on_secrets_changed)
+		shell.rest_requested.connect(_on_rest)
+		shell.set_status("Initializing campaign...")
 
-func fail(reason: String):
-	push_error(reason)
-	if view:
-		view.status(reason)
-	if testing or not view:
-		get_tree().quit(1)
-	else:
-		show_menu.call_deferred(reason)
+	if dedicated or "--host" in args:
+		_start_host_transport()
 
-@rpc("any_peer","call_remote","reliable")
-func register_player(token: String):
-	if not multiplayer.is_server():
+	await _load_or_create_campaign()
+
+	if smoke:
+		await _run_smoke_sequence()
+		get_tree().quit(0)
 		return
-	seats.enqueue(multiplayer.get_remote_sender_id(),token)
-	if not busy:
-		publish([])
 
-func admit():
-	for peer in seats.pending.keys():
-		var next := state.duplicate(true)
-		var actor := seats.assign(peer,next.claims,next.party,not next.combat.is_empty())
-		seats.pending.erase(peer)
-		if actor.is_empty():
-			refused.rpc_id(peer,"Seat unavailable. Reconnect with your profile or wait until combat ends.")
-			continue
-		if actor not in next.party:
-			var pc = Party.create("Traveler " + actor.substr(1),"Guardian",false)
-			pc.at = next.at
-			pc.site = next.world.id
-			pc.following = ""
-			next.party[actor] = pc
-		if not Campaign.valid(next) or not store.write(next):
-			seats.leave(peer)
-			refused.rpc_id(peer,"Could not save seat.")
-			continue
-		state = next
-		request_revision += 1
+	_sync_view("Ready.")
 
-@rpc("authority","call_remote","reliable")
-func refused(message: String):
-	fail(message)
-
-func submit(action: String, target: String, tile: int, revision: int):
-	if multiplayer.is_server():
-		request(action,target,tile,revision)
-	else:
-		request.rpc_id(1,action,target,tile,revision)
-
-func browse(before: int, query: String):
-	if multiplayer.is_server():
-		history_query(before,query)
-	else:
-		history_query.rpc_id(1,before,query)
-
-@rpc("any_peer","call_remote","reliable")
-func history_query(before: int, query: String):
-	if not multiplayer.is_server():
+func _start_host_transport() -> void:
+	var info := net.init_host_session()
+	if not info.ok:
+		push_warning("Could not initialize DTLS host certificate.")
 		return
-	var peer := maxi(1,multiplayer.get_remote_sender_id())
-	if not seats.peers.has(peer) or query.length() > Journal.QUERY_LIMIT:
+	var peer := ENetMultiplayerPeer.new()
+	var port := int(option("--port", "7134"))
+	if peer.create_server(port, 4) == OK:
+		peer.host.dtls_server_setup(net.host_dtls_options())
+		multiplayer.multiplayer_peer = peer
+		print("Hosting encrypted v5 table on UDP %d · Invite: %s" % [port, info.invite_code])
+
+func _load_or_create_campaign() -> void:
+	var loaded := V5Store.load_safe(save_path)
+	if loaded.ok and "--new" not in args:
+		state = loaded.state
+		if not state.party_ids.is_empty():
+			active_actor_id = str(state.party_ids[0])
 		return
-	var page := Journal.search(state,before,query)
-	if peer == 1 and can_fork():
-		for row in page.rows:
-			row.checkpoint = row.turn < state.turn and FileAccess.file_exists(Store.checkpoint_path(Store.checkpoint_owner(state,row.turn),row.turn))
-	if peer == 1:
-		history_result(page)
-	else:
-		history_result.rpc_id(peer,page)
 
-@rpc("authority","call_remote","reliable")
-func history_result(page: Dictionary):
-	if view:
-		view.history.receive(page)
+	var preset_id := option("--preset", "dark_fantasy")
+	var preset := Presets.get_builtin(preset_id)
+	if preset.is_empty():
+		preset = Presets.get_builtin("dark_fantasy")
+	var grounding := option("--grounding", "balanced")
+	var title := option("--title", "The Ash & Iron Frontier")
+	state = Campaign.new_campaign(title, preset, grounding)
 
-func can_fork() -> bool:
-	return "--creative" in args and "--host" not in args and "--server" not in args
+	var seeded := await Region.seed_region(state, provider)
+	var hub: String = str(seeded.hub_id)
+	# Seed starting party & a local hub cast
+	var hero := Entities.create_actor(state, {
+		"name": option("--hero", "Rowan"),
+		"class_id": option("--class", "fighter"),
+		"species_id": "human",
+		"background_id": "soldier",
+		"control": "player",
+		"seat": "host",
+		"site_id": hub,
+		"at": 24,
+		"gold_gp": 35
+	})
+	var comp := Entities.create_actor(state, {
+		"name": "Lyra",
+		"class_id": "wizard",
+		"species_id": "elf",
+		"background_id": "sage",
+		"bio": "Curious arcane scholar who remembers every promise.",
+		"control": "companion",
+		"site_id": hub,
+		"at": 25,
+		"gold_gp": 20
+	})
+	Entities.add_to_party(state, hero)
+	Entities.add_to_party(state, comp)
+	Entities.create_actor(state, {
+		"name": "Maren",
+		"class_id": "bard",
+		"species_id": "human",
+		"background_id": "guild_artisan",
+		"bio": "Sharp-eyed tavernkeep who hears every rumor in the valley.",
+		"control": "npc",
+		"disposition": "friendly",
+		"site_id": hub,
+		"at": 28,
+		"gold_gp": 90,
+		"merchant": {"markup": 1.0}
+	})
+	Entities.create_actor(state, {
+		"name": "Watchman Tor",
+		"class_id": "fighter",
+		"species_id": "half_orc",
+		"background_id": "soldier",
+		"control": "npc",
+		"faction_id": "watch",
+		"disposition": "neutral",
+		"site_id": hub,
+		"at": 30
+	})
+	active_actor_id = hero
+	await Presets.seed_secrets(state, provider)
+	state.journal.append("DM: Welcome to %s. The hearth crackles at %s as travelers trade quiet rumors." % [state.title, state.sites[hub].name])
+	V5Store.save_atomic(save_path, state)
 
-func fork_campaign(arguments: String) -> String:
-	var parts := arguments.split(" ",false)
-	if parts.size() not in [1,2] or (parts.size() == 2 and not parts[1].is_valid_int()):
-		return "Supply a new slot and optionally a checkpoint turn."
-	var slot := parts[0]
-	if not can_fork() or not slot.is_valid_identifier() or slot.length() > 40:
-		return "Choose a valid slot in single-player Creative Mode."
-	var destination := Store.new(slot)
-	if FileAccess.file_exists(destination.path):
-		return "That slot already exists. Choose a new name."
-	var turn := int(parts[1]) if parts.size() == 2 else int(state.turn)
-	if turn > state.turn or turn < 0:
-		return "Checkpoint unavailable."
-	var candidate = state.duplicate(true) if turn == state.turn else Store.previous(Store.checkpoint_owner(state,turn),turn)
-	if not candidate is Dictionary:
-		return "Checkpoint unavailable. Original slot still active."
-	candidate.origin = {"slot":store.path.get_file().get_basename(),"turn":turn}
-	candidate.timeline = Store.timeline_id()
-	candidate.erase("loom_history")
-	candidate.erase("checkpoint_lineage")
-	if not Campaign.upgrade(candidate) or not destination.write(candidate):
-		return "Could not save the branch. Original slot still active."
-	store = destination
-	state = candidate
-	request_revision += 1
-	controls.clear()
-	return "Continuing in %s. The original save is unchanged." % slot
-
-@rpc("any_peer","call_remote","reliable")
-func request(action: String, target: String, tile: int, revision: int):
-	if not multiplayer.is_server() or busy:
+func _sync_view(status_text := "") -> void:
+	if not shell or state.is_empty():
 		return
-	var sender := maxi(1,multiplayer.get_remote_sender_id())
-	if sender not in seats.peers:
+	var snap := Campaign.snapshot(state, active_actor_id)
+	var site_id: String = str(snap.get("site_id", ""))
+	if site_id in state.sites and state.sites[site_id].has("layout"):
+		snap.site.layout = state.sites[site_id].layout.duplicate(true)
+	shell.render_snapshot(snap, active_actor_id, state.preset, str(state.secrets.get("notes", "")))
+	if not status_text.is_empty():
+		shell.set_status(status_text)
+
+func _on_action(text: String) -> void:
+	if busy or state.is_empty() or active_actor_id.is_empty():
 		return
-	var limit := 2100 if sender == 1 and (action.begins_with("/guide ") or action.begins_with("/model_config ")) else 500
-	if revision != request_revision or not Reach.text_ok(action,limit) or not (target == "" or target in Reach.TARGETS):
-		return send_view(sender,[],"Action expired. Try again.")
 	busy = true
-	if view:
-		view.status("Resolving…")
-	var actor := controlled_actor(sender)
-	var seat: String = seats.peers[sender]
-	action = action.strip_edges().replace("\n"," ").replace("\r"," ")
-	if sender == 1 and action.begins_with("/fork "):
-		return publish([],fork_campaign(action.trim_prefix("/fork ")))
-	if sender != 1 and (action in ["/loom","/loom_history"] or action.begins_with("/loom_pick ")):
-		busy = false
-		return send_view(sender,[],"Only the host can use Loom.")
-	if sender == 1 and action in ["/loom","/loom_history"]:
-		var provider = game.director.models if game and game.director else null
-		var count: int = provider.config.get("loom_branches", 3) if provider else Models.sanitize(JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {}).loom_branches
-		var branches := await game.weave_loom(state,count if action == "/loom" else 0)
-		busy = false
-		if view and view.loom:
-			view.loom.receive(branches,request_revision)
-		return send_view(sender, [], "Loom found %d choices." % branches.size())
-	if sender == 1 and action.begins_with("/loom_pick "):
-		var picked := game.apply_loom(state, action.trim_prefix("/loom_pick "))
-		if not picked or not Campaign.valid(picked.state) or not store.write(picked.state):
-			return publish([], "Could not commit Loom branch.")
-		state = picked.state
-		request_revision += 1
-		controls.clear()
-		return publish([], "Loom branch woven into the chronicle.")
-	if sender == 1 and action.begins_with("/guide "):
-		var next_guide := action.trim_prefix("/guide ").strip_edges()
-		if not Reach.text_ok(next_guide, 2000):
-			return publish([], "DM notes must be 1–2000 characters.")
-		var next_state := state.duplicate(true)
-		next_state.guide = next_guide
-		if not Campaign.valid(next_state) or not store.write(next_state):
-			return publish([], "Could not save DM notes.")
-		state = next_state
-		request_revision += 1
-		return publish([], "DM notes updated for future narration.")
-	if sender == 1 and action.begins_with("/model_config "):
-		var parsed = JSON.parse_string(action.trim_prefix("/model_config "))
-		if parsed is Dictionary:
-			var provider = game.director.models if game and game.director else null
-			if provider:
-				provider.apply_config(parsed)
-			else:
-				var cfg := Models.sanitize(parsed)
-				var f := FileAccess.open(Models.CONFIG_PATH, FileAccess.WRITE)
-				if f:
-					f.store_string(JSON.stringify(cfg, "\t"))
-			return publish([], "Model sampling & coherence settings saved.")
-		return publish([], "Invalid model settings.")
-	if action.begins_with("/switch "):
-		var next_actor := action.trim_prefix("/switch ").strip_edges()
-		if Campaign.can_direct(state,seats.peers[sender],next_actor) and state.party[next_actor].hp > 0:
-			var next := state.duplicate(true)
-			if not state.combat:
-				Campaign.lead(next,actor,next_actor)
-			if Campaign.valid(next) and store.write(next):
-				state = next
-				request_revision += 1
-				controls[sender] = next_actor
-				return publish([],"Now leading as %s (%s)." % [state.party[next_actor].name,state.party[next_actor].role])
-		busy = false
-		return send_view(sender,[],"Cannot switch party members right now.")
-	var result := {}
-	var form := {"actor":actor,"seat":seat,"action":action,"target":target,"tile":tile,
-		"controlled":state.party.keys().filter(actively_controlled)}
-	var before := Loom.snapshot(state)
-	if sender == 1 and "--creative" in args and (action.begins_with("/edit ") or action == "/regenerate"):
-		result = await game.revise(before,action)
-	else:
-		result = await game.run_table_turn(before,form)
-	if not result:
-		return publish([],"Unavailable here or out of turn. Check the party and exits.")
-	actor = result.get("actor",actor)
-	var candidate: Dictionary = result.state
-	var moves: Array = result.get("motions",[])
-	var origin: String = result.get("origin",state.party[actor].site)
-	if can_fork() and candidate.turn > state.turn and not Store.checkpoint(before):
-		return publish([],"Could not write a Creative Mode checkpoint. Turn cancelled.")
-	if candidate.turn > state.turn and Campaign.valid(candidate):
-		Loom.record(state,candidate,form if Loom.safe(state) and Loom.safe(candidate) else {})
-	elif state.has("loom_history"):
-		candidate.loom_history = state.loom_history
-	if not Campaign.valid(candidate) or not store.write(candidate):
-		return publish([],"Validation or save failed. Turn cancelled.")
-	state = candidate
-	request_revision += 1
-	publish(result.path,"",actor,result.get("motion",""),moves,origin)
-
-func controlled_actor(peer: int) -> String:
-	var seat: String = seats.peers[peer]
-	var selected: String = controls.get(peer,seat)
-	return selected if Campaign.can_direct(state,seat,selected) else seat
-
-func actively_controlled(id: String) -> bool:
-	return id in seats.peers.values() or seats.peers.keys().any(func(peer): return controlled_actor(peer) == id)
-
-func companion_for(scoped: Dictionary) -> String:
-	return Campaign.delegated_companion(state,scoped,state.party.keys().filter(actively_controlled))
-
-func publish(path: Array, notice := "", moved := "", motion := "", motions := [], origin := ""):
+	if shell:
+		shell.set_status("Resolving...")
+	var on_chunk := func(ch: String):
+		if shell:
+			shell.append_stream_chunk(ch)
+	var res := await Orchestrator.run_turn(state, active_actor_id, text, provider, rng, on_chunk)
+	if res.get("ok", false):
+		V5Store.save_atomic(save_path, state)
+		if shell and res.has("execution") and not res.execution.get("checks", []).is_empty():
+			var chk: Dictionary = res.execution.checks[0]
+			shell.audio.play_sfx("dice_roll")
+			shell.dice_tray.present_roll({
+				"actor_name": state.actors[active_actor_id].name,
+				"skill": "check", "dc": 13, "die": 12, "success": chk.success, "bonuses": []
+			})
 	busy = false
-	admit()
-	for peer in seats.peers:
-		send_view(peer,path,notice,moved,motion,motions,origin)
+	_sync_view("Turn %d" % int(state.turn))
 
-func send_view(peer: int,path: Array,notice: String,moved := "",motion := "",motions := [],origin := ""):
-	var actor := controlled_actor(peer)
-	var snapshot := Campaign.snapshot(Loom.snapshot(state),actor)
-	snapshot.revision = request_revision
-	var clarification: Dictionary = state.get("clarifications",{}).get(seats.peers[peer],{})
-	if clarification:
-		snapshot.clarification = {"id":clarification.id,"question":clarification.question,
-			"options":clarification.options.map(func(option): return option.label)}
-	snapshot.motions = motions
-	if path.size() > 1:
-		snapshot.mover = moved
-		snapshot.motion = motion
-		snapshot.motion_site = origin
-	snapshot.can_fork = peer == 1 and can_fork()
-	snapshot.can_loom = peer == 1
-	snapshot.loom_ready = peer == 1 and Loom.safe(state) and state.has("loom_history")
-	var provider = game.director.models if game and game.director else null
-	var loom_config: Dictionary = provider.config if provider else Models.sanitize(
-		JSON.parse_string(FileAccess.get_file_as_string(Models.CONFIG_PATH)) if FileAccess.file_exists(Models.CONFIG_PATH) else {})
-	snapshot.loom_replay = snapshot.loom_ready and loom_config.loom_branches > 0 and not Loom.replay_source(state).is_empty()
-	snapshot.live_models = provider != null
-	if peer == 1:
-		snapshot.model_config = loom_config.duplicate()
-	snapshot.switchable = state.party.keys().filter(func(id): return Campaign.can_direct(state,seats.peers[peer],id) and state.party[id].hp > 0)
-	snapshot.can_switch = snapshot.switchable.any(func(id): return id != actor)
-	snapshot.hosting = peer == 1 and "--host" in args
-	snapshot.can_ai = not companion_for(snapshot).is_empty()
-	if peer == 1:
-		display(snapshot,path,notice)
-	else:
-		display.rpc_id(peer,snapshot,path,notice)
-
-@rpc("authority","call_remote","reliable")
-func display(snapshot: Dictionary, path: Array, notice: String):
-	if not view:
+func _on_dialogue_open(npc_id: String) -> void:
+	if busy or npc_id.is_empty():
 		return
-	if menu:
-		menu.queue_free()
-		menu = null
-		view.show()
-	view.actor = snapshot.actor
-	view.refresh(snapshot,path,notice)
-	if testing:
-		if view.tween:
-			await view.settled
-		print("Snapshot ", snapshot.turn, " ", snapshot.journal.back())
-		if notice or "notes" in snapshot or "Narration unavailable" in snapshot.journal.back():
-			get_tree().quit(1)
-		elif snapshot.turn == 0:
-			submit.call_deferred("Walk to pearl", "relic", snapshot.scene.relic, snapshot.revision)
-		elif snapshot.turn == 1:
-			submit.call_deferred("I scoop up the pearl in my scarf.", "relic", -1, snapshot.revision)
-		elif snapshot.turn == 2 and "pearl" in snapshot.inventory:
-			submit.call_deferred("Walk to gate", "gate", snapshot.scene.gate, snapshot.revision)
-		elif snapshot.turn == 3:
-			submit.call_deferred("I fit the pearl into the gate to open it.", "gate", -1, snapshot.revision)
-		else:
-			get_tree().quit(0 if snapshot.open and snapshot.inventory.is_empty() else 1)
+	busy = true
+	var opened := await Dialogue.start_dialogue(state, active_actor_id, npc_id, provider)
+	if opened.ok and shell:
+		shell.dialogue_stage.open_stage(opened)
+	busy = false
+
+func _on_dialogue_speak(npc_id: String, text: String, angle: Dictionary) -> void:
+	if busy or npc_id.is_empty():
+		return
+	busy = true
+	var res := await Dialogue.speak(state, active_actor_id, npc_id, text, provider, rng, angle)
+	if res.ok:
+		V5Store.save_atomic(save_path, state)
+		if shell:
+			shell.dialogue_stage.begin_stream_reply()
+			shell.dialogue_stage.append_stream_chunk(res.reply)
+			shell.dialogue_stage.show_interjections(res.interjections)
+			shell.audio.speak(res.reply, str(state.actors[npc_id].voice))
+	busy = false
+	_sync_view("Turn %d" % int(state.turn))
+
+func _on_grounding_changed(mode: String) -> void:
+	if Orchestrator.set_grounding_mode(state, mode):
+		V5Store.save_atomic(save_path, state)
+		_sync_view("Grounding mode: " + mode)
+
+func _on_preset_changed(preset: Dictionary) -> void:
+	if Presets.valid_preset(preset):
+		state.preset = preset.duplicate(true)
+		V5Store.save_atomic(save_path, state)
+		_sync_view("Preset updated.")
+
+func _on_secrets_changed(notes: String) -> void:
+	if Presets.edit_secrets(state, {"notes": notes}):
+		V5Store.save_atomic(save_path, state)
+
+func _on_rest(kind: String) -> void:
+	if busy:
+		return
+	var res := Combat.short_rest(state, active_actor_id, rng) if kind == "short" else Combat.long_rest(state, 40)
+	if res.get("ok", false):
+		V5Store.save_atomic(save_path, state)
+		_sync_view("%s rest complete." % kind.capitalize())
+	elif shell:
+		shell.set_status("Rest blocked: %s" % str(res.get("error", "unavailable")))
+
+func _run_smoke_sequence() -> void:
+	assert(Campaign.valid(state))
+	var res := await Orchestrator.run_turn(state, active_actor_id, "I scan the room for signs of trouble.", provider, rng)
+	assert(res.get("ok", false) and int(state.turn) >= 1)
+	assert(V5Store.save_atomic(save_path, state))
+	var reloaded := V5Store.load_safe(save_path)
+	assert(reloaded.ok and Campaign.valid(reloaded.state) and int(reloaded.state.turn) == int(state.turn))
+	print("V5_SMOKE_OK")

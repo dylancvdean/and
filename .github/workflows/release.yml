@@ -53,6 +53,11 @@ jobs:
             echo "$out" | grep -q "PASS"
             if echo "$out" | grep -q "SCRIPT ERROR"; then exit 1; fi
           done
+          echo "=== Running v5 main.tscn smoke boot ==="
+          boot=$(godot --headless --quit-after 600 -- --offline --smoke --new --slot=ci_v5_smoke 2>&1)
+          echo "$boot"
+          echo "$boot" | grep -q "V5_SMOKE_OK"
+          if echo "$boot" | grep -q "SCRIPT ERROR"; then exit 1; fi
 
   build:
     name: Build ${{ matrix.target }}
