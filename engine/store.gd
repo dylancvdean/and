@@ -63,7 +63,11 @@ func read():
 	return read_path(path)
 
 static func read_path(source: String):
-	var value = normalized(JSON.parse_string(FileAccess.get_file_as_string(source)))
+	var raw := FileAccess.get_file_as_string(source) if FileAccess.file_exists(source) else ""
+	var parsed = JSON.parse_string(raw) if not raw.is_empty() else null
+	if parsed == null and FileAccess.file_exists(source + ".bak"):
+		parsed = JSON.parse_string(FileAccess.get_file_as_string(source + ".bak"))
+	var value = normalized(parsed)
 	if value is Dictionary:
 		var checked := {}
 		if not _pages_ok(value,checked):
@@ -135,7 +139,11 @@ static func replace(destination: String, raw: String) -> bool:
 	file.flush()
 	var ok := file.get_error() == OK
 	file.close()
-	return ok and DirAccess.rename_absolute(temp, destination) == OK
+	if not ok:
+		return false
+	if FileAccess.file_exists(destination):
+		DirAccess.copy_absolute(destination, destination + ".bak")
+	return DirAccess.rename_absolute(temp, destination) == OK
 
 # JSON parses every number as a float. Restore integral fields recursively,
 # leaving fractional values intact so validators reject invalid coordinates.

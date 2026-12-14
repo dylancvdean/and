@@ -20,6 +20,7 @@ const Quests = preload("res://game/quests.gd")
 const Companions = preload("res://game/companions.gd")
 const Chronicle = preload("res://game/chronicle.gd")
 const Factions = preload("res://game/factions.gd")
+const V5Bridge = preload("res://game/v5_bridge.gd")
 const AMENDS = 20
 const PRESETS = {"story":-3, "standard":0, "perilous":3}
 
@@ -316,6 +317,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 			if entity.asset or entity.role not in Reach.TARGETS:
 				data.props.append({"id":id,"at":entity.at,"label":id.capitalize(),
 					"asset":s.pack.assets.get(entity.asset,""),"lit":entity.properties.get("lit") == "yes"})
+	data.v5_snap = V5Bridge.project_snapshot(s if s.has("v5") else s.duplicate(true), actor)
 	return data
 
 static func companion(s, excluded := []) -> String:
@@ -585,6 +587,34 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2 and parts[1] in ["balanced","stream_async","stream_fast","strict"]:
 				s.grounding_mode = parts[1]
 				return "Grounding mode set to %s." % parts[1]
+		"/equip":
+			if parts.size() >= 2:
+				return V5Bridge.equip_item(s, actor, parts[1], parts[2] if parts.size() >= 3 else "")
+		"/autopilot":
+			if parts.size() == 3 and parts[2] in ["on","off"]:
+				return V5Bridge.set_autopilot(s, parts[1], parts[2] == "on")
+		"/srd_class":
+			if parts.size() == 2:
+				return V5Bridge.set_srd_class(s, actor, parts[1])
+		"/cast":
+			if parts.size() >= 2:
+				var th := int(parts[2]) if parts.size() >= 3 and parts[2].is_valid_int() else -1
+				return V5Bridge.cast_spell(s, actor, parts[1], th, rng)
+		"/rest":
+			if parts.size() == 2 and parts[1] in ["short","long"]:
+				return V5Bridge.rest(s, actor, parts[1], rng)
+		"/hide":
+			return V5Bridge.hide_actor(s, actor, rng)
+		"/crime":
+			if parts.size() == 2 and parts[1] in ["persuade","bribe","surrender","fight"]:
+				var cres := V5Bridge.resolve_crime(s, parts[1], rng)
+				return str(cres.get("summary", ""))
+		"/effect":
+			var raw_json := action.trim_prefix("/effect ").strip_edges()
+			var parsed = JSON.parse_string(raw_json)
+			if parsed is Dictionary:
+				var eres := V5Bridge.run_effects(s, actor, parsed, rng)
+				return str(eres.get("receipt", ""))
 		"/op":
 			if parts.size() != 2:
 				return ""
@@ -919,6 +949,18 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 		if not outcome:
 			outcome = action + "."
 		outcome = with_left(outcome,group)
+	elif action.begins_with("/dialogue_check "):
+		var segs := action.trim_prefix("/dialogue_check ").split(" ", false, 3)
+		if segs.size() == 4 and segs[2].is_valid_int():
+			var dchk := await V5Bridge.dialogue_check(s, actor, segs[0], segs[1], int(segs[2]), segs[3], rng, director.models)
+			if dchk:
+				var dline := "%s: %s\nTable: %s\n%s: %s" % [who, segs[3], dchk.check, Residents.display_name(s, segs[0]), dchk.reply]
+				for interj in dchk.get("interjections", []):
+					dline += "\n%s: %s" % [str(interj.get("name", "Companion")), str(interj.get("line", ""))]
+				if push_entry(s, dline):
+					V5Bridge.tick_schedules(s)
+					return {"state": s, "path": []}
+		return {}
 	elif action.begins_with("/talk "):
 		return await converse(s,actor,action.trim_prefix("/talk "),"Hello")
 	elif action.begins_with("/"):
@@ -1047,6 +1089,9 @@ func _turn(original: Dictionary, actor: String, action: String, target: String, 
 	var entry := (who + ": " + action + "\n" if action else "") + "Table: " + outcome + prose
 	if not push_entry(s,entry):
 		return {}
+	if s.has("v5") or s.has("story"):
+		V5Bridge.tick_schedules(s)
+		V5Bridge.record_turn_memory(s, actor, entry)
 	return {"state":s,"path":path,"motion":motion,"motions":group.get("motions",[]),"keep_clarification":keep_clarification}
 
 func converse(s: Dictionary, actor: String, id: String, action: String) -> Dictionary:

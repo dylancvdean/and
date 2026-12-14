@@ -15,6 +15,19 @@ const Assets = preload("res://client/assets.gd")
 const Props = preload("res://client/props.gd")
 const Loom = preload("res://client/loom.gd")
 const DiceTray = preload("res://client/dice_tray.gd")
+const PaperDoll = preload("res://client/paper_doll.gd")
+const DialogueStage = preload("res://client/dialogue_stage.gd")
+const LoomTree = preload("res://client/loom_tree.gd")
+const World25D = preload("res://client/world_25d.gd")
+const SURFACE_COLORS = {
+	"fire": Color("ff5a1f88"),
+	"oil": Color("2a231c99"),
+	"water": Color("3b82c477"),
+	"ice": Color("9ce3ff88"),
+	"poison": Color("58b84780"),
+	"acid": Color("a6e22e80"),
+	"web": Color("d9d9d977")
+}
 const LABELS = {"keeper":"Keeper", "gate":"Tide gate", "relic":"Pearl"}
 const HELP = {
 	"renew":"Spend a slot to heal the weakest ally for 2d8 + 2.",
@@ -88,6 +101,13 @@ var dashboard := Dashboard.new()
 var history := History.new()
 var loom := Loom.new()
 var dice_tray := DiceTray.new()
+var paper_doll := PaperDoll.new()
+var dialogue_stage := DialogueStage.new()
+var loom_tree := LoomTree.new()
+var view_25d_box: SubViewportContainer
+var world_25d
+var btn_25d: Button
+var stream_preview := ""
 var last_dice_entry := ""
 const Glyph = preload("res://client/glyph.gd")
 const PartyRules = preload("res://game/party.gd")
@@ -213,6 +233,9 @@ func pick(cell: int) -> bool:
 		npc_head.add_theme_color_override("font_color",GOLD)
 		group.add_child(npc_head)
 		push_button(group,"Greet",choose.bind("/talk "+npc.id,cell))
+		push_button(group,"Dialogue Stage",func():
+			context.hide()
+			open_dialogue_stage(npc))
 		push_button(group,"Ask their story",choose.bind("Who are you and what do you want?",cell))
 		push_button(group,"Ask for rumors & leads",choose.bind("What rumors or clues have you heard nearby?",cell))
 		push_button(group,"Pledge your aid",choose.bind("We swear to help—thank you for trusting us.",cell))
@@ -234,6 +257,28 @@ func pick(cell: int) -> bool:
 func toggle_panel(page: String):
 	context.hide()
 	cancel_preview()
+	if page == "Gear":
+		dashboard.hide()
+		history.hide()
+		loom.hide()
+		loom_tree.hide()
+		paper_doll.visible = not paper_doll.visible
+		if paper_doll.visible and snapshot.has("v5_snap"):
+			ambience.play_page()
+			paper_doll.render_actor(snapshot.v5_snap, actor)
+		return
+	if page == "Tree":
+		dashboard.hide()
+		history.hide()
+		loom.hide()
+		paper_doll.hide()
+		loom_tree.visible = not loom_tree.visible
+		if loom_tree.visible and snapshot.has("v5_snap"):
+			ambience.play_page()
+			loom_tree.render_tree(snapshot.v5_snap.get("loom_tree", {}))
+		return
+	paper_doll.hide()
+	loom_tree.hide()
 	if page == "Loom":
 		dashboard.hide()
 		history.hide()
@@ -277,16 +322,24 @@ func _ready():
 			leave_requested.emit()
 	)
 	add_child(confirm_leave)
-	place(nav,308,10,374,34)
+	place(nav,248,10,434,34)
 	nav.add_theme_constant_override("separation",4)
-	for page in ["Party","Region","History","Loom","Voices"]:
-		push_button(nav,page,toggle_panel.bind(page),page+"  ["+OS.get_keycode_string(PAGES.find_key(page))+"]")
+	for page in ["Party","Gear","Region","History","Loom","Tree","Voices"]:
+		var hk = PAGES.find_key(page)
+		var tip: String = page + ("  [" + OS.get_keycode_string(hk) + "]" if hk != null else "")
+		push_button(nav,page,toggle_panel.bind(page),tip)
 	nav.hide()
 	place(zoom_controls,688,10,148,34)
 	zoom_controls.add_theme_constant_override("separation",4)
 	push_button(zoom_controls,"−",zoom_at.bind(0.75,MAP_CENTER),"Zoom out")
 	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
 	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
+	btn_25d = Button.new()
+	btn_25d.text = "2.5D"
+	btn_25d.tooltip_text = "Toggle optional 2.5D isometric viewport"
+	Dashboard.compact(btn_25d)
+	btn_25d.pressed.connect(toggle_25d)
+	zoom_controls.add_child(btn_25d)
 	sound_btn = Button.new()
 	sound_btn.text = "♪"
 	sound_btn.tooltip_text = "Toggle ambient sound & SFX"
@@ -356,6 +409,41 @@ func _ready():
 			if is_instance_valid(dice_tray) and not dice_tray.animating:
 				dice_tray.visible = false))
 	add_child(dice_tray)
+	paper_doll.visible = false
+	paper_doll.position = Vector2(180, 90)
+	paper_doll.size = Vector2(560, 480)
+	paper_doll.z_index = 45
+	paper_doll.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
+	paper_doll.equip_requested.connect(func(_aid: String, item_id: String, slot: String):
+		send("/equip %s%s" % [item_id, " " + slot if slot else ""]))
+	paper_doll.autopilot_toggled.connect(func(aid: String, on: bool):
+		send("/autopilot %s %s" % [aid, "on" if on else "off"]))
+	add_child(paper_doll)
+	dialogue_stage.visible = false
+	dialogue_stage.position = Vector2(150, 340)
+	dialogue_stage.size = Vector2(620, 310)
+	dialogue_stage.z_index = 50
+	dialogue_stage.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
+	dialogue_stage.angle_chosen.connect(func(angle: Dictionary):
+		var nid := dialogue_stage.current_npc_id
+		var sk := str(angle.get("skill", ""))
+		var dc := int(angle.get("dc", 12))
+		var txt := str(angle.get("text", "Tell me more."))
+		dialogue_stage.visible = false
+		if not sk.is_empty():
+			send("/dialogue_check %s %s %d %s" % [nid, sk, dc, txt])
+		else:
+			send(txt))
+	dialogue_stage.line_submitted.connect(func(txt: String):
+		dialogue_stage.visible = false
+		send(txt))
+	add_child(dialogue_stage)
+	loom_tree.visible = false
+	loom_tree.position = Vector2(220, 120)
+	loom_tree.size = Vector2(460, 360)
+	loom_tree.z_index = 45
+	loom_tree.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
+	add_child(loom_tree)
 	add_child(prologue)
 	prologue.dismissed.connect(func(meet_patron: bool):
 		ambience.play_page()
@@ -844,6 +932,13 @@ func present(data: Dictionary, notice: String):
 				spawn_vfx(vfx_kind, src_cell, int(prev_cell), GOLD)
 	var people = data.get("npcs",[])
 	local_npc = people.front() if people else {}
+	stream_preview = ""
+	if paper_doll.visible and data.has("v5_snap"):
+		paper_doll.render_actor(data.v5_snap, actor)
+	if loom_tree.visible and data.has("v5_snap"):
+		loom_tree.render_tree(data.v5_snap.get("loom_tree", {}))
+	if view_25d_box and view_25d_box.visible and world_25d and data.has("v5_snap"):
+		world_25d.render_snapshot(data.v5_snap)
 	reachable = data.get("reachable",[]) if data.get("current","") == actor else []
 	in_range.clear()
 	for cell in reachable:
@@ -1048,6 +1143,9 @@ func _unhandled_input(event):
 		dashboard.hide()
 		history.hide()
 		loom.hide()
+		paper_doll.hide()
+		dialogue_stage.hide()
+		loom_tree.hide()
 		input.release_focus()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and is_instance_valid(dice_tray) and dice_tray.animating:
@@ -2077,6 +2175,7 @@ func _draw():
 			occupied.append(initiative.get_rect())
 		draw_scene()
 		draw_crossings()
+		draw_surfaces()
 		draw_props()
 		draw_path()
 		draw_people()
@@ -2117,3 +2216,64 @@ func _draw():
 	while font_size > 15 and serif.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x > 292:
 		font_size -= 1
 	draw_string(serif,Vector2(14,42),title,HORIZONTAL_ALIGNMENT_LEFT,294,font_size,WHITE)
+
+func draw_surfaces():
+	var surfaces: Dictionary = snapshot.get("v5_snap", {}).get("surfaces", {})
+	if surfaces.is_empty():
+		return
+	for hex_key in surfaces:
+		var cell := int(hex_key)
+		if cell < 0 or cell >= centers.size():
+			continue
+		var surf = surfaces[hex_key]
+		var kind: String = str(surf.get("kind", surf) if surf is Dictionary else surf)
+		var col: Color = SURFACE_COLORS.get(kind, Color("ff880066"))
+		diamond(map_pos(cell), col, 0.78)
+
+func open_dialogue_stage(npc: Dictionary):
+	var disp := "friendly" if int(npc.get("rapport", 0)) > 0 else ("hostile" if int(npc.get("rapport", 0)) < 0 else "neutral")
+	var opened := {
+		"npc_id": str(npc.get("id", "")),
+		"npc_name": "%s · %s" % [str(npc.get("name", "Local")), str(npc.get("role", "")).capitalize()],
+		"disposition": disp,
+		"rapport": int(npc.get("rapport", 0)),
+		"greeting": "%s looks up as you approach." % str(npc.get("name", "They")),
+		"angles": [
+			{"tag": "[Persuasion DC 13]", "skill": "persuasion", "dc": 13, "text": "Appeal to their better nature and ask for their help."},
+			{"tag": "[Insight DC 12]", "skill": "insight", "dc": 12, "text": "Study their posture and ask what they are holding back."},
+			{"tag": "[Intimidation DC 14]", "skill": "intimidation", "dc": 14, "text": "Press hard for the truth before things turn ugly."},
+			{"tag": "[Open]", "skill": "", "dc": 0, "text": "What rumors or dangers have you heard nearby?"}
+		]
+	}
+	dialogue_stage.open_stage(opened)
+
+func toggle_25d():
+	if DisplayServer.get_name() == "headless":
+		return
+	if not view_25d_box:
+		view_25d_box = SubViewportContainer.new()
+		view_25d_box.stretch = true
+		view_25d_box.position = Vector2(0, 54)
+		view_25d_box.size = Vector2(922, 608)
+		view_25d_box.z_index = 20
+		var vp := SubViewport.new()
+		vp.size = Vector2i(922, 608)
+		vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+		world_25d = World25D.new()
+		vp.add_child(world_25d)
+		view_25d_box.add_child(vp)
+		view_25d_box.visible = false
+		add_child(view_25d_box)
+	view_25d_box.visible = not view_25d_box.visible
+	btn_25d.add_theme_color_override("font_color", GOLD if view_25d_box.visible else WHITE)
+	if view_25d_box.visible and snapshot.has("v5_snap"):
+		world_25d.render_snapshot(snapshot.v5_snap)
+
+func append_stream_chunk(chunk: String):
+	if chunk.is_empty():
+		return
+	stream_preview += chunk
+	if dialogue_stage.visible:
+		dialogue_stage.append_stream_chunk(chunk)
+	else:
+		hint.text = stream_preview.right(140)

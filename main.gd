@@ -9,12 +9,14 @@ const Journal = preload("res://engine/journal.gd")
 const Loom = preload("res://engine/loom.gd")
 const Models = preload("res://inference/models.gd")
 const Presets = preload("res://game/presets.gd")
+const Transport = preload("res://engine/transport.gd")
 const View = preload("res://client/view.gd")
 const Landing = preload("res://client/landing.gd")
 
 var state := {}
 var request_revision := 0
 var seats := Seats.new()
+var transport := Transport.new()
 var controls := {}
 var game: Campaign
 var store
@@ -115,6 +117,17 @@ func start_game(options: PackedStringArray):
 		var err := peer.create_server(port,4) if not joining else peer.create_client(joining,port)
 		if err != OK:
 			return fail("Network unavailable.")
+		if "--tls" in args:
+			if not joining:
+				transport.init_host_session()
+				var tls_srv := transport.host_dtls_options()
+				if tls_srv:
+					peer.host.dtls_server_setup(tls_srv)
+				print("Invite: ", transport.generate_invite(option("--passphrase","")))
+			else:
+				var tls_cli := transport.client_dtls_options()
+				if tls_cli:
+					peer.host.dtls_client_setup(joining, tls_cli)
 		multiplayer.multiplayer_peer = peer
 		multiplayer.server_disconnected.connect(connection_lost)
 		multiplayer.connection_failed.connect(connection_lost)
@@ -127,6 +140,8 @@ func start_game(options: PackedStringArray):
 	if provider:
 		add_child(provider)
 	game = Campaign.new(provider)
+	if view:
+		game.director.on_stream_chunk = view.append_stream_chunk
 	var existing := FileAccess.file_exists(store.path)
 	if (existing and "--new" in args) or (not existing and "--resume-slot" in args):
 		return fail("Save list changed. Choose a slot again.")

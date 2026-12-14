@@ -10,7 +10,9 @@ const Party = preload("res://game/party.gd")
 const Quests = preload("res://game/quests.gd")
 const Chronicle = preload("res://game/chronicle.gd")
 const Rulings = preload("res://game/rulings.gd")
+const V5Bridge = preload("res://game/v5_bridge.gd")
 var models
+var on_stream_chunk: Callable = Callable()
 
 func _init(provider):
 	models = provider
@@ -493,6 +495,9 @@ func narrate(s, action, result) -> String:
 	var ledger := Chronicle.brief(s)
 	if ledger:
 		facts += "\n" + ledger
+	var recalled := V5Bridge.recalled_memory_block(s, action)
+	if recalled:
+		facts += "\n" + recalled
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""
@@ -519,7 +524,11 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 
 	# Fast streaming / deterministic-only mode: 1x Base + <1ms defect filter (skips Instruct grounding review).
 	if gmode == "stream_fast":
-		var raw_fast = await Memory.request(s, models, false, prompt, suffix, 2)
+		var raw_fast
+		if models and models.has_method("generate_stream") and on_stream_chunk.is_valid():
+			raw_fast = await models.generate_stream(false, prompt + suffix, on_stream_chunk, {"temperature": base_temp, "max_tokens": 120})
+		else:
+			raw_fast = await Memory.request(s, models, false, prompt, suffix, 2)
 		var cf_fast := _clean_prose(str(raw_fast))
 		if narration_defect(s, cf_fast, action).is_empty():
 			return cf_fast
