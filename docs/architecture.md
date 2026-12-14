@@ -34,6 +34,8 @@ Each save includes a versioned snapshot with per-location data, party sheets, ac
 
 ## Remaining milestones
 
+See the full first-principles audit and phased milestone plan in [v1-plan.md](v1-plan.md). High-level summary:
+
 1. Extend the rules fixtures to licensed full classes, spell lists and campaigns beyond the four encounter templates. Expand grid combat beyond two foes and add reactions, line of sight, death saves and more encounter balance tests.
 2. Generalize the four-site graphs and irregular hex outlines, use layered modular art and audio assets, and provide content tooling with export validation. Preserve old snapshots with explicit migrations.
 3. Add encrypted authenticated transport, seat recovery, host controls and contention handling before public Internet play. Verify join and restore behavior under dropped packets and interrupted saves.
