@@ -46,7 +46,7 @@ jobs:
           export HOME="$PWD/.godot/test-home"
           export XDG_DATA_HOME="$HOME"
           mkdir -p "$HOME"
-          for t in tests/m1_entities.gd tests/m2_orchestration.gd tests/m3_living_scenes.gd tests/m4_tactical_5e.gd tests/m5_world_and_memory.gd tests/m6_client_25d.gd tests/m7_release.gd; do
+          for t in tests/v5_wiring.gd tests/m1_entities.gd tests/m2_orchestration.gd tests/m3_living_scenes.gd tests/m4_tactical_5e.gd tests/m5_world_and_memory.gd tests/m6_client_25d.gd tests/m7_release.gd; do
             echo "=== Running $t ==="
             out=$(godot --headless --quit-after 1200 --script "$t" 2>&1)
             echo "$out"

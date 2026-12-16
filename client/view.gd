@@ -18,7 +18,6 @@ const DiceTray = preload("res://client/dice_tray.gd")
 const PaperDoll = preload("res://client/paper_doll.gd")
 const DialogueStage = preload("res://client/dialogue_stage.gd")
 const LoomTree = preload("res://client/loom_tree.gd")
-const World25D = preload("res://client/world_25d.gd")
 const TradePanel = preload("res://client/trade_panel.gd")
 const SURFACE_COLORS = {
 	"fire": Color("ff5a1f88"),
@@ -106,9 +105,6 @@ var paper_doll := PaperDoll.new()
 var dialogue_stage := DialogueStage.new()
 var loom_tree := LoomTree.new()
 var trade_panel := TradePanel.new()
-var view_25d_box: SubViewportContainer
-var world_25d
-var btn_25d: Button
 var stream_preview := ""
 var last_dice_entry := ""
 const Glyph = preload("res://client/glyph.gd")
@@ -361,12 +357,6 @@ func _ready():
 	push_button(zoom_controls,"−",zoom_at.bind(0.75,MAP_CENTER),"Zoom out")
 	push_button(zoom_controls,"Fit",fit_map,"Show the full map")
 	push_button(zoom_controls,"+",zoom_at.bind(1.333,MAP_CENTER),"Zoom in")
-	btn_25d = Button.new()
-	btn_25d.text = "2.5D"
-	btn_25d.tooltip_text = "Toggle optional 2.5D isometric viewport"
-	Dashboard.compact(btn_25d)
-	btn_25d.pressed.connect(toggle_25d)
-	zoom_controls.add_child(btn_25d)
 	sound_btn = Button.new()
 	sound_btn.text = "♪"
 	sound_btn.tooltip_text = "Toggle ambient sound & SFX"
@@ -984,8 +974,6 @@ func present(data: Dictionary, notice: String):
 		paper_doll.render_actor(data.v5_snap, actor)
 	if loom_tree.visible and data.has("v5_snap"):
 		loom_tree.render_tree(data.v5_snap.get("loom_tree", {}))
-	if view_25d_box and view_25d_box.visible and world_25d and data.has("v5_snap"):
-		world_25d.render_snapshot(data.v5_snap)
 	var trade_info: Dictionary = data.get("v5_snap", {}).get("trade", {})
 	if not trade_info.is_empty():
 		trade_panel.render_trade(trade_info)
@@ -2326,28 +2314,6 @@ func open_dialogue_stage(npc: Dictionary):
 		]
 	}
 	dialogue_stage.open_stage(opened)
-
-func toggle_25d():
-	if DisplayServer.get_name() == "headless":
-		return
-	if not view_25d_box:
-		view_25d_box = SubViewportContainer.new()
-		view_25d_box.stretch = true
-		view_25d_box.position = Vector2(0, 54)
-		view_25d_box.size = Vector2(922, 608)
-		view_25d_box.z_index = 20
-		var vp := SubViewport.new()
-		vp.size = Vector2i(922, 608)
-		vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
-		world_25d = World25D.new()
-		vp.add_child(world_25d)
-		view_25d_box.add_child(vp)
-		view_25d_box.visible = false
-		add_child(view_25d_box)
-	view_25d_box.visible = not view_25d_box.visible
-	btn_25d.add_theme_color_override("font_color", GOLD if view_25d_box.visible else WHITE)
-	if view_25d_box.visible and snapshot.has("v5_snap"):
-		world_25d.render_snapshot(snapshot.v5_snap)
 
 func append_stream_chunk(chunk: String):
 	if chunk.is_empty():

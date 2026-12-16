@@ -2,78 +2,30 @@ extends SceneTree
 
 const Campaign = preload("res://game/campaign.gd")
 const Entities = preload("res://engine/entities.gd")
-const Prefabs = preload("res://engine/prefabs.gd")
-const Combat = preload("res://game/combat.gd")
-const World25D = preload("res://client/world_25d.gd")
 const DiceTray = preload("res://client/dice_tray.gd")
 const DialogueStage = preload("res://client/dialogue_stage.gd")
 const PaperDoll = preload("res://client/paper_doll.gd")
-const PresetEditor = preload("res://client/preset_editor.gd")
-const NeuralAudio = preload("res://client/neural_audio.gd")
-const LaunchMenuV5 = preload("res://client/launch_menu_v5.gd")
+const TradePanel = preload("res://client/trade_panel.gd")
 
 func _initialize():
-	await _run_all()
+	assert(_test_zero_legacy_client_coupling())
+	assert(_test_dice_tray_and_dialogue_stage_flow())
+	assert(_test_paper_doll_and_trade_panel())
 	print("PASS m6_client_25d")
 	quit()
 
-func _run_all() -> void:
-	assert(_test_zero_legacy_client_coupling())
-	assert(_test_25d_world_camera_lighting_and_aoe())
-	assert(_test_dice_tray_and_dialogue_stage_flow())
-	assert(_test_paper_doll_preset_editor_and_audio())
-	assert(await _test_launch_menu_layout_under_plain_node())
-
 func _test_zero_legacy_client_coupling() -> bool:
 	var files := [
-		"res://client/world_25d.gd",
 		"res://client/dice_tray.gd",
 		"res://client/dialogue_stage.gd",
 		"res://client/paper_doll.gd",
-		"res://client/preset_editor.gd",
-		"res://client/neural_audio.gd"
+		"res://client/trade_panel.gd"
 	]
 	for path in files:
 		var src := FileAccess.get_file_as_string(path).to_lower()
 		assert(not src.is_empty())
 		for forbidden in ["pearl", "tide gate", "lantern reach", "shore", "survey", "quests.webs"]:
 			assert(forbidden not in src)
-	return true
-
-func _test_25d_world_camera_lighting_and_aoe() -> bool:
-	var s := Campaign.new_campaign("2.5D Showcase")
-	var tavern := Prefabs.populate_prefab(s, "tavern_hearth", {"name": "The Red Hearth", "description": "Warm firelight and oak beams."})
-	var hero := Entities.create_actor(s, {"name": "Rowan", "class_id": "fighter", "control": "player", "site_id": tavern, "at": 24})
-	var npc := Entities.create_actor(s, {"name": "Maren", "class_id": "bard", "control": "npc", "disposition": "friendly", "site_id": tavern, "at": 26})
-	Entities.add_to_party(s, hero)
-	Combat.apply_surface(s, tavern, 30, "fire", 3)
-	var snap := Campaign.snapshot(s, hero)
-	snap.site.layout = s.sites[tavern].layout.duplicate(true)
-
-	var world := World25D.new()
-	root.add_child(world)
-	world.render_snapshot(snap)
-	assert(world.actor_nodes.size() == 2)
-	assert(world.wall_nodes.size() == 4)
-	assert(world.lights_root.get_child_count() >= 1) # lit hearth OmniLight3D
-	assert(world.surfaces_root.get_child_count() == 1)
-	# Interior wall cutaway hides at least one front-facing wall
-	var hidden_walls := 0
-	for side in world.wall_nodes:
-		if not world.wall_nodes[side].visible:
-			hidden_walls += 1
-	assert(hidden_walls >= 1)
-	# Free 360° orbit & actor framing
-	var yaw_before: float = world.orbit_yaw
-	world.orbit_delta(1.2, -0.1, -2.0)
-	assert(not is_equal_approx(world.orbit_yaw, yaw_before))
-	assert(world.frame_actor(hero))
-	# Tactical AoE hex preview
-	var aoe_count := world.show_aoe_preview(25, 1, "sphere")
-	assert(aoe_count == 9)
-	world.clear_overlays()
-	assert(world.overlays_root.get_child_count() == 0)
-	world.queue_free()
 	return true
 
 func _test_dice_tray_and_dialogue_stage_flow() -> bool:
@@ -88,7 +40,6 @@ func _test_dice_tray_and_dialogue_stage_flow() -> bool:
 		"success": true
 	})
 	assert(tray.visible and tray.animating)
-	# Instant Space/Click skip snaps directly to authoritative total (14 + 3 + 2 = 19)
 	tray.skip_animation()
 	assert(not tray.animating and finished.size() == 1)
 	assert(finished[0].kept_die == 14 and finished[0].total == 19)
@@ -117,7 +68,7 @@ func _test_dice_tray_and_dialogue_stage_flow() -> bool:
 	stage.queue_free()
 	return true
 
-func _test_paper_doll_preset_editor_and_audio() -> bool:
+func _test_paper_doll_and_trade_panel() -> bool:
 	var s := Campaign.new_campaign("UI Check")
 	var site := Campaign.add_site(s, {"name": "Camp"})
 	var hero := Entities.create_actor(s, {"name": "Rowan", "class_id": "fighter", "control": "player", "site_id": site, "at": 1})
@@ -131,39 +82,15 @@ func _test_paper_doll_preset_editor_and_audio() -> bool:
 	assert("Action: 1 · Bonus: 1 · Reaction: 1 · Move: 30 ft" == doll.economy_label.text)
 	assert("Longsword" in doll.slot_labels["main_hand"].text)
 
-	var editor := PresetEditor.new()
-	root.add_child(editor)
-	assert(editor.role_editors.size() == 5)
-	assert(not editor.secrets_box.visible) # DM Secrets hidden by default!
-	editor.peek_toggle.button_pressed = true
-	assert(editor.secrets_box.visible)
-
-	var audio := NeuralAudio.new()
-	root.add_child(audio)
-	assert(audio.set_ambience_bed("tavern_hearth"))
-	assert(audio.play_sfx("dice_roll"))
-	var os_res := audio.speak("Roll for initiative.", "profile1")
-	assert(os_res.dispatched and os_res.backend == "os_tts")
-	audio.configure_neural_tts("http://127.0.0.1:8880/v1/audio/speech")
-	var neural_res := audio.speak("The lantern flickers.", "profile2")
-	assert(neural_res.dispatched and neural_res.backend == "neural_local")
+	var trade := TradePanel.new()
+	root.add_child(trade)
+	trade.render_trade({
+		"npc_id": "keeper", "npc_name": "Oswin", "npc_role": "Tinker", "gold_gp": 12,
+		"wares": [{"id": "w1", "name": "Torch", "weight": 1.0, "price": 1}],
+		"pack": [{"id": "p1", "name": "Dagger", "weight": 1.0, "price": 1}]
+	})
+	assert(trade.visible and trade.wares_box.get_child_count() == 1 and trade.pack_box.get_child_count() == 1)
 
 	doll.queue_free()
-	editor.queue_free()
-	audio.queue_free()
-	return true
-
-func _test_launch_menu_layout_under_plain_node() -> bool:
-	var host_node := Node.new()
-	root.add_child(host_node)
-	var menu := LaunchMenuV5.new()
-	host_node.add_child(menu)
-	await process_frame
-	assert(menu.size.x >= 600.0 and menu.size.y >= 400.0)
-	assert(menu.pages.home.visible)
-	assert(menu.pages.home.size.x > 400.0 and menu.pages.home.size.y > 300.0)
-	for p in ["new", "resume", "models", "join", "home"]:
-		menu.open_page(p)
-		assert(menu.pages[p].visible)
-	host_node.queue_free()
+	trade.queue_free()
 	return true

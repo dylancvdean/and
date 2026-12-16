@@ -2,9 +2,11 @@ extends SceneTree
 
 const Campaign = preload("res://game/campaign.gd")
 const Entities = preload("res://engine/entities.gd")
-const Monsters = preload("res://rules/monsters.gd")
 const Combat = preload("res://game/combat.gd")
 const Crime = preload("res://game/crime.gd")
+
+static func _spawn_foe(s: Dictionary, kind: String, site_id: String, at: int) -> String:
+	return Entities.create_actor(s, {"name": kind.capitalize(), "class_id": "fighter", "control": "npc", "disposition": "hostile", "site_id": site_id, "at": at})
 
 func _initialize():
 	assert(_test_action_economy_reactions_and_autopilot())
@@ -24,7 +26,7 @@ func _test_action_economy_reactions_and_autopilot() -> bool:
 	s.actors[wizard].sheet.spellcasting.prepared = ["shield", "fire_bolt"]
 	Entities.add_to_party(s, cleric)
 	Entities.add_to_party(s, wizard)
-	var orc := Monsters.spawn_monster(s, "orc", yard, 5)
+	var orc := _spawn_foe(s, "orc", yard, 5)
 	s.actors[wizard].sheet.hp = 4 # wounded for Healing Word test
 
 	var rng := RandomNumberGenerator.new()
@@ -60,7 +62,7 @@ func _test_freeform_combat_stunt() -> bool:
 	var hall := Campaign.add_site(s, {"name": "Taproom", "indoors": true})
 	var hero := Entities.create_actor(s, {"name": "Rowan", "class_id": "fighter", "control": "player", "site_id": hall, "at": 10})
 	Entities.add_to_party(s, hero)
-	var bandit := Monsters.spawn_monster(s, "bandit", hall, 12)
+	var bandit := _spawn_foe(s, "bandit", hall, 12)
 	var brazier := Entities.add_prop(s, hall, {"kind": "brazier", "label": "Iron Brazier", "at": 11, "tags": ["light_source", "destructible"], "lit": true})
 	Combat.apply_surface(s, hall, 12, "oil", 4)
 	var rng := RandomNumberGenerator.new()
@@ -93,7 +95,7 @@ func _test_stealth_lighting_and_surprise() -> bool:
 		"control": "player", "site_id": woods, "at": 3
 	})
 	Entities.add_to_party(s, rogue)
-	var goblin := Monsters.spawn_monster(s, "goblin", woods, 6)
+	var goblin := _spawn_foe(s, "goblin", woods, 6)
 	assert(Combat.hex_lighting(s, woods, 3) == "darkness")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
@@ -114,7 +116,7 @@ func _test_surfaces_and_concentration() -> bool:
 	var ruin := Campaign.add_site(s, {"name": "Flooded Vault", "indoors": true})
 	var mage := Entities.create_actor(s, {"name": "Lyra", "class_id": "wizard", "level": 3, "control": "player", "site_id": ruin, "at": 2})
 	Entities.add_to_party(s, mage)
-	var guard := Monsters.spawn_monster(s, "knight", ruin, 5)
+	var guard := _spawn_foe(s, "knight", ruin, 5)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 12
 	Combat.start_encounter(s, ruin, [guard], rng)

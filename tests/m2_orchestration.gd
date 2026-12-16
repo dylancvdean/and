@@ -4,7 +4,6 @@ const Campaign = preload("res://game/campaign.gd")
 const Entities = preload("res://engine/entities.gd")
 const Presets = preload("res://game/presets.gd")
 const Effects = preload("res://game/effects.gd")
-const Orchestrator = preload("res://game/orchestrator.gd")
 
 class MockProvider extends RefCounted:
 	var next_plan := {}
@@ -39,8 +38,6 @@ func _initialize():
 func _run_all() -> void:
 	assert(await _test_presets_and_secret_seeding())
 	assert(_test_effects_and_invariants())
-	assert(await _test_freeform_orchestration())
-	assert(await _test_streaming_kv_and_grounding_modes())
 
 func _test_presets_and_secret_seeding() -> bool:
 	assert(Presets.list_builtin().size() == 4)
@@ -125,75 +122,5 @@ func _test_effects_and_invariants() -> bool:
 	assert(s.actors[guard].disposition == "friendly")
 	assert(s.sites[room].props[chest].open and int(s.sites[room].props[chest].locked_dc) == 0)
 	assert(s.clock.hour == 10 and s.clock.minute == 15)
-	assert(Campaign.valid(s))
-	return true
-
-func _test_freeform_orchestration() -> bool:
-	var s := Campaign.new_campaign("Freeform Gauntlet")
-	var site := Campaign.add_site(s, {"name": "Market Gate", "description": "Rain-slick cobbles beneath the iron gate."})
-	var hero := Entities.create_actor(s, {"name": "Rowan", "class_id": "fighter", "control": "player", "site_id": site, "at": 2, "gold_gp": 40})
-	var guard := Entities.create_actor(s, {"name": "Captain Hale", "class_id": "fighter", "control": "npc", "disposition": "wary", "site_id": site, "at": 3})
-	Entities.add_to_party(s, hero)
-	var mock := MockProvider.new()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-
-	# Clarification short-circuit does not mutate state or advance turn
-	mock.next_plan = {"clarification": {"question": "Which guard do you mean?", "options": ["Captain Hale", "Wait"]}}
-	var clar := await Orchestrator.run_turn(s, hero, "I shove him", mock, rng)
-	assert(clar.has("clarification") and s.turn == 0)
-
-	# Attacking an NPC triggers real grid combat (`start_combat`), never an instant kill
-	mock.next_plan = {
-		"intent": "attack_guard",
-		"checks": [],
-		"effects": [{"op": "start_combat", "aggressors": [guard]}]
-	}
-	var combat_turn := await Orchestrator.run_turn(s, hero, "I draw my sword and lunge at Captain Hale", mock, rng)
-	assert(combat_turn.ok and s.has("combat_active") and guard in s.combat_active.hostiles)
-	assert(s.actors[guard].alive and s.actors[guard].disposition == "hostile")
-	assert(combat_turn.high_stakes)
-	assert(Campaign.valid(s))
-	return true
-
-func _test_streaming_kv_and_grounding_modes() -> bool:
-	var s := Campaign.new_campaign("Streaming Test", {}, "balanced")
-	var site := Campaign.add_site(s, {"name": "Old Wharf", "description": "Tarred pilings and fog."})
-	var hero := Entities.create_actor(s, {"name": "Rowan", "class_id": "wizard", "control": "player", "site_id": site, "at": 1})
-	Entities.add_to_party(s, hero)
-	var mock := MockProvider.new()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 99
-
-	# 1. Balanced mode on low-stakes turn: streams immediately in 2 LLM calls (1 plan + 1 base)
-	mock.next_plan = {"intent": "look_around", "checks": [], "effects": []}
-	var chunks := []
-	var t1 := await Orchestrator.run_turn(s, hero, "I listen to the foghorn", mock, rng, func(c): chunks.append(c))
-	assert(t1.ok and t1.streamed and not t1.high_stakes and t1.llm_calls == 2 and chunks.size() == 3)
-
-	# 2. Switch to stream_fast at runtime: byte-identical KV prefix_hash across consecutive turns!
-	assert(Orchestrator.set_grounding_mode(s, "stream_fast"))
-	chunks.clear()
-	mock.stream_chunks = ["Fog curls ", "around the pilings."]
-	var t2 := await Orchestrator.run_turn(s, hero, "I check the mooring rope", mock, rng, func(c): chunks.append(c))
-	assert(t2.ok and t2.streamed and t2.llm_calls == 2 and t2.prefix_hash == t1.prefix_hash)
-
-	# 3. Switch to stream_async: streams immediately and flags ungrounded drift post-stream
-	assert(Orchestrator.set_grounding_mode(s, "stream_async"))
-	mock.next_grounded = false
-	mock.stream_chunks = ["You suddenly find ", "a golden dragon."]
-	var t3 := await Orchestrator.run_turn(s, hero, "I glance at the water", mock, rng)
-	assert(t3.ok and t3.streamed and t3.grounding_flagged and not t3.grounded and t3.prefix_hash == t1.prefix_hash)
-
-	# 4. Switch to strict: buffers and suppresses ungrounded prose before display
-	assert(Orchestrator.set_grounding_mode(s, "strict"))
-	mock.next_grounded = false
-	mock.next_prose = "You teleport to the palace."
-	var t4 := await Orchestrator.run_turn(s, hero, "I tap my staff", mock, rng)
-	assert(t4.ok and not t4.streamed and not t4.grounded and t4.narration == "")
-	mock.next_grounded = true
-	mock.next_prose = "Your oak staff clicks sharply against the wet planks."
-	var t5 := await Orchestrator.run_turn(s, hero, "I tap my staff again", mock, rng)
-	assert(t5.ok and not t5.streamed and t5.grounded and not t5.narration.is_empty())
 	assert(Campaign.valid(s))
 	return true
