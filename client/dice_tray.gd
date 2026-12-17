@@ -1,9 +1,33 @@
 extends PanelContainer
 
-# Tactile 3D Dice Tray Overlay (Spotlight M6 Feature).
-# Renders an animated 3D d20 inside a SubViewport, stacks ability/proficiency/
-# Guidance/Bless/Rule-of-Cool bonuses onto the roll, supports Advantage/Disadvantage
-# dual-die presentation, and snaps immediately on Click or Space (`skip_animation`).
+# A flat faceted die. The host supplies the result. The animation consumes no RNG.
+class Die extends Control:
+	var angle := 0.0
+	var face := "?"
+
+	func _draw():
+		var center := size * 0.5
+		var rim := PackedVector2Array()
+		var core := PackedVector2Array()
+		for i in 6:
+			var axis := Vector2.UP.rotated(angle + i * TAU / 6.0)
+			rim.append(center + axis * 61)
+			if i % 2 == 0:
+				core.append(center + axis * 39)
+		var line := Color("e1bf78")
+		for i in 3:
+			var a := core[i]
+			var b := core[(i + 1) % 3]
+			var tip := rim[2 * i + 1]
+			var left := rim[2 * i]
+			var right := rim[(2 * i + 2) % 6]
+			draw_colored_polygon([left,tip,a],Color("245357"))
+			draw_colored_polygon([a,tip,b],Color("327573"))
+			draw_colored_polygon([tip,right,b],Color("193e46"))
+			draw_polyline([left,tip,right,b,tip,a,left],line,1.5,true)
+		draw_colored_polygon(core,Color("122c35"))
+		draw_polyline([core[0],core[1],core[2],core[0]],line,1.6,true)
+		draw_string(ThemeDB.fallback_font,center + Vector2(-28,9),face,HORIZONTAL_ALIGNMENT_CENTER,56,23,Color("ffebbd"))
 
 signal roll_finished(result: Dictionary)
 signal dismissed()
@@ -14,9 +38,7 @@ var bonus_box := HBoxContainer.new()
 var total_label := Label.new()
 var verdict_label := Label.new()
 var skip_btn := Button.new()
-var viewport := SubViewport.new()
-var die_mesh := MeshInstance3D.new()
-var die_cam := Camera3D.new()
+var die_art := Die.new()
 
 var active_roll := {}
 var phase := "idle" # idle | ready | rolling | done
@@ -35,26 +57,9 @@ func _init():
 	root.add_child(title_label)
 	root.add_child(dc_label)
 
-	var vp_container := SubViewportContainer.new()
-	vp_container.custom_minimum_size = Vector2(220, 140)
-	viewport.size = Vector2i(220, 140)
-	viewport.transparent_bg = true
-	var die_world := Node3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radial_segments = 5
-	sphere.rings = 3
-	sphere.radius = 0.75
-	sphere.height = 1.5
-	die_mesh.mesh = sphere
-	die_world.add_child(die_mesh)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-40, 30, 0)
-	die_world.add_child(light)
-	die_cam.position = Vector3(0, 0, 2.8)
-	die_world.add_child(die_cam)
-	viewport.add_child(die_world)
-	vp_container.add_child(viewport)
-	root.add_child(vp_container)
+	die_art.custom_minimum_size = Vector2(220,140)
+	die_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(die_art)
 
 	root.add_child(bonus_box)
 	root.add_child(total_label)
@@ -68,6 +73,9 @@ func _init():
 #          bonuses: [{"label": "+3 CHA", "value": 3}, {"label": "+1d4 Guidance", "value": 3}], success: bool}
 func present_roll(spec: Dictionary, auto_start := true) -> void:
 	active_roll = spec.duplicate(true)
+	die_art.angle = 0.0
+	die_art.face = "?"
+	die_art.queue_redraw()
 	anim_elapsed = 0.0
 	visible = true
 	title_label.text = "%s · %s" % [str(spec.get("actor_name", "Hero")), str(spec.get("skill", "Check")).capitalize()]
@@ -127,8 +135,10 @@ func _process(delta: float) -> void:
 	if not animating:
 		return
 	anim_elapsed += delta
-	die_mesh.rotate_y(delta * 9.0)
-	die_mesh.rotate_x(delta * 6.5)
+	var t := minf(1.0,anim_elapsed / anim_duration)
+	die_art.angle = TAU * 2 * (1.0 - (1.0 - t) * (1.0 - t))
+	die_art.face = str(1 + (int(t * 16) * 7) % 20)
+	die_art.queue_redraw()
 	if anim_elapsed >= anim_duration:
 		skip_animation()
 
@@ -138,6 +148,9 @@ func skip_animation() -> void:
 	animating = false
 	phase = "done"
 	var kept := int(active_roll.get("kept_die", 10))
+	die_art.angle = 0.0
+	die_art.face = str(kept)
+	die_art.queue_redraw()
 	var total := int(active_roll.get("total", kept))
 	var mode: String = str(active_roll.get("mode", "normal"))
 	var dice_txt := str(kept)

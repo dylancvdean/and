@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Campaign = preload("res://game/campaign.gd")
+const Campaign = preload("res://tests/rules_fixture.gd")
 const Entities = preload("res://engine/entities.gd")
 const DiceTray = preload("res://client/dice_tray.gd")
 const DialogueStage = preload("res://client/dialogue_stage.gd")
@@ -11,7 +11,7 @@ func _initialize():
 	assert(_test_zero_legacy_client_coupling())
 	assert(_test_dice_tray_and_dialogue_stage_flow())
 	assert(_test_paper_doll_and_trade_panel())
-	print("PASS m6_client_25d")
+	print("PASS m6_client_2d")
 	quit()
 
 func _test_zero_legacy_client_coupling() -> bool:

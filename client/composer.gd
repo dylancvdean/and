@@ -5,7 +5,6 @@ const Stories = preload("res://game/stories.gd")
 const Models = preload("res://inference/models.gd")
 const Dashboard = preload("res://client/dashboard.gd")
 const Presets = preload("res://game/presets.gd")
-const CampaignV5 = preload("res://game/campaign.gd")
 const BIOMES = ["grove","ember","frost"]
 const GOLD = Color("d8a95a")
 const MINT = Color("b69c74")
@@ -122,9 +121,9 @@ func build(fields:Dictionary,enabled:bool):
 	label("Grounding mode",372,98,314,15)
 	put(grounding_picker,372,126,314,40,16)
 	Dashboard.compact(grounding_picker)
-	for m in CampaignV5.GROUNDING_MODES:
+	for m in Presets.GROUNDING_MODES:
 		grounding_picker.add_item(m)
-	grounding_picker.item_selected.connect(func(idx: int): active_grounding = CampaignV5.GROUNDING_MODES[idx])
+	grounding_picker.item_selected.connect(func(idx: int): active_grounding = Presets.GROUNDING_MODES[idx])
 
 	label("Campaign title",40,174,405,15)
 	put(title,40,202,414,40,16)
@@ -153,7 +152,7 @@ func build(fields:Dictionary,enabled:bool):
 	label("Model role instructions   /   Customize any role",40,554,320,15)
 	put(role_picker,40,582,310,38,15)
 	Dashboard.compact(role_picker)
-	for r in CampaignV5.PRESET_ROLES:
+	for r in Presets.PRESET_ROLES:
 		role_picker.add_item(str(Presets.ROLE_DOCS[r].title))
 		role_picker.set_item_metadata(role_picker.item_count - 1, r)
 	role_picker.item_selected.connect(_on_role_picked)

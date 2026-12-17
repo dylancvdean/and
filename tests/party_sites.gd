@@ -24,7 +24,7 @@ func run():
 	for pc in s.party.values():
 		pc.erase("site")
 		pc.erase("following")
-	assert(Campaign.upgrade(s) and s.version == 4 and s.party.p2.following == "host")
+	assert(Campaign.upgrade(s) and s.version == 5 and s.party.p2.following == "host")
 	await chained_follow(game,s)
 	var walk := await game.turn(s,"host","walk","",59)
 	assert(walk.motions.size() == 2 and walk.motions[0].path == [56,57,58])

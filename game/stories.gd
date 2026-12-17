@@ -48,7 +48,7 @@ static func tavern_opening(story: Dictionary, party: Dictionary) -> String:
 	var biome: String = story.get("biome", "grove")
 	var start: Dictionary = story.sites.court
 	var preset: Dictionary = TAVERNS.get(biome, TAVERNS.grove)
-	var is_authored_tavern: bool = start.name == preset.name
+	var is_authored_tavern: bool = is_authored(story) and start.name == preset.name
 	var roster := PackedStringArray()
 	var ids := party.keys()
 	ids.sort()
@@ -187,11 +187,14 @@ static func draft(title: String, premise: String, models) -> String:
 					return expanded
 	return _clean_completion(await models.generate(false,notes + "\n\nPlayer: " + question + "\nDM:"))
 
-static func _authored(title: String, premise: String, biome: String) -> Dictionary:
-	var rows: Array = NEIGHBORS
+static func is_authored(story: Dictionary) -> bool:
 	for template in TEMPLATES:
-		if template.premise == premise:
-			rows = CASTS[template.biome]
+		if story.get("biome") == template.biome and story.get("premise") == template.premise and story.get("title") == template.title:
+			return true
+	return false
+
+static func _authored(title: String, premise: String, biome: String) -> Dictionary:
+	var rows: Array = CASTS[biome] if is_authored({"title":title,"premise":premise,"biome":biome}) else NEIGHBORS
 	var sites := {}
 	for i in SLOTS.size():
 		var row: Array = rows[i]
@@ -243,8 +246,10 @@ DM:""" % facts))
 	# Keep each response below the shared endpoint's output budget.
 	for pair in [["court","quay"],["archive","fen"]]:
 		var task := "A is the indoor starting tavern, inn, or gathering hall where the party meets their patron. B is the nearby outdoor road or crossroads."
+		if not is_authored(story):
+			task = "A is the starting point in the premise. B is a nearby destination. Choose settings consistent with the premise."
 		if "archive" in pair:
-			task = "A is an interior. B is an outdoor destination. Both branch from the crossroads. Existing locations and residents must be distinct: " + JSON.stringify(sites.values())
+			task = "A is an interior if appropriate. B is a different destination. Both branch from the second location. Existing locations and residents must be distinct: " + JSON.stringify(sites.values())
 		var request := """Turn the edited premise into two original public locations for free exploration. The premise takes priority over inspiration. %s
 Return exactly two top-level JSON keys: A and B. Each value is an object with these five short strings:
 name (place), npc (unique personal name, never Rowan, Lark, Tess or Orin), role (occupation), goal (one sentence starting with I), description (one vivid visible detail).

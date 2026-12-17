@@ -27,19 +27,38 @@ const RISK_DICE = {
 const MAX_IMPROVISED_GP = 10
 const MAX_EFFECTS_PER_TURN = 8
 
-const VALID_OPS = [
-	# Items & bounded improvisation
-	"transfer_item", "drop_item", "pickup_item", "consume_item", "equip_item",
-	"transfer_gold", "spawn_common_item",
-	# Props & environment
-	"set_prop_state", "damage_prop", "create_surface", "clear_surface", "reveal_hidden",
-	# Actors, social & combat
-	"move_actor", "push_actor", "apply_condition", "remove_condition",
-	"shift_rapport", "shift_disposition", "shift_faction",
-	"alert_witnesses", "start_combat", "end_combat", "recruit_actor", "open_barter",
-	# World & progression
-	"advance_time", "unlock_portal", "discover_site", "update_quest", "record_fact"
-]
+const EFFECT_FIELDS = {
+	"transfer_item": ["item_id","from","to"],
+	"drop_item": ["actor","item_id"],
+	"pickup_item": ["actor","prop_id","item_id"],
+	"consume_item": ["actor","item_id"],
+	"equip_item": ["actor","item_id","slot"],
+	"transfer_gold": ["from","to","amount"],
+	"spawn_common_item": ["catalog_id","name","to","bonuses"],
+	"set_prop_state": ["prop_id","state"],
+	"damage_prop": ["prop_id","damage"],
+	"create_surface": ["surface","at","turns"],
+	"clear_surface": ["at"],
+	"reveal_hidden": ["portal_id","clue"],
+	"move_actor": ["actor","at"],
+	"push_actor": ["actor","at"],
+	"apply_condition": ["actor","condition"],
+	"remove_condition": ["actor","condition"],
+	"shift_rapport": ["actor","delta"],
+	"shift_disposition": ["actor","delta"],
+	"shift_faction": ["faction_id","delta"],
+	"alert_witnesses": ["crime","culprit","radius"],
+	"start_combat": ["aggressors"],
+	"end_combat": [],
+	"recruit_actor": ["actor"],
+	"open_barter": ["merchant"],
+	"advance_time": ["minutes"],
+	"unlock_portal": ["portal_id"],
+	"discover_site": ["name","description","prefab","indoors","biome","lighting"],
+	"update_quest": ["quest_id","title","status","note"],
+	"record_fact": ["kind","summary","public"]
+}
+static var VALID_OPS := EFFECT_FIELDS.keys()
 
 const VALID_CONDITIONS = [
 	"Blinded", "Charmed", "Deafened", "Frightened", "Grappled", "Incapacitated",
@@ -70,54 +89,58 @@ static func _sheet_for_check(actor: Dictionary) -> Dictionary:
 		"conditions": sh.conditions
 	}
 
+static func _local_actor(s: Dictionary, aid: String, site_id: String) -> bool:
+	var a: Dictionary = s.actors.get(aid, {})
+	return a.get("alive", false) and not a.get("in_camp", false) and a.site_id == site_id
+
 static func _resolve_check(s: Dictionary, default_actor: String, spec: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
-	var aid: String = str(spec.get("actor", default_actor))
-	if aid not in s.actors or not s.actors[aid].alive:
+	for key in spec:
+		if key not in ["actor", "kind", "dc_tier", "skill", "ability", "contested_by", "rule_of_cool", "risk"] or not spec[key] is String or "\n" in spec[key]:
+			return {"valid": false, "error": "malformed_check"}
+	var aid: String = spec.get("actor", default_actor)
+	if aid != default_actor:
 		return {"valid": false, "error": "invalid_actor"}
 	var actor: Dictionary = s.actors[aid]
-	var kind: String = str(spec.get("kind", "skill"))
-	var tier: String = str(spec.get("dc_tier", "medium"))
-	var dc: int = int(DC_TIERS.get(tier, 13))
-	var roc: String = str(spec.get("rule_of_cool", "")).strip_edges().left(120)
-	if not roc.is_empty():
-		dc = maxi(5, dc - 2)
-	var risk: String = str(spec.get("risk", "none"))
-	if risk not in RISK_DICE:
-		risk = "none"
+	var kind: String = spec.get("kind", "skill")
+	var tier: String = spec.get("dc_tier", "medium")
+	var risk: String = spec.get("risk", "none")
+	if tier not in DC_TIERS or risk not in RISK_DICE or kind not in ["skill", "ability", "save", "contested"]:
+		return {"valid": false, "error": "invalid_check"}
+	var dc: int = DC_TIERS[tier]
+	var roc: String = spec.get("rule_of_cool", "").strip_edges().left(120)
 	var sh := _sheet_for_check(actor)
 	var roll := {}
-	if kind == "save":
-		var ab: String = str(spec.get("ability", "dex")).to_lower()
+	var opposed := ""
+	if kind == "contested":
+		var parts := str(spec.get("contested_by", "")).rsplit(":", true, 1)
+		if parts.is_empty():
+			return {"valid": false, "error": "invalid_opponent"}
+		var opponent: String = parts[0]
+		var opp_skill := parts[1].to_lower() if parts.size() == 2 else "perception"
+		if opponent == aid or not _local_actor(s, opponent, actor.site_id) or opp_skill not in Character.SKILLS:
+			return {"valid": false, "error": "invalid_opponent"}
+		var opp_sh := _sheet_for_check(s.actors[opponent])
+		dc = Rules.roll(rng, 1, 20) + Character.modifier(opp_sh.abilities, Character.SKILLS[opp_skill])
+		if opp_skill in opp_sh.skills:
+			dc += Character.proficiency(opp_sh.level)
+		opposed = " (vs %s %s %d)" % [s.actors[opponent].name, opp_skill.capitalize(), dc]
+	if not roc.is_empty():
+		dc -= 2
+	if kind in ["save", "ability"]:
+		var ab: String = spec.get("ability", "").to_lower()
 		if ab not in Character.ABILITIES:
-			ab = "dex"
-		roll = Character.save(sh, ab, dc, rng)
-	elif kind == "contested":
-		var skill: String = str(spec.get("skill", "sleight of hand")).to_lower()
-		if skill not in Character.SKILLS:
-			skill = "athletics"
-		var opp_spec: String = str(spec.get("contested_by", ""))
-		var parts := opp_spec.split(":", false)
-		var opp_id: String = parts[0] if parts.size() >= 1 else ""
-		var opp_skill: String = parts[1].to_lower() if parts.size() >= 2 else "perception"
-		if opp_skill not in Character.SKILLS:
-			opp_skill = "perception"
-		if opp_id in s.actors and s.actors[opp_id].alive:
-			var opp_sh := _sheet_for_check(s.actors[opp_id])
-			var opp_die := Rules.roll(rng, 1, 20)
-			var opp_ab: String = Character.SKILLS[opp_skill]
-			var opp_mod := Character.modifier(opp_sh.abilities, opp_ab)
-			if opp_skill in opp_sh.skills:
-				opp_mod += Character.proficiency(opp_sh.level)
-			dc = opp_die + opp_mod
-			roll = Character.check(sh, skill, dc, rng)
-			roll.report += " (vs %s %s %d)" % [s.actors[opp_id].name, opp_skill.capitalize(), dc]
+			return {"valid": false, "error": "invalid_ability"}
+		if kind == "save":
+			roll = Character.save(sh, ab, dc, rng)
 		else:
-			roll = Character.check(sh, skill, dc, rng)
+			roll = Character._test(sh, ab, false, dc, rng, "Poisoned" in sh.conditions or "Frightened" in sh.conditions)
+			roll.report = ab.to_upper() + " · " + roll.report
 	else:
-		var skill: String = str(spec.get("skill", "investigation")).to_lower()
+		var skill: String = spec.get("skill", "").to_lower()
 		if skill not in Character.SKILLS:
-			skill = "investigation"
+			return {"valid": false, "error": "invalid_skill"}
 		roll = Character.check(sh, skill, dc, rng)
+		roll.report += opposed
 	var report := str(roll.report)
 	if not roc.is_empty():
 		report += " (Rule of Cool −2 DC: %s)" % roc
@@ -125,10 +148,10 @@ static func _resolve_check(s: Dictionary, default_actor: String, spec: Dictionar
 	var mishap_dmg := 0
 	if not roll.success and risk != "none":
 		var dice: Array = RISK_DICE[risk]
-		mishap_dmg = Rules.roll(rng, int(dice[0]), int(dice[1]))
+		var rolled := Rules.roll(rng, int(dice[0]), int(dice[1]))
 		var cur_hp := int(actor.sheet.hp)
 		if cur_hp > 1:
-			var taken := mini(mishap_dmg, cur_hp - 1)
+			var taken := mini(rolled, cur_hp - 1)
 			actor.sheet.hp = cur_hp - taken
 			mishap_dmg = taken
 			report += " %s takes %d mishap damage (%d/%d HP)." % [actor.name, taken, actor.sheet.hp, actor.sheet.max_hp]
@@ -172,7 +195,19 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 	var op: String = str(eff.get("op", ""))
 	if op not in VALID_OPS:
 		return {"ok": false, "reason": "disallowed_op:" + op}
-	var site_id: String = str(s.actors[actor_id].site_id) if actor_id in s.actors else str(s.active_site)
+	if actor_id not in s.actors:
+		return {"ok": false, "reason": "invalid_actor"}
+	var site_id: String = s.actors[actor_id].site_id
+	if not _valid_effect(eff):
+		return {"ok": false, "reason": "malformed_effect"}
+	for key in ["actor", "to", "merchant", "culprit", "from"]:
+		if key in eff and not _local_actor(s, eff[key], site_id):
+			if key != "from" or op != "transfer_item" or eff[key] in s.actors:
+				return {"ok": false, "reason": "actor_unavailable"}
+	if eff.has("item_id"):
+		var source: String = eff.get("from", eff.get("actor", actor_id))
+		if eff.item_id not in s.items or (source in s.actors and eff.item_id in s.actors[source].equipment.values()):
+			return {"ok": false, "reason": "item_unavailable"}
 	var site: Dictionary = s.sites.get(site_id, {})
 
 	match op:
@@ -193,11 +228,13 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			var iid: String = str(eff.get("item_id", ""))
 			if aid not in s.actors or iid not in s.actors[aid].inventory or site.is_empty():
 				return {"ok": false, "reason": "drop_failed"}
-			s.actors[aid].inventory.erase(iid)
 			var pid := Entities.add_prop(s, site_id, {
 				"kind": "dropped_item", "label": s.items[iid].name, "at": int(s.actors[aid].at),
 				"tags": ["container"], "open": true, "contents": [iid]
 			})
+			if pid.is_empty():
+				return {"ok": false, "reason": "drop_failed"}
+			s.actors[aid].inventory.erase(iid)
 			return {"ok": true, "text": "%s drops %s." % [s.actors[aid].name, s.items[iid].name], "prop_id": pid}
 
 		"pickup_item":
@@ -226,6 +263,8 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			var aid: String = str(eff.get("actor", actor_id))
 			var iid: String = str(eff.get("item_id", ""))
 			var slot: String = str(eff.get("slot", ""))
+			if aid not in s.actors or not s.actors[aid].equipment.has_all(Items.SLOTS):
+				return {"ok": false, "reason": "unsupported_equipment"}
 			if Entities.equip_item(s, aid, iid, slot):
 				return {"ok": true, "text": "%s equips %s." % [s.actors[aid].name, s.items[iid].name]}
 			return {"ok": false, "reason": "equip_failed"}
@@ -291,7 +330,7 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 						return {"ok": false, "reason": "trap_bypass_rejected"}
 					prop.trap_dc = 0
 				"break":
-					if "destructible" not in prop.tags and not had_check:
+					if "destructible" not in prop.tags:
 						return {"ok": false, "reason": "not_destructible"}
 					prop.broken = true
 					prop.hp = 0
@@ -307,6 +346,8 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			if site.is_empty() or pid not in site.props:
 				return {"ok": false, "reason": "missing_prop"}
 			var prop: Dictionary = site.props[pid]
+			if "destructible" not in prop.tags:
+				return {"ok": false, "reason": "not_destructible"}
 			prop.hp = maxi(0, int(prop.hp) - dmg)
 			if prop.hp == 0:
 				prop.broken = true
@@ -378,6 +419,8 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			var target: Dictionary = s.actors[aid]
 			if not target.has("rapport"):
 				target.rapport = {}
+			if not target.rapport is Dictionary:
+				return {"ok": false, "reason": "unsupported_rapport"}
 			target.rapport[actor_id] = clampi(int(target.rapport.get(actor_id, 0)) + delta, -5, 5)
 			return {"ok": true, "text": "%s rapport %+d (now %d)." % [target.name, delta, target.rapport[actor_id]]}
 
@@ -411,9 +454,11 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			var aggressors: Array = eff.get("aggressors", [])
 			var combatants := []
 			for aid in aggressors:
-				if aid is String and aid in s.actors and s.actors[aid].alive and s.actors[aid].site_id == site_id:
-					s.actors[aid].disposition = "hostile"
-					combatants.append(aid)
+				if aid == actor_id or not _local_actor(s, aid, site_id) or aggressors.count(aid) > 1:
+					return {"ok": false, "reason": "invalid_aggressor"}
+			for aid in aggressors:
+				s.actors[aid].disposition = "hostile"
+				combatants.append(aid)
 			if combatants.is_empty():
 				return {"ok": false, "reason": "no_valid_aggressors"}
 			s.combat_active = {"site_id": site_id, "round": 1, "hostiles": combatants}
@@ -488,61 +533,118 @@ static func apply_effect(s: Dictionary, actor_id: String, eff: Dictionary, had_c
 			if summary.is_empty():
 				return {"ok": false, "reason": "empty_fact"}
 			_record_fact(s, kind, summary, bool(eff.get("public", true)), [actor_id])
-			return {"ok": true, "text": summary}
+			return {"ok": true, "text": summary if eff.get("public", true) else ""}
 
 	return {"ok": false, "reason": "unhandled_op"}
 
-static func execute_turn_plan(s: Dictionary, actor_id: String, plan: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
-	if not plan is Dictionary or actor_id not in s.actors:
-		return {"ok": false, "error": "invalid_plan"}
-	# Clarification short-circuit (no state mutation)
-	var clar = plan.get("clarification")
-	if clar is Dictionary and not str(clar.get("question", "")).strip_edges().is_empty() and clar.get("options") is Array and clar.options.size() >= 2:
-		return {"ok": true, "clarification": {"question": str(clar.question).left(240), "options": clar.options.slice(0, 4)}}
+# JSON numbers may arrive as floats. Never coerce missing or malformed inputs
+# into a different target, cost or duration.
+static func _valid_effect(eff: Dictionary) -> bool:
+	if not eff.get("op") is String or eff.op not in EFFECT_FIELDS:
+		return false
+	for key in eff:
+		if key != "op" and key not in EFFECT_FIELDS[eff.op]:
+			return false
+		var value = eff[key]
+		match key:
+			"at", "amount", "damage", "turns", "delta", "minutes", "radius":
+				if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(value) or absf(value) > 2147483647 or int(value) != value:
+					return false
+				if key not in ["at", "delta"] and value <= 0:
+					return false
+			"aggressors":
+				if not value is Array or value.size() > 32 or not value.all(func(id): return id is String):
+					return false
+			"public", "indoors":
+				if not value is bool:
+					return false
+			"bonuses":
+				if not value is Dictionary:
+					return false
+			_:
+				if not value is String or "\n" in value or "\r" in value or value.length() > 400:
+					return false
+	return true
 
+static func _reject(reason: String, rejected := []) -> Dictionary:
+	return {"ok": false, "error": reason, "summary": "", "applied": [], "rejected": rejected,
+		"checks": [], "all_passed": false}
+
+static func execute_turn_plan(s: Dictionary, actor_id: String, plan: Variant, rng: RandomNumberGenerator) -> Dictionary:
+	if not plan is Dictionary or actor_id not in s.actors or not _local_actor(s, actor_id, s.actors[actor_id].site_id):
+		return _reject("invalid_plan")
+	for key in plan:
+		if key not in ["intent", "clarification", "checks", "effects", "on_success", "on_failure"]:
+			return _reject("unknown_plan_field")
+	if not plan.get("intent", "") is String:
+		return _reject("invalid_intent")
+	var clar = plan.get("clarification")
+	if clar != null:
+		if not clar is Dictionary or not clar.get("question") is String or clar.question.strip_edges().is_empty() or not clar.get("options") is Array or clar.options.size() not in [2, 3, 4]:
+			return _reject("invalid_clarification")
+		return {"ok": true, "clarification": {"question": clar.question.left(240), "options": clar.options.duplicate(true)}}
+
+	var checks = plan.get("checks", [])
+	if not checks is Array or checks.size() > 3 or not checks.all(func(c): return c is Dictionary):
+		return _reject("malformed_checks")
+	var effects = plan.get("effects", [])
+	if not effects is Array or effects.size() > MAX_EFFECTS_PER_TURN:
+		return _reject("invalid_effects")
+	for key in ["on_success", "on_failure"]:
+		var branch = plan.get(key, [])
+		if not branch is Array or effects.size() + branch.size() > MAX_EFFECTS_PER_TURN:
+			return _reject("invalid_branch")
+		if checks.is_empty() and not branch.is_empty():
+			return _reject("missing_check")
+		for effect in branch:
+			if not effect is Dictionary or not _valid_effect(effect):
+				return _reject("malformed_branch")
+	if checks.is_empty() and effects.is_empty():
+		return _reject("empty_plan")
+
+	# Checks can cause mishap damage and earlier effects can enable later ones.
+	# Resolve both against a staged world and RNG so rejected plans leave neither changed.
+	var staged := s.duplicate(true)
+	var dice := RandomNumberGenerator.new()
+	dice.seed = rng.seed
+	dice.state = rng.state
 	var checks_out := []
 	var all_passed := true
-	var checks = plan.get("checks", [])
-	if checks is Array:
-		for c in checks.slice(0, 3):
-			if c is Dictionary:
-				var res := _resolve_check(s, actor_id, c, rng)
-				if res.get("valid", false):
-					checks_out.append(res)
-					if not res.success:
-						all_passed = false
+	var lines := PackedStringArray()
+	for check in checks:
+		var result := _resolve_check(staged, actor_id, check, dice)
+		if not result.get("valid", false):
+			return _reject(result.error)
+		checks_out.append(result)
+		lines.append(result.report)
+		all_passed = all_passed and result.success
 
-	var had_check := checks_out.size() > 0
-	var queue := []
-	if plan.get("effects") is Array:
-		queue.append_array(plan.effects)
-	if had_check:
-		var branch = plan.get("on_success" if all_passed else "on_failure", [])
-		if branch is Array:
-			queue.append_array(branch)
-	elif plan.get("on_success") is Array:
-		queue.append_array(plan.on_success)
-
+	var queue: Array = effects.duplicate()
+	queue.append_array(plan.get("on_success" if all_passed else "on_failure", []))
 	var applied := []
 	var rejected := []
-	var lines := PackedStringArray()
-	for c in checks_out:
-		lines.append(c.report)
-	for eff in queue.slice(0, MAX_EFFECTS_PER_TURN):
-		var res := apply_effect(s, actor_id, eff, had_check and all_passed)
-		if res.get("ok", false):
-			applied.append(res)
-			if not str(res.get("text", "")).is_empty():
-				lines.append(res.text)
-		else:
+	for eff in queue:
+		if not eff is Dictionary or not _valid_effect(eff):
+			rejected.append({"effect": eff, "reason": "malformed_effect"})
+			continue
+		var res := apply_effect(staged, actor_id, eff, not checks.is_empty() and all_passed)
+		if not res.get("ok", false):
 			rejected.append({"effect": eff, "reason": res.get("reason", "rejected")})
-
+			continue
+		applied.append(res)
+		if not res.text.is_empty():
+			lines.append(res.text)
+	if not rejected.is_empty():
+		return _reject("effect_rejected", rejected)
+	s.clear()
+	s.merge(staged)
+	rng.state = dice.state
 	return {
 		"ok": true,
-		"intent": str(plan.get("intent", "action")),
+		"intent": plan.get("intent", "action"),
 		"checks": checks_out,
 		"all_passed": all_passed,
 		"applied": applied,
-		"rejected": rejected,
-		"summary": " ".join(lines) if lines.size() > 0 else "No mechanical change."
+		"rejected": [],
+		"summary": " ".join(lines) if lines.size() > 0 else "No public change."
 	}

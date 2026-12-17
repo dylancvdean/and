@@ -61,6 +61,18 @@ func run():
 	assert(store.write(picked.state))
 	var restored: Dictionary = store.read()
 	assert(Campaign.upgrade(restored) and restored == picked.state)
+	# A v4 save can have a stale character sheet in every historical node.
+	var legacy := restored.duplicate(true)
+	make_legacy(legacy)
+	for node in legacy.loom_history.nodes.values():
+		make_legacy(node.state)
+	assert(Campaign.upgrade(legacy))
+	check_migrated(legacy)
+	for node in legacy.loom_history.nodes.values():
+		check_migrated(node.state)
+	assert(store.write(legacy))
+	var migrated: Dictionary = store.read()
+	assert(Campaign.upgrade(migrated) and migrated == legacy)
 	var fresh := Campaign.new(null)
 	assert(not fresh.apply_loom(restored,offered.back().id))
 	var history := await fresh.weave_loom(restored,0)
@@ -112,3 +124,27 @@ func run():
 	app.queue_free()
 	print("PASS Loom seeded replay, isolated ledger and time, stale offers, save/reload, rewind and bounded history")
 	quit()
+
+func make_legacy(s: Dictionary):
+	s.version = 4
+	var old := {"actors":s.loadouts,"sites":{"court":{"surfaces":{"18":{"kind":"fire"}}}},
+		"chronicle":s.memory.chronicle,"dossiers":s.memory.dossiers,"clock_minutes":880,"clock_turn":s.turn}
+	old.actors.host.sheet = {"hp":999}
+	for key in Campaign.Simulation.ROOT_DEFAULTS:
+		if key != "loadouts":
+			old[key] = s[key]
+		s.erase(key)
+	for key in ["memory","clock_minutes","clock_turn"]:
+		s.erase(key)
+	s.v5 = old
+
+func check_migrated(s: Dictionary):
+	assert(s.version == 5 and not s.has("v5") and not s.loadouts.host.has("sheet"))
+	assert(s.clock_minutes == 880 and s.world.places.court.surfaces["18"].kind == "fire")
+	var snapshot := Campaign.snapshot(s,"host")
+	assert(snapshot.simulation.actors.host.sheet.hp == s.party.host.hp)
+	assert(snapshot.defense == snapshot.simulation.actors.host.ac)
+	var shield: String = s.loadouts.host.equipment.off_hand
+	s.loadouts.host.equipment.erase("off_hand")
+	assert(Campaign.Party.defense(s,"host") == snapshot.defense - 2)
+	s.loadouts.host.equipment.off_hand = shield

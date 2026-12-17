@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Schedules = preload("res://game/schedules.gd")
 const Reach = preload("res://game/reach.gd")
 const Grid = preload("res://game/board.gd")
 const Party = preload("res://game/party.gd")
@@ -714,6 +715,17 @@ const PHASES = [
 static func atmosphere(turn: int) -> Dictionary:
 	return PHASES[(int(turn / 8) % PHASES.size() + PHASES.size()) % PHASES.size()]
 
+static func elapsed_minutes(s: Dictionary) -> int:
+	var turn := int(s.get("turn", 0))
+	if not s.has("clock_turn"):
+		return 480 + turn * 10
+	return int(s.clock_minutes) + maxi(0, turn - int(s.clock_turn)) * 10
+
+static func phase(s: Dictionary) -> Dictionary:
+	var hour := (elapsed_minutes(s) / 60) % 24
+	var phase_id := Schedules.phase_for_hour(hour)
+	return PHASES[Schedules.PHASES.find(phase_id)]
+
 static func _place_blueprint(s: Dictionary, id: String) -> Dictionary:
 	var place: Dictionary = s.world.places[id]
 	if place.has("blueprint") and Architect.valid(place.blueprint):
@@ -738,7 +750,7 @@ static func public_view(s: Dictionary) -> Dictionary:
 		"exits":exits, "destinations":destinations, "premise":w.region.premise,
 		"factions":[] if s.has("story") else [w.region.guild,w.region.rival], "event":(OPEN_SIGNS if s.has("story") else SIGNS).get(place.sign,""),
 		"visits":int(place.visits), "explored":place.explored, "scraps":_found(w),
-		"phase":atmosphere(int(s.get("turn",0)))}
+		"phase":phase(s)}
 
 static func _count(n) -> bool:
 	return typeof(n) in [TYPE_INT,TYPE_FLOAT] and n >= 0 and n <= 2147483647 and n == int(n)

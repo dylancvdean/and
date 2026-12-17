@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Items = preload("res://rules/items.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
 const SKILLS = Character.SKILLS
@@ -37,7 +38,7 @@ const STATS = {
 		"array":[15,10,14,8,12,13], "boosts":{"str":2, "cha":1},
 		"skills":["athletics","persuasion"], "saves":["wis","cha"], "primary":"str"}
 }
-const CONDITIONS = ["Poisoned", "Warded", "Prone", "Blessed", "Frightened", "Disengaged", "Stabilized", "Fallen", "Sharpened"]
+const CONDITIONS = ["Hidden", "Invisible", "Guided", "Poisoned", "Warded", "Prone", "Blessed", "Frightened", "Disengaged", "Stabilized", "Fallen", "Sharpened"]
 const COMBAT_CONDITIONS = ["Warded", "Prone", "Frightened", "Disengaged", "Stabilized", "Fallen"]
 const FOE_EFFECTS = ["Prone", "Chilled", "Marked", "Burning", "Restrained"]
 const PALETTE = ["5bccbf", "ed9785", "94baef", "f3cf68", "ac9af2", "afd77f"]
@@ -311,6 +312,13 @@ static func attack_bonus(member: Dictionary) -> int:
 static func armor(member: Dictionary) -> int:
 	return STATS[member.role].ac + int("Iron brooch" in member.equipment) + (1 if CHARM in member.equipment or STORY_CHARM in member.equipment else 0)
 
+static func defense(s: Dictionary, id: String) -> int:
+	var pc: Dictionary = s.party[id]
+	if id not in s.get("loadouts",{}):
+		return armor(pc)
+	var actor := {"sheet":{"abilities":pc.abilities},"equipment":s.loadouts[id].equipment}
+	return Items.armor_class(actor,s.items) + armor(pc) - int(STATS[pc.role].ac)
+
 static func current(s: Dictionary) -> String:
 	return "" if s.combat.is_empty() else s.combat.order[int(s.combat.index)]
 
@@ -524,7 +532,7 @@ static func _opportunity(s: Dictionary, actor: String, tile: int, rng: RandomNum
 	var member: Dictionary = s.party[actor]
 	for unit in provokes_oa(s,actor,tile):
 		_spend_reaction(s,unit.id)
-		var hit := Rules.strike(rng,_foe_bonus(s),armor(member),_foe(s,unit.id).die,1,"Chilled" in foe_effects(s,unit.id))
+		var hit := Rules.strike(rng,_foe_bonus(s),defense(s,actor),_foe(s,unit.id).die,1,"Chilled" in foe_effects(s,unit.id))
 		log.append("Opportunity attack!")
 		_hit_member(s,actor,unit,hit,log)
 		if member.hp <= 0:
@@ -1637,7 +1645,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 	var adv: bool = dist == 1 and "Prone" in victim.conditions
 	var dis: bool = guarded or chilled
 	var cover := Grid.cover(s.scene,unit.at,victim.at) if dist > 1 else 0
-	var target_ac := armor(victim) + cover
+	var target_ac := defense(s,id) + cover
 	var bonus_dmg := 2 if foe_bloodied(s, foe_id) else 1
 	var high := Grid.high_ground(s.scene,unit.at,victim.at) if foe_range > 1 else 0
 	var hit := Rules.strike(rng, _foe_bonus(s) + high, target_ac, foe_stats.die, bonus_dmg, dis, adv)

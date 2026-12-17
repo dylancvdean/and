@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Campaign = preload("res://game/expedition.gd")
-const V5Bridge = preload("res://game/v5_bridge.gd")
+const Simulation = preload("res://game/simulation.gd")
 const Residents = preload("res://game/residents.gd")
 const Memory = preload("res://engine/memory.gd")
 const Stories = preload("res://game/stories.gd")
@@ -38,13 +38,13 @@ func _run():
 	# 1. Multi-NPC scene + v5 snapshot projection
 	var snap := Campaign.snapshot(s, "host")
 	assert(snap.npcs.size() >= 2, "Story site should have primary + ambient NPCs")
-	assert(snap.has("v5_snap") and "host" in snap.v5_snap.actors)
+	assert(snap.has("simulation") and "host" in snap.simulation.actors)
 
 	# 2. M1: SRD class switch + item equip
 	var r_cls := await game.turn(s, "host", "/srd_class wizard", "", -1)
 	assert(r_cls and "Wizard" in r_cls.state.journal.back())
 	s = r_cls.state
-	var r_eq := await game.turn(s, "host", "/equip host_longsword main_hand", "", -1)
+	var r_eq := await game.turn(s, "host", "/equip host_quarterstaff main_hand", "", -1)
 	assert(r_eq and "equips" in r_eq.state.journal.back())
 	s = r_eq.state
 
@@ -55,19 +55,20 @@ func _run():
 
 	# 4. M3: Inline dialogue skill check with NPC
 	var npc_id: String = str(snap.npcs[0].id)
+	s = (await game.turn(s, "host", "", "", s.scene.keeper)).state
 	var r_dlg := await game.turn(s, "host", "/dialogue_check %s persuasion 5 Please share what you know." % npc_id, "", -1)
 	assert(r_dlg and "d20 (" in r_dlg.state.journal.back() and "Persuasion" in r_dlg.state.journal.back())
 	s = r_dlg.state
 
 	# 5. M4: SRD spell casting + elemental surface + hide + rest
-	var r_cast := await game.turn(s, "host", "/cast fireball 18", "", -1)
+	var r_cast := await game.turn(s, "host", "/cast fire_bolt", "", -1)
 	assert(r_cast and "fire surface" in r_cast.state.journal.back())
 	s = r_cast.state
 	var snap2 := Campaign.snapshot(s, "host")
-	assert(not snap2.v5_snap.surfaces.is_empty(), "Fireball should create a surface on the site")
+	assert(not snap2.simulation.surfaces.is_empty(), "Fire Bolt should create a surface on the site")
 
 	var r_hide := await game.turn(s, "host", "/hide", "", -1)
-	assert(r_hide and "d20 (" in r_hide.state.journal.back())
+	assert(r_hide and ("d20 (" in r_hide.state.journal.back() or "brightly lit" in r_hide.state.journal.back()))
 	s = r_hide.state
 
 	var r_rest := await game.turn(s, "host", "/rest long", "", -1)
@@ -75,7 +76,7 @@ func _run():
 	s = r_rest.state
 
 	# 6. M5: Long-horizon episodic memory recall
-	var recalled := V5Bridge.recalled_memory_block(s, "fireball persuasion")
+	var recalled := Simulation.recalled_memory_block(s, "fireball persuasion")
 	assert(not recalled.is_empty(), "LongMemory should recall recorded turns")
 
 	# 7. M7: Store atomic .bak crash recovery
@@ -118,21 +119,24 @@ func _run():
 	# 10. Lazy NPC trade stock + trade-intent detection + authoritative /buy, /sell, /trade_close
 	assert(Residents.wants_trade("I need gear for a journey"))
 	assert(not Residents.wants_trade("Who rules these lands?"))
+	npc_id = Campaign.Residents.local_id(s)
+	if s.party.host.at != s.scene.keeper:
+		s = (await game.turn(s, "host", "", "", s.scene.keeper)).state
 	var r_tr := await game.turn(s, "host", "/trade " + npc_id, "", -1)
 	assert(r_tr and r_tr.state.get("open_trade_npc", "") == npc_id)
-	var tsnap: Dictionary = Campaign.snapshot(r_tr.state, "host").v5_snap.trade
+	var tsnap: Dictionary = Campaign.snapshot(r_tr.state, "host").simulation.trade
 	assert(not tsnap.is_empty() and tsnap.wares.size() >= 4, "Lazy NPC stock should populate wares")
 	var ware_id: String = str(tsnap.wares[0].id)
 	var before_gold: int = int(tsnap.gold_gp)
 	var r_buy := await game.turn(r_tr.state, "host", "/buy %s %s" % [npc_id, ware_id], "", -1)
 	assert(r_buy and "buys" in r_buy.state.journal.back())
-	assert(int(Campaign.snapshot(r_buy.state, "host").v5_snap.trade.gold_gp) < before_gold)
+	assert(int(Campaign.snapshot(r_buy.state, "host").simulation.trade.gold_gp) < before_gold)
 	var r_sell := await game.turn(r_buy.state, "host", "/sell %s %s" % [npc_id, ware_id], "", -1)
 	assert(r_sell and "sells" in r_sell.state.journal.back())
 	var r_close := await game.turn(r_sell.state, "host", "/trade_close", "", -1)
-	assert(r_close and Campaign.snapshot(r_close.state, "host").v5_snap.trade.is_empty())
+	assert(r_close and Campaign.snapshot(r_close.state, "host").simulation.trade.is_empty())
 	assert("concludes trade" in r_close.state.journal.back() and "bought" in r_close.state.journal.back())
-	assert(V5Bridge.recent_trades(r_close.state, npc_id, "host").size() == 2)
+	assert(Simulation.recent_trades(r_close.state, npc_id, "host").size() == 2)
 
 	# 11. Joining multiplayer peer replaces an unclaimed AI companion seat cleanly
 	var seats := Seats.new()

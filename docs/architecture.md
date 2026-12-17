@@ -18,7 +18,15 @@ The composition root is main.gd. The engine modules contain no reference to Lant
 
 ## Model boundaries
 
-The pretrained model continues a raw transcript preceded by a host-editable public guide. The mediator proposes layouts, operations, overlays and summaries. Deterministic reducers own movement, checks, spending and advancement. For an uncertain attempt, the mediator may select a known skill and propose one modest DC reduction. The host records any approved adjustment, rolls the check and asks the base model for the consequence. Successful actions may leave a small inspectable mark. Keeper dialogue can move rapport by one point. This vocabulary intentionally limits simulation. Prose review is probabilistic and can miss contradictions.
+The pretrained model continues a transcript preceded by the public guide. The mediator proposes layouts, operations and summaries. The host resolves recognized resident actions, terrain scouting and inspectable marks before narration. Unsupported attempts receive an explicit no-change result. The narrator cannot award supplies, conditions or gold through prose. NPC directions can still establish new travel routes. Asking the DM records a turn but does not create routes. Even the fast narration mode buffers a single draft for grounding review. Review remains probabilistic.
+
+For a gift, the mediator selects a recipient on the acting character's tile and an amount of gold or an unequipped item instance. The host builds a confirmation from current names and IDs. Only after the player confirms does the host recheck location, ownership and affordability and submit a transfer to the effect executor. The executor stages a whole plan and its random draws together. Callers remain responsible for permission and game-specific constraints. Players cannot submit raw effect plans.
+
+Version 5 stores one campaign. Expedition owns turn resolution. Party members and residents own their character data, world places hold surfaces, and loadouts reference item instances by ID. Simulation builds temporary rules sheets for actions and the 2D client from those records. Trade uses item instances, while adventure supplies remain in the party inventory. Model views combine both packs. Loading an older save migrates its inventory, site effects, clock and episodic memory, including each Loom branch. The old cached character sheets are discarded.
+
+The client draws the hex board and dice in 2D. Dice animation presents a host roll and never chooses its value.
+
+Each settled turn contributes public Table results to episodic recall, excluding bare walks and no-change responses. The journal retains the original dialogue and narration. Only successful disclosures populate the clue list. Older saves keep their quest ledgers and journal, but historical used flags alone cannot establish which clues were actually learned.
 
 The offscreen simulation uses separate private notes, elapsed turns, faction objectives, prior events and existing facts. Only enumerated signs and bounded healing can cross into play. The host stores private notes and hidden events outside the public projection. An external inference provider receives the context for its role. During a model outage, already-adjudicated results can still commit with missing narration. Region and companion generation can fall back to authored choices.
 

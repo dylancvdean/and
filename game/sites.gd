@@ -7,6 +7,7 @@ const Character = preload("res://rules/fifth_character.gd")
 const Architect = preload("res://engine/architect.gd")
 const Quests = preload("res://game/quests.gd")
 const People = preload("res://game/people.gd")
+const Stories = preload("res://game/stories.gd")
 
 const KINDS = {
 	# Core 13 landmarks
@@ -236,7 +237,9 @@ static func valid(scene:Dictionary,place:Dictionary) -> bool:
 	var reachable := Grid.distances(scene,56)
 	var used := [scene.keeper,scene.gate,scene.relic]
 	for item in items:
-		if not item is Dictionary or item.size()!=3 or item.get("kind") not in KINDS or not item.get("used") is bool:
+		if not item is Dictionary or item.size() != (4 if item.has("lore") else 3) or item.get("kind") not in KINDS or not item.get("used") is bool:
+			return false
+		if item.has("lore") and (not item.used or not item.lore is String or item.lore.is_empty() or item.lore.length() > 500):
 			return false
 		if not Grid.cell(item.get("at"),Grid.count(scene)) or item.at < 108 or item.at in used or int(item.at) not in reachable:
 			return false
@@ -252,14 +255,14 @@ static func balance(s:Dictionary) -> int:
 	return total
 
 static func _is_tavern(s: Dictionary) -> bool:
-	return s.has("story") and s.get("world") is Dictionary and s.world.get("id","") == "court"
+	return _blueprint(s).get("archetype","") == "tavern"
 
 static func _blueprint(s: Dictionary) -> Dictionary:
 	if s.get("world") is Dictionary and s.world.get("places") is Dictionary and s.world.id in s.world.places:
 		var bp = s.world.places[s.world.id].get("blueprint", {})
 		if bp is Dictionary and not bp.is_empty():
 			return bp
-	if _is_tavern(s):
+	if s.has("story") and Stories.is_authored(s.story) and s.get("world",{}).get("id") == "court":
 		return Architect.DEFAULTS.tavern
 	return {}
 
@@ -270,24 +273,20 @@ static func _label(s: Dictionary, kind: String, used: bool) -> String:
 	var arch_label := Architect.prop_name(bp, kind)
 	if arch_label:
 		return arch_label
-	var biome: String = s.story.get("biome","") if s.get("story") is Dictionary else ""
+	var biome: String = s.story.biome if Stories.is_authored(s.get("story",{})) else ""
 	var custom: Dictionary = BIOME_NAMES.get(biome, {})
 	return custom.get(kind, KINDS[kind][0])
-
-const TEMPLATE_TITLES = [
-	"Barrow of the Drowned King",
-	"Cinders of the Sunken Forge",
-	"Crown of the Frostbound Keep"
-]
 
 static func _secret_line(s: Dictionary, tile: int) -> String:
 	var seeded: Array = s.get("secrets", {}).get("clues", []) if s.get("secrets") is Dictionary else []
 	if not seeded.is_empty():
-		return str(seeded[int(tile) % seeded.size()])
+		var clue = seeded[int(tile) % seeded.size()]
+		if clue is String and not clue.strip_edges().is_empty():
+			return clue.replace("\n"," ").replace("\r"," ").strip_edges().left(500)
 	var story: Dictionary = s.get("story", {}) if s.get("story") is Dictionary else {}
 	var title: String = str(story.get("title", "")).strip_edges()
 	var biome: String = str(story.get("biome", "default"))
-	if title.is_empty() or title in TEMPLATE_TITLES:
+	if title.is_empty() or Stories.is_authored(story):
 		var lines: Array = SECRET_LORE.get(biome, SECRET_LORE.default)
 		return lines[int(tile) % lines.size()]
 	var generic := [
@@ -296,6 +295,10 @@ static func _secret_line(s: Dictionary, tile: int) -> String:
 		"A half-burned dispatch warns that rival agents are already moving on %s." % title
 	]
 	return generic[int(tile) % generic.size()]
+
+static func _reveal(s: Dictionary, feature: Dictionary) -> String:
+	feature.lore = _secret_line(s, int(feature.at))
+	return feature.lore
 
 static func discovered_lore(s: Dictionary) -> Array:
 	var found := []
@@ -306,10 +309,10 @@ static func discovered_lore(s: Dictionary) -> Array:
 	for pid in place_ids:
 		var place: Dictionary = s.world.places[pid]
 		for f in place.get("features", []):
-			if f.used and f.kind in ["fallen", "secret", "banner"]:
-				var line := _secret_line(s, int(f.at))
-				if line not in found:
-					found.append(line)
+			# Old saves can contain consumed but failed searches. Only recall
+			# actual disclosures, never reconstruct them from current secrets.
+			if f.has("lore") and f.lore not in found:
+				found.append(f.lore)
 	return found
 
 static func discovered_count(s: Dictionary) -> Dictionary:
@@ -424,15 +427,19 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					if leveled:
 						note += " %s reaches level %d!" % [pc.name, pc.level]
 					return "%s forces the %s open (%s).%s" % [pc.name, _label(s, f.kind, false).to_lower(), check.report, note]
-				return "%s's tools slip and the ward-lock jams shut (%s)." % [pc.name, check.report]
+				f.used = false
+				return "%s's tools slip and the ward-lock stays shut (%s)." % [pc.name, check.report]
 			"fallen":
-				var secret := _secret_line(s, int(f.at))
-				var qnote := Quests.on_site(s, f.kind, pc)
 				if not pc:
-					return secret + qnote
+					return _reveal(s, f) + Quests.on_site(s, f.kind, pc)
 				var skill := _best_skill(pc, "investigation", "medicine")
 				var check := Character.check(pc, skill, 11, roll_rng)
-				var loot := _give_supply(pc, int(f.at)) if check.success else ""
+				if not check.success:
+					f.used = false
+					return "%s finds no clear lead (%s — Failure)." % [pc.name, check.report]
+				var secret := _reveal(s, f)
+				var qnote := Quests.on_site(s, f.kind, pc)
+				var loot := _give_supply(pc, int(f.at))
 				var extra := " %s recovers a %s (%s)." % [pc.name, loot.to_lower(), check.report] if loot else " (%s)" % check.report
 				return "%s %s%s" % [secret, extra, qnote]
 			"spring":
@@ -458,9 +465,8 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var clean := " Afflictions wash away." if cured else ""
 				return "Cold mineral water restores %d total HP to the company.%s%s" % [healed, clean, bonus]
 			"secret":
-				var secret := _secret_line(s, int(f.at))
 				if not pc:
-					return "You uncover a hidden niche. " + secret
+					return "You uncover a hidden niche. " + _reveal(s, f)
 				var skill := _best_skill(pc, "perception", "investigation")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
@@ -469,7 +475,8 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					var reward := " Found a %s and gained 50 XP." % loot.to_lower() if loot else " Gained 50 XP."
 					if leveled:
 						reward += " %s reaches level %d!" % [pc.name, pc.level]
-					return "%s uncovers a hidden cache (%s)! %s%s" % [pc.name, check.report, secret, reward]
+					return "%s uncovers a hidden cache (%s)! %s%s" % [pc.name, check.report, _reveal(s, f), reward]
+				f.used = false
 				return "%s pries at the loose stone, but finds only damp rubble (%s)." % [pc.name, check.report]
 			"banner":
 				var focus_gain := 0
@@ -477,7 +484,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					var g := mini(1, member.max_focus - member.focus)
 					member.focus += g
 					focus_gain += g
-				var secret := _secret_line(s, int(f.at))
+				var secret := _reveal(s, f)
 				var cheer := ""
 				if pc:
 					var skill := _best_skill(pc, "history", "persuasion")
@@ -541,7 +548,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					extra = " %s recovers a %s (+20 XP)." % [pc.name, loot.to_lower()]
 				return "You rummage through the %s and salvage useful gear.%s" % [KINDS[f.kind][0].to_lower(), extra]
 			"notice_board","hanging_sign":
-				var secret := _secret_line(s, int(f.at))
+				var secret := _reveal(s, f)
 				var qnote := Quests.on_site(s, f.kind, pc)
 				return "%s%s" % [secret, qnote]
 			"bookshelf","lectern","orrery","mirror","standing_stone","sundial","statue","grave_marker":
@@ -551,13 +558,13 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					if not check.success:
 						f.used = false
 						return "%s studies the %s but cannot decipher its markings (%s — Failure)." % [pc.name, KINDS[f.kind][0].to_lower(), check.report]
-					var secret := _secret_line(s, int(f.at))
+					var secret := _reveal(s, f)
 					var qnote := Quests.on_site(s, f.kind, pc)
 					if "Blessed" not in pc.conditions:
 						pc.conditions.append("Blessed")
 					Party.grant_xp(pc, 25)
 					return "%s %s pieces together the significance (%s — Success · Blessed, +25 XP).%s" % [secret, pc.name, check.report, qnote]
-				var fallback_secret := _secret_line(s, int(f.at))
+				var fallback_secret := _reveal(s, f)
 				return "%s%s" % [fallback_secret, Quests.on_site(s, f.kind, pc)]
 			"bar_counter","hearth","bedroll","camp_cauldron","fountain","quench_trough","chandelier","brazier_urn","lantern_post","furnace":
 				var restored := 0

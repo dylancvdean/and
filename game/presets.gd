@@ -3,7 +3,8 @@ extends RefCounted
 # Campaign Presets (5 editable model roles with inline user documentation)
 # and Session-Zero DM Secret Seeder.
 
-const Campaign = preload("res://game/campaign.gd")
+const GROUNDING_MODES = ["balanced", "stream_async", "stream_fast", "strict"]
+const PRESET_ROLES = ["dm_narrator", "rules_planner", "world_seeder", "npc_voices", "offscreen_sim"]
 
 const ROLE_DOCS = {
 	"dm_narrator": {
@@ -109,13 +110,13 @@ static func create_custom(name: String, base_id := "blank_sandbox", overrides :=
 	if overrides.has("description"):
 		preset.description = str(overrides.description).strip_edges().left(240)
 	var role_ov: Dictionary = overrides.get("roles", {})
-	for role in Campaign.PRESET_ROLES:
+	for role in PRESET_ROLES:
 		if role in role_ov and str(role_ov[role]).strip_edges().length() > 0:
 			preset.roles[role] = str(role_ov[role]).strip_edges().left(1200)
 	return preset
 
 static func update_role(preset: Dictionary, role: String, instruction: String) -> bool:
-	if role not in Campaign.PRESET_ROLES or not preset.get("roles") is Dictionary:
+	if role not in PRESET_ROLES or not preset.get("roles") is Dictionary:
 		return false
 	var clean := instruction.strip_edges().left(1200)
 	if clean.is_empty():
@@ -129,7 +130,7 @@ static func valid_preset(preset) -> bool:
 	var roles = preset.get("roles")
 	if not roles is Dictionary:
 		return false
-	for role in Campaign.PRESET_ROLES:
+	for role in PRESET_ROLES:
 		var text = roles.get(role)
 		if not text is String or text.strip_edges().is_empty() or text.length() > 1200:
 			return false

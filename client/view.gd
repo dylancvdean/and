@@ -286,9 +286,9 @@ func toggle_panel(page: String):
 		loom.hide()
 		loom_tree.hide()
 		paper_doll.visible = not paper_doll.visible
-		if paper_doll.visible and snapshot.has("v5_snap"):
+		if paper_doll.visible and snapshot.has("simulation"):
 			ambience.play_page()
-			paper_doll.render_actor(snapshot.v5_snap, actor)
+			paper_doll.render_actor(snapshot.simulation, actor)
 		return
 	if page == "Tree":
 		dashboard.hide()
@@ -296,9 +296,9 @@ func toggle_panel(page: String):
 		loom.hide()
 		paper_doll.hide()
 		loom_tree.visible = not loom_tree.visible
-		if loom_tree.visible and snapshot.has("v5_snap"):
+		if loom_tree.visible and snapshot.has("simulation"):
 			ambience.play_page()
-			loom_tree.render_tree(snapshot.v5_snap.get("loom_tree", {}))
+			loom_tree.render_tree(snapshot.simulation.get("loom_tree", {}))
 		return
 	paper_doll.hide()
 	loom_tree.hide()
@@ -970,11 +970,11 @@ func present(data: Dictionary, notice: String):
 	var people = data.get("npcs",[])
 	local_npc = people.front() if people else {}
 	stream_preview = ""
-	if paper_doll.visible and data.has("v5_snap"):
-		paper_doll.render_actor(data.v5_snap, actor)
-	if loom_tree.visible and data.has("v5_snap"):
-		loom_tree.render_tree(data.v5_snap.get("loom_tree", {}))
-	var trade_info: Dictionary = data.get("v5_snap", {}).get("trade", {})
+	if paper_doll.visible and data.has("simulation"):
+		paper_doll.render_actor(data.simulation, actor)
+	if loom_tree.visible and data.has("simulation"):
+		loom_tree.render_tree(data.simulation.get("loom_tree", {}))
+	var trade_info: Dictionary = data.get("simulation", {}).get("trade", {})
 	if not trade_info.is_empty():
 		trade_panel.render_trade(trade_info)
 	elif trade_panel.visible:
@@ -2108,7 +2108,7 @@ func draw_hud():
 	if me:
 		draw_string(serif,Vector2(14,712),me.name,HORIZONTAL_ALIGNMENT_LEFT,144,19,WHITE)
 		label(Vector2(165,711),"Lv. "+str(me.level),13,GOLD)
-		label(Vector2(14,731),"%s    ·    AC %d    ·    %d XP" % [me.role,PartyRules.armor(me),me.xp],13,GOLD,195)
+		label(Vector2(14,731),"%s    ·    AC %d    ·    %d XP" % [me.role,snapshot.get("defense",PartyRules.armor(me)),me.xp],13,GOLD,195)
 		meter(739,"HP",me.hp,me.max_hp,Color("8f2d2b"))
 		meter(761,"Focus",me.focus,me.max_focus,Color("3b5d5e"))
 		var resources := "Hit dice  %d" % me.get("hit_dice",0)
@@ -2286,7 +2286,7 @@ func _draw():
 	draw_string(serif,Vector2(14,42),title,HORIZONTAL_ALIGNMENT_LEFT,294,font_size,WHITE)
 
 func draw_surfaces():
-	var surfaces: Dictionary = snapshot.get("v5_snap", {}).get("surfaces", {})
+	var surfaces: Dictionary = snapshot.get("simulation", {}).get("surfaces", {})
 	if surfaces.is_empty():
 		return
 	for hex_key in surfaces:

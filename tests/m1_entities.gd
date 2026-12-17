@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Campaign = preload("res://game/campaign.gd")
+const Campaign = preload("res://tests/rules_fixture.gd")
 const Entities = preload("res://engine/entities.gd")
 const Items = preload("res://rules/items.gd")
 const Classes = preload("res://rules/srd_classes.gd")

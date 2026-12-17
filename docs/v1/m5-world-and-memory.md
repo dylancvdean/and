@@ -1,5 +1,7 @@
 # Milestone 5: Generative World, Quest Engine & Long-Horizon Memory
 
+> The 3D prefab proposal below is superseded by procedural hex layouts.
+
 **Status:** Scoped & Locked  
 **Depends on:** [M1: Unified Entity & Item Foundation](m1-entities.md), [M2: Orchestration & Presets](m2-orchestration.md), [M3: Living Scenes](m3-living-scenes.md), [M4: Tactical 5e](m4-tactical-5e.md)
 

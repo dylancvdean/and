@@ -615,6 +615,16 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	# 8. Clue Codex & discovered count
 	var clues := Sites.discovered_lore(ls)
 	assert(clues.size() >= 1)
+	# Failed checks remain available until a successful retry.
+	var retry := RandomNumberGenerator.new()
+	retry.seed = 19
+	for f in ls.world.places.court.features:
+		if not f.used:
+			assert(f.kind in ["locked","fallen","secret"])
+			for i in 30:
+				assert(Sites.resolve(ls,f,Sites.KINDS[f.kind][1],"p2",retry))
+				if f.used:
+					break
 	var prog := Sites.discovered_count(ls)
 	assert(prog.done == prog.total and prog.total == 10)
 	# 9. Out-of-combat spell preparation swap
@@ -781,7 +791,7 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	const Quests = preload("res://game/quests.gd")
 	var qs := _state(["Guardian"])
 	qs.world = {"id": "court"}
-	qs.story = {"title": "Barrow of the Drowned King", "biome": "grove", "premise": "Test premise"}
+	qs.story = tpl.duplicate()
 	var q := Quests.ensure(qs)
 	assert(q.gold == 12 and not Quests.has_key(qs))
 	assert("Quest Updated" in Quests.on_site(qs, "notice_board", qs.party.p1))
@@ -790,7 +800,9 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert(Quests.has_key(qs))
 	assert("Aldric's Signet Letter" in Quests.on_site(qs, "cellar_door", qs.party.p1))
 	assert(Quests.has_evidence(qs) and qs.quests.gold == 32)
-	assert("Quest Completed" in Quests.on_talk(qs, "quay", qs.party.p1))
+	qs.world.id = "quay"
+	qs.posts = {"pilot":"pilot"}
+	assert("Quest Completed" in Quests.on_talk(qs, "quay", qs.party.p1, "I present the evidence", "pilot"))
 	assert(qs.quests.gold == 57)
 	var bought := Quests.barter(qs, "p1", "oil")
 	assert("Whetstone oil" in bought and qs.quests.gold == 51 and Party.OIL in qs.party.p1.inventory)

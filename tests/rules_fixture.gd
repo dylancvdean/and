@@ -1,15 +1,13 @@
 extends RefCounted
 
-# Clean v5 Campaign State Root & Public Projection.
-# Zero legacy Lantern Reach coupling: all campaigns run on unified entities,
-# editable 5-role prompt presets, and host-private DM secrets.
-
+# Small isolated rules fixture for engine tests. Live campaigns use Expedition.
+const Presets = preload("res://game/presets.gd")
 const Entities = preload("res://engine/entities.gd")
 const Items = preload("res://rules/items.gd")
 
 const VERSION = 5
-const GROUNDING_MODES = ["balanced", "stream_async", "stream_fast", "strict"]
-const PRESET_ROLES = ["dm_narrator", "rules_planner", "world_seeder", "npc_voices", "offscreen_sim"]
+const GROUNDING_MODES = Presets.GROUNDING_MODES
+const PRESET_ROLES = Presets.PRESET_ROLES
 
 static func default_preset() -> Dictionary:
 	return {

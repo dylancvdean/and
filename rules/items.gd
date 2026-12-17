@@ -290,6 +290,9 @@ static func create_instance(inst_id: String, catalog_id: String, overrides := {}
 		"weight": float(overrides.get("weight", base.weight)),
 		"value_gp": maxi(0, int(overrides.get("value_gp", base.value_gp)))
 	}
+	# Match Store.normalized so a saved Loom branch compares equal after reload.
+	if item.weight == int(item.weight):
+		item.weight = int(item.weight)
 	if overrides.has("description"):
 		item.description = str(overrides.description)
 	if overrides.has("bonuses") and overrides.bonuses is Dictionary:

@@ -1,6 +1,8 @@
 # Milestone 6: 2.5D Client, Tactile Dice & Dialogue UX
 
-**Status:** Scoped & Locked  
+> The 3D design below is historical. Keep the 2D hex client and draw the dice tray with Godot Controls.
+
+**Status:** Historical proposal
 **Depends on:** [M1](m1-entities.md) – [M5](m5-world-and-memory.md)
 
 ---

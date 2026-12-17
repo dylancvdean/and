@@ -5,6 +5,7 @@ extends RefCounted
 # a confrontation supporting: Talk (Persuasion/Deception/Intimidation),
 # Bribe/Pay Fine, Surrender (Jail/Captivity + Jailbreak), or Fight (Grid Combat).
 
+const Grid = preload("res://game/board.gd")
 const Entities = preload("res://engine/entities.gd")
 const Effects = preload("res://game/effects.gd")
 
@@ -37,7 +38,8 @@ static func detect_witnesses(s: Dictionary, culprit_id: String, crime_hex: int, 
 		var npc: Dictionary = s.actors[aid]
 		if npc.control != "npc":
 			continue
-		if _hex_dist(int(npc.at), crime_hex) > radius:
+		var distance := Grid.hex_distance(s.scene,npc.at,crime_hex) if s.has("scene") else _hex_dist(npc.at,crime_hex)
+		if distance > radius:
 			continue
 		if hidden:
 			continue

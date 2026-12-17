@@ -10,7 +10,7 @@ const Party = preload("res://game/party.gd")
 const Quests = preload("res://game/quests.gd")
 const Chronicle = preload("res://game/chronicle.gd")
 const Rulings = preload("res://game/rulings.gd")
-const V5Bridge = preload("res://game/v5_bridge.gd")
+const Simulation = preload("res://game/simulation.gd")
 var models
 var on_stream_chunk: Callable = Callable()
 
@@ -135,6 +135,8 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 	var context := Reach.public_view(s)
 	context.combat = s.get("combat",{})
 	context.party = party_locations(s)
+	context.company = company_facts(s)
+	context.scene_state = scene_facts(s)
 	context.party_orders = orders
 	context.terrain = terrain_facts(s)
 	if s.has("story"):
@@ -160,7 +162,7 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 		contract += "\nIf a reply refers to a pending option or fills the action's missing target, return {\"choice\":\"the exact option label\"}. An explicit new action must be interpreted as written, not mapped onto an option. If the reply still doesn't resolve the question, return {\"unresolved\":true}; do not start dialogue."
 	if "invite" in choices:
 		contract += "\nClassify a direct, immediate invitation to join the party as invite. For a multi-sentence invitation return {\"op\":\"invite\",\"sentence\":\"the exact complete player sentence containing the invitation\"}. A negated, conditional, or deferred invitation is not an invite."
-	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, passive observation), attempt (any uncertain action, including actively searching/examining/checking for hidden things, traps, tracks, or secrets). Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
+	var proposal = await Memory.request(s,models,true,"""Classify the final player's intention. Allowed op values are talk (conversation with the local resident), """ + special + """ask (DM questions, passive observation), attempt (any uncertain action, including actively searching/examining/checking for hidden things, traps, tracks, or secrets). Use attempt for gifts, drawing marks and scouting. Prefer specific object operations for direct requests. Inspection never takes an item or opens a gate. Never grant outcomes. For a resolved action return exactly {"op":"one value"}.
 Other legal operations if explicitly requested: """ + str(choices) + contract + "\nContext: " + JSON.stringify(context), "\nSelection: " + target + "\nPlayer: " + action)
 	var clarification := Rulings.clarification(proposal,legal)
 	if clarification:
@@ -242,7 +244,7 @@ const STORY_EXAMPLE = """
 Example (match this grounded, earthy, 2-3 sentence tabletop DM voice):
 Player: I pry up the loose floorboard beside the hearth.
 Table: Investigation · d20 (15) + 2 vs DC 12 · Success.
-DM: The warped oak plank gives with a dry crack, kicking up a puff of peat-dust and ash. Tucked between the joists lies a wax-wrapped bundle smelling faintly of tar and bitter herbs.
+DM: Peat dust stings your nose as you lean closer. The hearth smells faintly of tar and bitter herbs.
 """
 
 static func _words(text: String) -> PackedStringArray:
@@ -400,21 +402,31 @@ Best:""" % [facts.get_slice("\n", 0), action, result, c1, c2]
 	var ans: String = await models.generate_with(true, jprompt, {"max_tokens": 4, "temperature": 0.0})
 	return 2 if "2" in ans else 1
 
-static func outcome_facts(s: Dictionary) -> Dictionary:
+static func scene_facts(s: Dictionary) -> Dictionary:
+	var present := []
+	for npc in Residents.public_view(s,"host"):
+		present.append({"id":npc.id,"name":npc.name,"role":npc.role,"hex":npc.at})
+	var site: Dictionary = s.world.places[s.world.id]
+	return {"people":present,"surfaces":site.get("surfaces",{}),"marks":s.get("marks",{}).get(s.world.id,[])}
+
+static func company_facts(s: Dictionary) -> Dictionary:
 	var company := {}
 	for id in s.party:
 		var member: Dictionary = s.party[id]
-		company[id] = {"name":member.name,"person_id":member.get("person_id",""),"site":member.get("site",s.world.id),"hex":member.at,"pack":member.inventory,
+		company[id] = {"name":member.name,"person_id":member.get("person_id",""),"site":member.get("site",s.world.id),"hex":member.at,"pack":Simulation.pack_view(s,id),"class":Simulation.class_view(s,id),
 			"hp":member.hp,"focus":member.focus,"conditions":member.conditions}
+	return company
+
+static func outcome_facts(s: Dictionary) -> Dictionary:
 	var gates := {}
 	for prop in Sites.props(s):
 		gates[prop.label] = {"kind":prop.kind,"used":prop.lit}
 	var resident_id := Residents.local_id(s)
 	var resident := Chronicle.resident_name(s,resident_id) if resident_id in Chronicle.present(s) else ""
 	return {"site":s.world.id,"map":s.scene.name,"exits":World.public_view(s).destinations,
-		"company":company,"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
+		"company":company_facts(s),"scene_state":scene_facts(s),"known_clues":Sites.discovered_lore(s),"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
 		"resident":resident,"resident_id":resident_id if resident else "","dead_residents":Chronicle.dead_names(s),
-		"combat":s.combat,"turn":s.turn,"time":World.atmosphere(int(s.turn)).label,"quests":Quests.public_view(s),
+		"combat":s.combat,"turn":s.turn,"time":World.phase(s).label,"quests":Quests.public_view(s),
 		"survey":Survey.public_view(s)}
 
 static func review_grounding(provider, facts: Dictionary, action: String, result: String, prose: String) -> bool:
@@ -427,7 +439,7 @@ func grounded(s: Dictionary, action: String, result: String, prose: String) -> b
 		return false
 	return await review_grounding(models,outcome_facts(s),action,result,prose)
 
-func narrate(s, action, result, actor_name := "") -> String:
+func narrate(s, action, result, actor_name := "", actor_id := "host") -> String:
 	if not models:
 		if result == "No mechanical change.":
 			if s.has("story"):
@@ -445,18 +457,21 @@ func narrate(s, action, result, actor_name := "") -> String:
 			var person: Dictionary = s.residents[here_id]
 			facts += " Present here: %s (%s, person %s). %s" % [person.name,person.role,here_id,person.goal]
 		else:
-			facts += " Nobody tends this place."
+			facts += " The primary resident is absent."
 		var qbrief := Quests.brief(s)
 		if qbrief:
 			facts += "\nQuest & leads: " + qbrief
+	facts += "\nLocal people, surfaces and marks: " + JSON.stringify(scene_facts(s))
 	var roster := PackedStringArray()
-	for pc in s.get("party",{}).values():
+	for id in s.get("party",{}):
+		var pc: Dictionary = s.party[id]
+		var pack := Simulation.pack_view(s,id)
 		var bg: String = " (%s)" % pc.get("background","") if pc.get("background","") else ""
 		var cond: String = " [%s]" % ", ".join(pc.conditions) if pc.get("conditions",[]) else ""
 		var hp_str := "%d/%d HP" % [int(pc.get("hp",1)), int(pc.get("max_hp",1))]
-		var pack_str := ", pack: %s" % ", ".join(pc.inventory) if pc.get("inventory",[]) else ""
+		var pack_str := ", pack: %s" % ", ".join(pack) if pack else ""
 		var bio: String = " — " + pc.get("bio","") if pc.get("bio","") else ""
-		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, pc.role, bg, hp_str, pack_str, cond, bio])
+		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, Simulation.class_view(s,id), bg, hp_str, pack_str, cond, bio])
 	if roster.size():
 		facts += "\nCompany: " + "; ".join(roster) + "."
 		if not actor_name.is_empty():
@@ -472,16 +487,13 @@ func narrate(s, action, result, actor_name := "") -> String:
 			if at_prop or mentioned:
 				var pdesc := str(Sites.KINDS.get(prop.get("kind",""), ["","",""])[2])
 				facts += "\nFocused prop: %s (%s)." % [prop.label, pdesc] if pdesc else "\nStanding right at: %s." % prop.label
-				if prop.get("kind","") in ["bookshelf","lectern","orrery","notice_board","scroll_rack"]:
-					var clue_hint := Sites._secret_line(s, int(prop.at))
-					facts += " Grounded contents/theme: %s (if asked what is here, answer directly with fitting titles/details aligned with this theme without granting unrolled items)." % clue_hint
 				break
 	if s.scene.has("shore"):
 		facts += "\nRope location: " + {"wreck":"western wreck","carried":"party pack","rigged":"eastern winch"}[s.scene.shore] + "."
 	if s.has("world"):
 		var wview := World.public_view(s)
 		var bp: Dictionary = wview.get("blueprint",{})
-		var phase := World.atmosphere(int(s.get("turn",0)))
+		var phase := World.phase(s)
 		var setting_kind := "%s %s (%s floor, %s light)" % [
 			"Indoor" if bp.get("indoors",false) else "Outdoor",
 			bp.get("archetype","wilds"), bp.get("floor","moss"), bp.get("lighting","torch")]
@@ -504,13 +516,9 @@ func narrate(s, action, result, actor_name := "") -> String:
 	var ledger := Chronicle.brief(s)
 	if ledger:
 		facts += "\n" + ledger
-	var recalled := V5Bridge.recalled_memory_block(s, action)
+	var recalled := Simulation.recalled_memory_block(s, action, actor_id)
 	if recalled:
 		facts += "\n" + recalled
-	if s.has("secrets") and s.secrets is Dictionary:
-		var dm_truth := str(s.secrets.get("notes", "")).strip_edges()
-		if not dm_truth.is_empty():
-			facts += "\nPrivate DM truth (keep world motives consistent; never spoil directly unless uncovered): " + dm_truth.left(300)
 	if s.get("combat"):
 		var intent := Party.foe_intent(s)
 		var foe_state := " (Bloodied)" if intent.get("bloodied",false) else ""
@@ -536,19 +544,13 @@ DM: Your fingertips sting. A tiny silver fish darts between them and vanishes un
 	var gmode: String = str(s.get("grounding_mode", "balanced"))
 	var alt_ov := {"temperature": clampf(base_temp + 0.06, 0.0, 1.8), "top_p": 0.92}
 
-	# Fast streaming / deterministic-only mode: 1x Base + <1ms defect filter (skips Instruct grounding review).
+	# Never publish tokens before the host reviews the entire draft.
 	if gmode == "stream_fast":
-		var raw_fast
-		if models and models.has_method("generate_stream") and on_stream_chunk.is_valid():
-			raw_fast = await models.generate_stream(false, prompt + suffix, on_stream_chunk, {"temperature": base_temp, "max_tokens": 120})
-		else:
-			raw_fast = await Memory.request(s, models, false, prompt, suffix, 2)
-		var cf_fast := _clean_prose(str(raw_fast))
-		if narration_defect(s, cf_fast, action).is_empty():
-			return cf_fast
-		var raw_retry = await Memory.request(s, models, false, prompt, suffix, 0, alt_ov)
-		var cr := _clean_prose(str(raw_retry))
-		return cr if narration_defect(s, cr, action).is_empty() else ""
+		var raw = await Memory.request(s, models, false, prompt, suffix, 2)
+		var draft := _clean_prose(str(raw))
+		if await grounded(s,action,result,draft):
+			return draft
+		return ""
 
 	# Low-stakes or unguarded turns (or stream_async): fast 1x Base with context-flush rescue.
 	var use_best2: bool = guard_on and (gmode == "strict" or (gmode == "balanced" and _is_high_stakes(result)))

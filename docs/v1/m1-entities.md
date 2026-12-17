@@ -1,5 +1,7 @@
 # Milestone 1: Unified Entity, Actor & Item Foundation
 
+> The standalone campaign schema below is historical. Expedition and Simulation share one version 5 save. See [the current architecture](../architecture.md).
+
 **Status:** Scoped & Locked  
 **Depends on:** None (foundational clean-slate v5 schema)
 

@@ -115,7 +115,12 @@ func run():
 	var game = app.game
 	var scout = data.interactions.filter(func(item): return item.kind == "fallen")[0]
 	var tended = await game.turn(s,"host","/use "+scout.id+" examine","",-1)
-	assert(C.valid(tended.state) and C.Quests.has_key(tended.state))
+	for attempt in 30:
+		assert(C.valid(tended.state) and not C.Quests.has_key(tended.state))
+		if C.Sites.discovered_lore(tended.state):
+			break
+		tended = await game.turn(tended.state,"host","/use "+scout.id+" examine","",-1)
+	assert(C.Sites.discovered_lore(tended.state) and not C.Quests.has_key(tended.state))
 	assert(not await game.turn(tended.state,"host","/use "+scout.id+" examine","",-1))
 	s = tended.state
 	var visited = s.world.places.court.features.duplicate(true)

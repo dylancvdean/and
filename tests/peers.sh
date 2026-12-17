@@ -31,7 +31,7 @@ echo peers-test-private-note > "$dir/note"
 launch() {
     local home="$1"
     shift
-    HOME="$dir/$home" XDG_DATA_HOME="$dir/$home" exec "$godot" --headless --script tests/peers.gd -- --port="$port" "$@"
+    HOME="$dir/$home" XDG_DATA_HOME="$dir/$home" exec "$godot" --headless --script tests/peers.gd -- --offline --port="$port" "$@"
 }
 await_line() {
     local pid="$1" file="$2" expected="$3"

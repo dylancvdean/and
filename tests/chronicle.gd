@@ -184,7 +184,7 @@ func clarifications(game: Campaign, start: Dictionary):
 	var bystander := "I stab the bandit beside Iona Reed"
 	var tried := await game.turn(start,"host",bystander,"",-1)
 	assert(tried and tried.state.turn == start.turn + 1 and bystander in tried.state.journal.back())
-	assert("DC " in tried.state.journal.back() and not tried.state.has("clarifications"))
+	assert("No mechanical change" in tried.state.journal.back() and not tried.state.has("clarifications"))
 	assert(tried.state.chronicle.facts == start.chronicle.facts)
 	var choices := Chronicle.clarification(start,bystander)
 	assert(choices.unmatched and choices.options == [{"op":"wait","target":""}])

@@ -3,6 +3,7 @@ extends RefCounted
 # Full Tactical 5e Combat, Action Economy, Stealth/Surprise, Elemental Surfaces,
 # Out-of-Combat Spellcasting & Campaign Rest Economy.
 
+const Grid = preload("res://game/board.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
 const Items = preload("res://rules/items.gd")
@@ -14,7 +15,9 @@ const Schedules = preload("res://game/schedules.gd")
 const HEX_FEET = 5
 const MAX_SHORT_RESTS = 2
 
-static func _hex_dist(a: int, b: int) -> int:
+static func _hex_dist(a: int, b: int, scene := {}) -> int:
+	if scene:
+		return Grid.hex_distance(scene,a,b)
 	var ax := a % 16
 	var ay := int(a / 16)
 	var bx := b % 16
@@ -45,10 +48,10 @@ static func hex_lighting(s: Dictionary, site_id: String, hex: int) -> String:
 	# Check nearby lit light_source props or fire surfaces
 	for pid in site.props:
 		var p: Dictionary = site.props[pid]
-		if p.get("lit", false) and _hex_dist(int(p.at), hex) <= 4:
+		if p.get("lit", false) and _hex_dist(int(p.at), hex, s.get("scene",{})) <= 4:
 			return "bright"
 	for shex in site.surfaces:
-		if site.surfaces[shex].get("kind") == "fire" and _hex_dist(int(shex), hex) <= 3:
+		if site.surfaces[shex].get("kind") == "fire" and _hex_dist(int(shex), hex, s.get("scene",{})) <= 3:
 			return "bright"
 	if site.get("indoors", false):
 		return "dim" if site.get("lighting", "torch") in ["torch", "hearth"] else "darkness"
@@ -83,7 +86,7 @@ static func attempt_hide(s: Dictionary, actor_id: String, rng: RandomNumberGener
 
 # --- Elemental Surfaces & Combos ---
 
-static func apply_surface(s: Dictionary, site_id: String, hex: int, kind: String, turns := 3, rng: RandomNumberGenerator = null) -> Dictionary:
+static func apply_surface(s: Dictionary, site_id: String, hex: int, kind: String, turns := 3, rng: RandomNumberGenerator = null, resolve_damage := true) -> Dictionary:
 	if site_id not in s.sites or kind not in Entities.SURFACES:
 		return {"ok": false}
 	var site: Dictionary = s.sites[site_id]
@@ -97,11 +100,12 @@ static func apply_surface(s: Dictionary, site_id: String, hex: int, kind: String
 		combo = "explosion"
 		site.surfaces[key] = {"kind": "fire", "turns_left": maxi(turns, 3)}
 		dmg = Rules.roll(local_rng, 2, 6)
-		for aid in Entities.actors_at_site(s, site_id, false):
-			if int(s.actors[aid].at) == hex:
-				_deal_damage(s, aid, dmg, local_rng)
-				if "Burning" not in s.actors[aid].sheet.conditions:
-					s.actors[aid].sheet.conditions.append("Burning")
+		if resolve_damage:
+			for aid in Entities.actors_at_site(s, site_id, false):
+				if int(s.actors[aid].at) == hex:
+					_deal_damage(s, aid, dmg, local_rng)
+					if "Burning" not in s.actors[aid].sheet.conditions:
+						s.actors[aid].sheet.conditions.append("Burning")
 	elif kind == "water" and existing == "fire":
 		combo = "steam"
 		site.surfaces[key] = {"kind": "fog", "turns_left": 2}
@@ -578,10 +582,9 @@ static func short_rest(s: Dictionary, actor_id: String, rng: RandomNumberGenerat
 	Schedules.sync_schedules(s)
 	return {"ok": true, "healed": healed, "clock": s.clock.duplicate()}
 
-static func long_rest(s: Dictionary, supply_cost := 40) -> Dictionary:
+static func supply_total(s: Dictionary, holders := []) -> int:
 	# Tally Camp Supplies across active party inventories
-	var available := 0
-	var holders := []
+	var available := int(s.get("camp_supplies", 0))
 	for aid in s.party_ids:
 		if aid not in s.actors:
 			continue
@@ -592,9 +595,17 @@ static func long_rest(s: Dictionary, supply_cost := 40) -> Dictionary:
 				var total := per * int(inst.qty)
 				available += total
 				holders.append({"actor_id": aid, "item_id": iid, "per": per})
+	return available
+
+static func long_rest(s: Dictionary, supply_cost := 40) -> Dictionary:
+	var holders := []
+	var available := supply_total(s, holders)
 	if available < supply_cost:
 		return {"ok": false, "error": "insufficient_supplies", "available": available, "needed": supply_cost}
-	var remaining := supply_cost
+	var pooled := mini(supply_cost, int(s.get("camp_supplies", 0)))
+	if pooled > 0:
+		s.camp_supplies -= pooled
+	var remaining := supply_cost - pooled
 	for h in holders:
 		if remaining <= 0:
 			break

@@ -5,6 +5,8 @@ extends RefCounted
 # replacing generic arcade shard/banner pickups with coherent fantasy threads.
 
 const Party = preload("res://game/party.gd")
+const Stories = preload("res://game/stories.gd")
+const People = preload("res://game/people.gd")
 
 const WEBS = {
 	"grove": {
@@ -67,18 +69,19 @@ static func ensure(s: Dictionary) -> Dictionary:
 		return {}
 	if s.get("quests") is Dictionary and s.quests.has("leads"):
 		return s.quests
-	var biome: String = str(s.story.get("biome", "grove"))
-	var tmpl: Dictionary = WEBS.get(biome, WEBS.grove)
+	# Existing campaigns retain their ledger. Custom starts acquire leads from
+	# actual campaign events via on_fact, without inheriting unrelated evidence.
+	var tmpl: Dictionary = WEBS[s.story.biome] if Stories.is_authored(s.story) else {}
 	var leads := []
-	for item in tmpl.leads:
+	for item in tmpl.get("leads", []):
 		leads.append(item.duplicate())
 	s.quests = {
-		"title": str(s.story.get("title", tmpl.title)),
+		"title": str(s.story.get("title", "")),
 		"gold": 12,
 		"keys": [],
 		"evidence": [],
-		"key_item": tmpl.key_item,
-		"evidence_item": tmpl.evidence,
+		"key_item": tmpl.get("key_item", ""),
+		"evidence_item": tmpl.get("evidence", ""),
 		"leads": leads
 	}
 	return s.quests
@@ -105,7 +108,7 @@ static func has_evidence(s: Dictionary) -> bool:
 
 static func on_site(s: Dictionary, kind: String, pc: Dictionary) -> String:
 	var q := ensure(s)
-	if q.is_empty():
+	if q.is_empty() or not q.key_item or s.world.id != "court":
 		return ""
 	match kind:
 		"notice_board":
@@ -135,15 +138,30 @@ static func on_site(s: Dictionary, kind: String, pc: Dictionary) -> String:
 				return " [Quest Updated: Recovered %s and 15 gold crowns (+40 XP)! Carry this evidence out to the Crossroads.]" % q.evidence_item
 	return ""
 
-static func on_talk(s: Dictionary, site_id: String, pc: Dictionary) -> String:
+static func on_talk(s: Dictionary, site_id: String, pc: Dictionary, action := "", npc_id := "") -> String:
 	var q := ensure(s)
-	if q.is_empty():
+	if q.is_empty() or not q.key_item or not npc_id or People.current(s, site_id) != npc_id:
 		return ""
-	if site_id == "court" and q.key_item not in q.keys and _lead_status(q, "hook") == "done":
+	# Accept explicit requests only. A greeting, conditional or description of a
+	# possible future handoff must never silently finish a quest.
+	var line := action.strip_edges().to_lower().rstrip(".!").trim_prefix("i ")
+	var request := line.trim_suffix("?").trim_prefix("please ")
+	var wants_key := false
+	for name in ["key", "cellar key", q.key_item.to_lower()]:
+		for prefix in ["ask for the ", "give me the ", "may i have the ", "can i have the "]:
+			if request == prefix + name:
+				wants_key = true
+	if wants_key and site_id == "court" and q.key_item not in q.keys and _lead_status(q, "hook") == "done":
 		q.keys.append(q.key_item)
 		if _lead_status(q, "cellar") == "locked":
 			_set_lead(q, "cellar", "active")
 		return " [Key Received: %s]" % q.key_item
+	var presented := false
+	for verb in ["show ", "present ", "hand over "]:
+		if line.begins_with(verb) and line.trim_prefix(verb).trim_prefix("you ").trim_prefix("the ") in ["evidence", q.evidence_item.to_lower()]:
+			presented = true
+	if not presented:
+		return ""
 	var confrontation := _lead(q, "confront")
 	if confrontation.get("site") == site_id and confrontation.get("status") == "active" and has_evidence(s):
 		_set_lead(q, "confront", "done")
@@ -157,6 +175,8 @@ static func barter(s: Dictionary, actor: String, item_id: String, discount := 0)
 	var q := ensure(s)
 	if q.is_empty() or item_id not in SHOP_ITEMS:
 		return ""
+	if item_id == "rumor" and not q.key_item:
+		return "Nobody offers a lead. No gold spent."
 	var item: Dictionary = SHOP_ITEMS[item_id]
 	var cost: int = maxi(1, int(item.cost) - discount)
 	if int(q.gold) < cost:

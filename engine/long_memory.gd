@@ -99,6 +99,10 @@ static func retrieve(s: Dictionary, query_text: String, context_ids := {}, limit
 	for page in s.chronicle.archived_pages:
 		all_facts.append_array(page.facts)
 	all_facts.append_array(s.chronicle.facts)
+	# Exclude private facts before ranking, including from document frequencies.
+	# Old bridge turn-zero entries were truncated prose that could omit the verdict.
+	all_facts = all_facts.filter(func(f):
+		return f.get("public",false) == true and (f.kind != "turn" or int(f.turn) > 0))
 	if all_facts.is_empty():
 		return []
 
