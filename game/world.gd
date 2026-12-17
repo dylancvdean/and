@@ -716,10 +716,7 @@ static func atmosphere(turn: int) -> Dictionary:
 	return PHASES[(int(turn / 8) % PHASES.size() + PHASES.size()) % PHASES.size()]
 
 static func elapsed_minutes(s: Dictionary) -> int:
-	var turn := int(s.get("turn", 0))
-	if not s.has("clock_turn"):
-		return 480 + turn * 10
-	return int(s.clock_minutes) + maxi(0, turn - int(s.clock_turn)) * 10
+	return Schedules.elapsed_minutes(s)
 
 static func phase(s: Dictionary) -> Dictionary:
 	var hour := (elapsed_minutes(s) / 60) % 24

@@ -14,6 +14,7 @@ const Schedules = preload("res://game/schedules.gd")
 
 const HEX_FEET = 5
 const MAX_SHORT_RESTS = 2
+const LONG_REST_COST = 40
 
 static func _hex_dist(a: int, b: int, scene := {}) -> int:
 	if scene:
@@ -302,7 +303,7 @@ static func _perform_attack(s: Dictionary, attacker_id: String, target_id: Strin
 	var ac := Items.armor_class(target, s.items)
 	if c and target_id in c.get("turns", {}):
 		ac += int(c.turns[target_id].get("ac_temp", 0))
-	var strike := Rules.strike(rng, prof.attack_bonus, ac, int(prof.dice[1]), prof.damage_bonus, disadv, adv)
+	var strike := Rules.strike(rng, prof.attack_bonus, ac, int(prof.dice[1]), prof.damage_bonus, disadv, adv, 0, 0, prof.dice[0])
 	# Reaction: Shield (+5 AC) if target has reaction, knows Shield, has a tier-1 slot, and +5 turns hit into miss
 	var shield_triggered := false
 	if strike.hit and not strike.critical and c and target_id in c.get("turns", {}):
@@ -597,11 +598,11 @@ static func supply_total(s: Dictionary, holders := []) -> int:
 				holders.append({"actor_id": aid, "item_id": iid, "per": per})
 	return available
 
-static func long_rest(s: Dictionary, supply_cost := 40) -> Dictionary:
+static func spend_supplies(s: Dictionary, supply_cost: int) -> bool:
 	var holders := []
 	var available := supply_total(s, holders)
 	if available < supply_cost:
-		return {"ok": false, "error": "insufficient_supplies", "available": available, "needed": supply_cost}
+		return false
 	var pooled := mini(supply_cost, int(s.get("camp_supplies", 0)))
 	if pooled > 0:
 		s.camp_supplies -= pooled
@@ -618,7 +619,13 @@ static func long_rest(s: Dictionary, supply_cost := 40) -> Dictionary:
 			s.items.erase(h.item_id)
 		else:
 			inst.qty = int(inst.qty) - take
+	if remaining < 0:
+		s.camp_supplies = int(s.get("camp_supplies",0)) - remaining
+	return true
 
+static func long_rest(s: Dictionary, supply_cost := LONG_REST_COST) -> Dictionary:
+	if not spend_supplies(s,supply_cost):
+		return {"ok":false,"error":"insufficient_supplies","available":supply_total(s),"needed":supply_cost}
 	# Restore party & camp HP, spell slots, half Hit Dice, clear short-rest counter
 	for aid in s.party_ids + s.camp_ids:
 		if aid not in s.actors or not s.actors[aid].alive:

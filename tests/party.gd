@@ -119,6 +119,7 @@ func _characters():
 	assert(Party.resolve(s, "p2", "short_rest", rng))
 	assert(mage.hp > 1 and mage.slots == 1 and mage.hit_dice == 0)
 	assert(not Party.resolve(s, "p2", "short_rest", rng))
+	s.camp_supplies = 40
 	assert(Party.resolve(s, "p2", "rest", rng))
 	assert(mage.conditions.is_empty() and mage.slots == mage.max_slots and mage.hit_dice == 1)
 	var sheet := ["abilities","skills","saves","hit_dice","slots","max_slots","conditions"]
@@ -226,6 +227,7 @@ func _abilities():
 	s.party.p2.hp = 1
 	assert(Party.resolve(s, "p2", "potion", rng))
 	assert(s.party.p2.hp > 1 and s.party.p2.inventory.is_empty())
+	s.camp_supplies = 40
 	assert(Party.resolve(s, "p1", "rest", rng))
 	assert(s.party.p2.hp == s.party.p2.max_hp and s.party.p2.focus == s.party.p2.max_focus)
 	return true

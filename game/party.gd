@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Combat = preload("res://game/combat.gd")
+const Schedules = preload("res://game/schedules.gd")
 const Items = preload("res://rules/items.gd")
 const Rules = preload("res://rules/fifth.gd")
 const Character = preload("res://rules/fifth_character.gd")
@@ -17,6 +19,16 @@ const REINFORCEMENTS = {
 }
 const SPEED = 6
 const RANGE = {"Guardian":1, "Healer":4, "Mage":6, "Ranger":7, "Rogue":1, "Paladin":1}
+const Classes = preload("res://rules/srd_classes.gd")
+const ROLE_TO_SRD = {
+	"Guardian": "fighter",
+	"Mage": "wizard",
+	"Healer": "cleric",
+	"Ranger": "ranger",
+	"Paladin": "paladin",
+	"Rogue": "rogue"
+}
+
 const ROLES = ["Guardian", "Mage", "Healer", "Ranger", "Rogue", "Paladin"]
 const STATS = {
 	"Ranger": {"hp":12, "gain":8, "ac":14, "die":10, "weapon":8, "skill":"volley",
@@ -60,32 +72,17 @@ const ANTITOXIN = "Antitoxin"
 const SMOKE = "Smoke vial"
 const OIL = "Whetstone oil"
 const PHIAL = "Starlight phial"
+const SUPPLY_CATALOG = {
+	TONIC:"tonic", DRAUGHT:"focus_draught", ANTITOXIN:"antitoxin", SMOKE:"smoke_vial",
+	OIL:"whetstone_oil", PHIAL:"starlight_phial", "Healing draught":"healing_draught"
+}
 const GEAR = {"Iron brooch":"+1 AC","Heart pendant":"+2 HP","Hawk ring":"+1 attack rolls"}
 const SUPPLIES = {"Field kit":[TONIC,DRAUGHT],"Medic kit":[TONIC,TONIC],"Mystic kit":[DRAUGHT,DRAUGHT]}
-const SPELLS = {
-	"shimmer":"3d4 + 3 guaranteed magic damage in range",
-	"ward":"Halve each ally’s next hit",
-	"renew":"Heal weakest ally 2d8 + 2",
-	"bless":"Grant allies +1d4 to attacks and saves",
-	"frostbite":"CON save: 2d6 cold damage and chill foe",
-	"firebolt":"2d10 fire damage and ignite foe (1d4/turn)",
-	"entangle":"STR save: restrain foe (speed 0, advantage to hit)",
-	"radiance":"2d6 radiant damage and heal weakest ally 1d6",
-	"ice_lance":"Level 2 · 4d6 cold damage and Chill; CON save halves the damage and prevents Chill.",
-	"restoration":"Level 2 · Heal the weakest ally 3d8 + 4 and clear poison and fear.",
-	"oathshield":"Level 2 · Ward and Bless every conscious ally.",
-	"chain_lightning":"Level 3 · 5d6 lightning damage to up to three visible foes; DEX save halves.",
-	"mass_mend":"Level 3 · Restore 2d8 + 4 HP to each ally who has not fallen.",
-	"gravity_well":"Level 4 · 6d6 damage and knock visible foes prone; STR save halves and prevents Prone.",
-	"dawn_aegis":"Level 4 · Heal each ally who has not fallen for 3d8 + 4 and Ward them."
-}
-const SPELL_TIERS = {"ice_lance":2,"restoration":2,"oathshield":2,"chain_lightning":3,"mass_mend":3,"gravity_well":4,"dawn_aegis":4}
-const OFFENSIVE_SPELLS = ["shimmer","frostbite","firebolt","entangle","radiance","ice_lance","chain_lightning","gravity_well"]
-const SPELLBOOK = {
-	"Mage":["shimmer","ward","frostbite","firebolt","ice_lance","chain_lightning","gravity_well"],
-	"Healer":["ward","renew","bless","entangle","radiance","restoration","mass_mend","dawn_aegis"],
-	"Paladin":["ward","bless","radiance","oathshield"]
-}
+const Spells = preload("res://rules/srd_spells.gd")
+const SPELLS = Spells.COMBAT_DESCRIPTIONS
+const SPELL_TIERS = Spells.SPELL_TIERS
+const SPELLBOOK = Spells.SPELLBOOK
+const OFFENSIVE_SPELLS = Spells.OFFENSIVE_SPELLS
 const ENCOUNTERS = {
 	"court": {"name":"Mist wisp", "hp":9, "ac":12, "die":4, "dex":1, "range":1, "speed":4, "trait":"Chilling", "effect":"frighten"},
 	"quay": {"name":"Brine shade", "hp":13, "ac":13, "die":6, "dex":2, "range":1, "speed":4, "trait":"Crushing", "effect":"prone"},
@@ -296,18 +293,138 @@ static func upgrade(s: Dictionary):
 static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberGenerator, house_crits := false) -> Dictionary:
 	return Character.check(member, skill, dc, rng, false, false, house_crits)
 
-static func _needs_rest(p: Dictionary) -> bool:
-	if p.hp < p.max_hp or p.focus < p.max_focus or p.hit_dice < p.level or p.slots < p.max_slots or not p.conditions.is_empty():
-		return true
-	var higher := Character.higher_capacity(p.level,p.role)
-	for i in higher.size():
-		if Character.slot_count(p,i+2) < higher[i]:
-			return true
-	return false
+static func supply_count(s: Dictionary, id: String, label: String) -> int:
+	var count: int = s.party[id].inventory.count(label)
+	for iid in s.get("loadouts",{}).get(id,{}).get("inventory",[]):
+		if s.items[iid].catalog_id == SUPPLY_CATALOG[label]:
+			count += int(s.items[iid].qty)
+	return count
+
+static func give_supply(s: Dictionary, id: String, label: String) -> void:
+	# Character drafts have no campaign item registry until they join the party.
+	if id not in s.get("loadouts",{}):
+		s.party[id].inventory.append(label)
+		return
+	var catalog: String = SUPPLY_CATALOG[label]
+	var base := "%s_supply_%s" % [id,catalog]
+	var iid := base
+	var index := 1
+	while iid in s.items:
+		index += 1
+		iid = "%s_%d" % [base,index]
+	s.items[iid] = Items.create_instance(iid,catalog)
+	s.loadouts[id].inventory.append(iid)
+
+static func import_supplies(s: Dictionary, id: String) -> void:
+	var pc: Dictionary = s.party[id]
+	for label in pc.get("inventory",[]).duplicate():
+		if label in SUPPLY_CATALOG:
+			pc.inventory.erase(label)
+			give_supply(s,id,label)
+
+static func usable_items(s: Dictionary, id: String) -> Dictionary:
+	var result := {}
+	for label in s.party[id].inventory:
+		if label in SUPPLY_CATALOG:
+			result[label] = Items.CATALOG[SUPPLY_CATALOG[label]].use
+	for iid in s.get("loadouts",{}).get(id,{}).get("inventory",[]):
+		var template := Items.template(s.items[iid])
+		if template.has("use"):
+			result[iid] = template.use
+	return result
+
+static func _consume(s: Dictionary, id: String, op: String, preferred: String) -> Dictionary:
+	var choices := usable_items(s,id)
+	var key := preferred
+	# The general Heal action uses the cheapest equivalent dose first.
+	if key.is_empty():
+		var cost := 2147483647
+		for iid in choices:
+			if choices[iid] != op:
+				continue
+			var price: int = s.get("items",{}).get(iid,{}).get("value_gp",0)
+			if price < cost:
+				key = iid
+				cost = price
+	if choices.get(key) != op:
+		return {}
+	if key in SUPPLY_CATALOG:
+		s.party[id].inventory.erase(key)
+		return Items.CATALOG[SUPPLY_CATALOG[key]]
+	var item: Dictionary = s.items[key]
+	var template := Items.template(item)
+	item.qty -= 1
+	if item.qty == 0:
+		s.loadouts[id].inventory.erase(key)
+		s.items.erase(key)
+	return template
+
+static func _camp(s: Dictionary) -> Dictionary:
+	# Inventory and item references are shared so payment removes real supplies.
+	return {"actors":s.get("loadouts",{}),"items":s.get("items",{}),
+		"party_ids":local(s).keys(),"camp_supplies":s.get("camp_supplies",0)}
+
+static func supplies(s: Dictionary) -> int:
+	return Combat.supply_total(_camp(s))
+
+static func _rest_clock(s: Dictionary, minutes: int) -> void:
+	s.clock_minutes = Schedules.elapsed_minutes(s) + minutes
+	s.clock_turn = int(s.get("turn",0)) + 1
 
 static func attack_bonus(member: Dictionary) -> int:
 	var mod := Character.modifier(member.abilities,STATS[member.role].primary)
 	return mod + Character.proficiency(member.level) + int("Hawk ring" in member.equipment)
+
+# Basic attacks use the main hand up close and the ranged slot at distance.
+# Class abilities have their own reach and never inherit a bow's range.
+static func weapon(s: Dictionary, id: String, melee := false) -> Dictionary:
+	var pc: Dictionary = s.party[id]
+	if id not in s.get("loadouts",{}):
+		var stat: String = STATS[pc.role].primary
+		return {"name":"Attack","ability":stat,"attack_bonus":attack_bonus(pc),
+			"dice":[1,STATS[pc.role].weapon],"damage_bonus":Character.modifier(pc.abilities,stat),
+			"range":[RANGE[pc.role],RANGE[pc.role]],"properties":[]}
+	var equipment: Dictionary = s.loadouts[id].equipment
+	var cls: Dictionary = Classes.CLASSES[ROLE_TO_SRD[pc.role]]
+	var sheet := {"abilities":pc.abilities,"level":pc.level,"proficiencies":{"weapons":cls.weapons}}
+	var slot := "ranged" if not melee and equipment.has("ranged") else "main_hand"
+	var profile := Items.attack_profile({"sheet":sheet,"equipment":equipment},s.items,slot)
+	profile.attack_bonus += int("Hawk ring" in pc.equipment)
+	return profile
+
+static func current_weapon(s: Dictionary, id: String) -> Dictionary:
+	var adjacent: bool = not s.get("combat",{}).is_empty() and id in local(s) and _attack_gap(s,id) == 1
+	return weapon(s,id,adjacent)
+
+static func _weapon_strike(pc: Dictionary, profile: Dictionary, rng: RandomNumberGenerator, ac: int,
+		disadvantage: bool, advantage := false, high := 0, extra := 0) -> Dictionary:
+	var unseen: bool = "Hidden" in pc.conditions or "Invisible" in pc.conditions
+	pc.conditions.erase("Hidden")
+	pc.conditions.erase("Invisible")
+	if pc.get("concentration") == "invisibility":
+		pc.erase("concentration")
+	var bless := Rules.roll(rng,1,4) if "Blessed" in pc.conditions else 0
+	var sharpened := 2 if "Sharpened" in pc.conditions else 0
+	var hit := Rules.strike(rng,profile.attack_bonus + high,ac,profile.dice[1],profile.damage_bonus,
+		disadvantage,advantage or unseen,bless,extra + sharpened,profile.dice[0])
+	hit.report += " · " + profile.name
+	if unseen:
+		hit.report += " · Unseen attacker"
+	if bless:
+		hit.report += " · +%d Bless" % bless
+	if hit.hit and sharpened:
+		hit.report += " · +2 Sharpened"
+	return hit
+
+static func loses_concentration(pc: Dictionary, damage: int, rng: RandomNumberGenerator) -> bool:
+	var spell: String = pc.get("concentration","")
+	if not spell or damage <= 0:
+		return false
+	if pc.hp > 0 and Character.save(pc,"con",maxi(10,damage / 2),rng).success:
+		return false
+	pc.conditions.erase({"guidance":"Guided","invisibility":"Invisible"}.get(spell,""))
+	pc.erase("concentration")
+	return true
 
 static func armor(member: Dictionary) -> int:
 	return STATS[member.role].ac + int("Iron brooch" in member.equipment) + (1 if CHARM in member.equipment or STORY_CHARM in member.equipment else 0)
@@ -381,7 +498,7 @@ static func target(s: Dictionary, actor: String, id: String) -> bool:
 	return true
 
 static func attack_range(s: Dictionary, actor: String) -> int:
-	return RANGE[s.party[actor].role] if actor in s.party else 0
+	return weapon(s,actor).range[0] if actor in s.party else 0
 
 static func distance(s: Dictionary, actor: String) -> int:
 	if not s.combat or actor not in s.party:
@@ -534,7 +651,7 @@ static func _opportunity(s: Dictionary, actor: String, tile: int, rng: RandomNum
 		_spend_reaction(s,unit.id)
 		var hit := Rules.strike(rng,_foe_bonus(s),defense(s,actor),_foe(s,unit.id).die,1,"Chilled" in foe_effects(s,unit.id))
 		log.append("Opportunity attack!")
-		_hit_member(s,actor,unit,hit,log)
+		_hit_member(s,actor,unit,hit,log,rng)
 		if member.hp <= 0:
 			s.combat.remaining = 0
 			return true
@@ -828,9 +945,9 @@ static func actions(s: Dictionary, actor: String) -> Array:
 	if s.combat.is_empty():
 		if not s.cleared and _spawn(s) >= 0:
 			ops.append("challenge")
-		if member.hp < member.max_hp and member.hit_dice > 0:
+		if member.hp > 0 and member.hp < member.max_hp and member.hit_dice > 0 and s.get("short_rests_today",0) < Combat.MAX_SHORT_RESTS:
 			ops.append("short_rest")
-		if local(s).values().any(_needs_rest):
+		if supplies(s) >= Combat.LONG_REST_COST:
 			ops.append("rest")
 		if _charm(s) in member.equipment:
 			ops.append("unequip")
@@ -855,15 +972,16 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append("stabilize")
 		ops.append("guard")
 		var wounded: bool = local(s).values().any(func(p): return p.hp < p.max_hp and "Fallen" not in p.conditions)
-		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger","Rogue","Paladin"] or in_range)
+		var spell_range: bool = gap > 0 and gap <= RANGE[member.role]
+		var usable: bool = (member.role != "Healer" or wounded) and (member.role not in ["Mage","Ranger","Rogue","Paladin"] or (spell_range if member.role == "Mage" else in_range))
 		if member.focus > 0 and usable:
 			ops.append(STATS[member.role].skill)
 		if member.role == "Ranger" and member.focus > 0 and in_range and "Marked" not in foe_effects(s):
 			ops.append("mark")
 		for spell in prepared(member):
-			if Character.slot_count(member,SPELL_TIERS.get(spell,1)) <= 0:
+			if Character.slot_count(member,Spells.combat_tier(spell)) <= 0:
 				continue
-			if spell in OFFENSIVE_SPELLS and not in_range:
+			if spell in OFFENSIVE_SPELLS and not spell_range:
 				continue
 			if spell == "ward" and not local(s).values().any(func(p): return "Warded" not in p.conditions):
 				continue
@@ -874,25 +992,35 @@ static func actions(s: Dictionary, actor: String) -> Array:
 			ops.append(spell)
 		ops.append("flee")
 		ops.append("pass")
-	if member.hp < member.max_hp and TONIC in member.inventory:
+	var uses := usable_items(s,actor).values()
+	if member.hp < member.max_hp and "potion" in uses:
 		ops.append("potion")
-	if member.focus < member.max_focus and DRAUGHT in member.inventory:
+	if member.focus < member.max_focus and "draught" in uses:
 		ops.append("draught")
-	if ANTITOXIN in member.inventory and ("Poisoned" in member.conditions or "Frightened" in member.conditions or member.hp < member.max_hp):
+	if "antitoxin" in uses and ("Poisoned" in member.conditions or "Frightened" in member.conditions or member.hp < member.max_hp):
 		ops.append("antitoxin")
-	if not s.combat.is_empty() and SMOKE in member.inventory and ("Warded" not in member.conditions or "Disengaged" not in member.conditions):
+	if not s.combat.is_empty() and "smoke" in uses and ("Warded" not in member.conditions or "Disengaged" not in member.conditions):
 		ops.append("smoke")
-	if OIL in member.inventory and "Sharpened" not in member.conditions:
+	if "oil" in uses and "Sharpened" not in member.conditions:
 		ops.append("oil")
-	if not s.combat.is_empty() and PHIAL in member.inventory:
+	if not s.combat.is_empty() and "phial" in uses:
 		ops.append("phial")
 	return ops
 
 # The authority calls this on its uncommitted copy. Reject before consuming RNG.
-static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberGenerator, before_cleanup := Callable()) -> String:
+static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberGenerator, before_cleanup := Callable(), item_id := "") -> String:
 	if op not in actions(s, actor):
 		return ""
 	var member: Dictionary = s.party[actor]
+	var supply := {}
+	if op in ["potion","antitoxin","draught","oil","phial","smoke"]:
+		supply = _consume(s,actor,op,item_id)
+		if not supply:
+			return ""
+	if op == STATS[member.role].skill or op == "mark":
+		member.focus -= 1
+	if op in SPELLS and not Character.spend_slot(member,Spells.combat_tier(op)):
+		return ""
 	member.runup = 0
 	var log := PackedStringArray()
 	match op:
@@ -901,17 +1029,25 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			_advance(s,rng,log,before_cleanup)
 			return " ".join(log)
 		"rest":
+			var stores := _camp(s)
+			if not Combat.spend_supplies(stores,Combat.LONG_REST_COST):
+				return ""
+			s.camp_supplies = stores.camp_supplies
+			s.short_rests_today = 0
+			_rest_clock(s,480)
 			var resting := PackedStringArray()
 			for p in local(s).values():
 				Character.long_rest(p)
 				p.focus = p.max_focus
 				resting.append(p.name)
 			var camp := _camp_banter(s)
-			return (camp + " " if camp else "") + "After a long rest at %s, the following recover health, focus and spell slots: %s." % [
+			return (camp + " " if camp else "") + "After a long rest at %s, %s recover health, focus and spell slots. Eight hours pass and 40 camp supplies are spent." % [
 				s.scene.get("name","the current site"),", ".join(resting)]
 		"short_rest":
+			_rest_clock(s,60)
+			s.short_rests_today = s.get("short_rests_today",0) + 1
 			var gained := Character.short_rest(member, STATS[member.role].die, rng)
-			return "%s spends one Hit Die during a short rest and recovers %d HP." % [member.name, gained]
+			return "%s spends one Hit Die during a one-hour short rest and recovers %d HP." % [member.name, gained]
 		"equip":
 			member.inventory.erase(_charm(s))
 			member.equipment.append(_charm(s))
@@ -921,41 +1057,35 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			member.inventory.append(_charm(s))
 			return "%s puts the %s away." % [member.name,_charm(s).to_lower()]
 		"draught":
-			member.inventory.erase(DRAUGHT)
-			member.focus += 1
+			member.focus = mini(member.max_focus,member.focus + supply.effect.focus)
 			log.append("%s drinks a draught and restores 1 focus." % member.name)
-		"potion":
-			member.inventory.erase(TONIC)
-			var recovered := _heal(member, Rules.roll(rng, 2, 4) + 2)
-			log.append("%s drinks a tonic and recovers %d HP." % [member.name, recovered])
-		"antitoxin":
-			member.inventory.erase(ANTITOXIN)
+		"potion", "antitoxin":
 			var cleared := []
-			for bad in ["Poisoned", "Frightened"]:
+			for bad in supply.effect.get("clear_conditions",[]):
 				if bad in member.conditions:
 					member.conditions.erase(bad)
 					cleared.append(bad.to_lower())
-			var recovered := _heal(member, Rules.roll(rng, 1, 4))
+			var dice: Array = supply.effect.heal_dice
+			var recovered := _heal(member,Rules.roll(rng,dice[0],dice[1]) + int(supply.effect.get("heal_flat",0)))
 			var cured_note := " clearing " + " and ".join(cleared) if cleared else ""
-			log.append("%s takes an antitoxin%s and recovers %d HP." % [member.name, cured_note, recovered])
+			log.append("%s uses %s%s and recovers %d HP." % [member.name,supply.name.to_lower(),cured_note,recovered])
 		"smoke":
-			member.inventory.erase(SMOKE)
-			for buff in ["Warded", "Disengaged"]:
+			for buff in supply.effect.conditions:
 				if buff not in member.conditions:
 					member.conditions.append(buff)
 			log.append("%s shatters a smoke vial! Obscured (Warded & Disengaged)." % member.name)
 		"oil":
-			member.inventory.erase(OIL)
-			if "Sharpened" not in member.conditions:
-				member.conditions.append("Sharpened")
+			for buff in supply.effect.conditions:
+				if buff not in member.conditions:
+					member.conditions.append(buff)
 			log.append("%s coats their arms in whetstone oil (+2 damage on attacks until a long rest)." % member.name)
 		"phial":
-			member.inventory.erase(PHIAL)
-			var splash := Rules.roll(rng, 2, 4) + 2
+			var dice: Array = supply.effect.damage_dice
+			var splash := Rules.roll(rng,dice[0],dice[1]) + int(supply.effect.damage_flat)
 			s.combat.hp = maxi(0, int(s.combat.hp) - splash)
 			var msg := "%s hurls a starlight phial, searing %s for %d radiant damage" % [member.name, s.combat.name, splash]
 			for unit in _off_focus(s):
-				var splash2 := Rules.roll(rng, 2, 4) + 2
+				var splash2 := Rules.roll(rng,dice[0],dice[1]) + int(supply.effect.damage_flat)
 				unit.hp = maxi(0, int(unit.hp) - splash2)
 				msg += " and %s for %d damage" % [unit.name, splash2]
 			log.append(msg + "!")
@@ -1025,23 +1155,20 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				else:
 					log.append("%s struggles to bind %s's wounds (%s)." % [member.name, patient.name, med.report])
 		"mark":
-			member.focus -= 1
 			_add_foe_effect(s, focus(s), "Marked")
 			log.append("%s marks %s as prey (+1d6 damage on weapon hits)." % [member.name, s.combat.name])
 		"attack":
-			var mod := Character.modifier(member.abilities, STATS[member.role].primary)
+			var profile := current_weapon(s,actor)
 			var gap := _attack_gap(s, actor)
 			var effects := foe_effects(s)
 			var flank := flanking(s, actor)
 			var adv: bool = flank or (gap == 1 and "Prone" in effects) or "Restrained" in effects
 			var dis: bool = "Poisoned" in member.conditions or "Frightened" in member.conditions or "Prone" in member.conditions or (gap > 1 and "Prone" in effects)
-			var bless := Rules.roll(rng, 1, 4) if "Blessed" in member.conditions else 0
 			var cover := Grid.cover(s.scene,member.at,s.combat.at) if gap > 1 else 0
 			var target_ac := _foe_ac(s) + cover
 			var mark_bonus := Rules.roll(rng, 1, 6) if "Marked" in effects else 0
-			var sharp_bonus := 2 if "Sharpened" in member.conditions else 0
-			var high := Grid.high_ground(s.scene,member.at,s.combat.at) if attack_range(s,actor) > 1 else 0
-			var hit := Rules.strike(rng, attack_bonus(member) + high, target_ac, STATS[member.role].weapon, mod, dis, adv, bless, mark_bonus + sharp_bonus)
+			var high := Grid.high_ground(s.scene,member.at,s.combat.at) if gap > 1 else 0
+			var hit := _weapon_strike(member,profile,rng,target_ac,dis,adv,high,mark_bonus)
 			var notes := PackedStringArray()
 			if high:
 				notes.append("High ground +%d" % high)
@@ -1051,38 +1178,31 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				notes.append("Prone target")
 			if cover:
 				notes.append("Cover +%d AC" % cover)
-			if bless:
-				notes.append("+%d Bless" % bless)
 			if hit.hit and mark_bonus:
 				notes.append("+%d Mark" % mark_bonus)
-			if hit.hit and sharp_bonus:
-				notes.append("+2 Sharpened")
 			if notes.size():
 				hit.report += " · " + ", ".join(notes)
 			_apply_hit(member, s.combat, hit, log)
 			if member.level >= 5 and member.role in ["Guardian","Paladin","Ranger"] and s.combat.hp > 0:
-				var followup := Rules.strike(rng,attack_bonus(member)+high,target_ac,STATS[member.role].weapon,mod,dis,adv,bless,mark_bonus+sharp_bonus)
+				mark_bonus = Rules.roll(rng,1,6) if "Marked" in effects else 0
+				var followup := _weapon_strike(member,profile,rng,target_ac,dis,adv,high,mark_bonus)
 				followup.report += " · Extra Attack"
 				_apply_hit(member,s.combat,followup,log)
 		"ice_lance", "chain_lightning", "gravity_well", "restoration", "mass_mend", "dawn_aegis", "oathshield":
 			_cast_higher(s,actor,op,rng,log)
 		"renew":
-			Character.spend_slot(member)
 			var patient_id := _weakest_id(local(s))
 			var patient: Dictionary = s.party[patient_id]
 			var recovered := _heal(patient, Rules.roll(rng,2,8)+2)
 			_clear_dying(s, patient_id)
 			log.append("%s renews %s for %d HP." % [member.name,patient.name,recovered])
 		"bless":
-			Character.spend_slot(member)
 			for ally in local(s).values():
 				if ally.hp > 0 and "Blessed" not in ally.conditions:
 					ally.conditions.append("Blessed")
 			log.append("%s invokes a blessing. Allies add 1d4 to attacks and saving throws." % member.name)
 		"frostbite":
-			Character.spend_slot(member)
-			var dc: int = 8 + Character.proficiency(member.level) + Character.modifier(member.abilities, STATS[member.role].primary)
-			var save := Rules.check(Rules.roll(rng, 1, 20), _foe(s).dex, dc)
+			var save := _spell_save(s,member,op,s.combat,rng)
 			var damage := Rules.roll(rng, 2, 6)
 			if save.success:
 				damage = floori(damage * 0.5)
@@ -1092,22 +1212,18 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				log.append("%s freezes %s with Frostbite for %d cold damage! Chilled (disadvantage on next attack · %s)." % [member.name, s.combat.name, damage, save.report])
 			s.combat.hp = maxi(0, s.combat.hp - damage)
 		"firebolt":
-			Character.spend_slot(member)
 			var damage := Rules.roll(rng, 2, 10)
 			s.combat.hp = maxi(0, s.combat.hp - damage)
 			_add_foe_effect(s, focus(s), "Burning")
 			log.append("%s hurls a Firebolt at %s for %d fire damage! Target is Burning (1d4/turn)." % [member.name, s.combat.name, damage])
 		"entangle":
-			Character.spend_slot(member)
-			var dc: int = 8 + Character.proficiency(member.level) + Character.modifier(member.abilities, STATS[member.role].primary)
-			var save := Rules.check(Rules.roll(rng, 1, 20), _foe(s).dex, dc)
+			var save := _spell_save(s,member,op,s.combat,rng)
 			if save.success:
 				log.append("%s conjures grasping roots, but %s breaks free (%s)." % [member.name, s.combat.name, save.report])
 			else:
 				_add_foe_effect(s, focus(s), "Restrained")
 				log.append("%s entangles %s in iron-briars! Restrained (speed 0, attacks gain advantage · %s)." % [member.name, s.combat.name, save.report])
 		"radiance":
-			Character.spend_slot(member)
 			var dmg := Rules.roll(rng, 2, 6)
 			s.combat.hp = maxi(0, s.combat.hp - dmg)
 			var patient_id := _weakest_id(local(s))
@@ -1116,18 +1232,16 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			_clear_dying(s, patient_id)
 			log.append("%s calls down Guiding Radiance on %s for %d radiant damage and mends %s for %d HP." % [member.name, s.combat.name, dmg, patient.name, healed])
 		"sneak":
-			member.focus -= 1
-			var mod := Character.modifier(member.abilities, "dex")
+			var profile := current_weapon(s,actor)
 			var effects := foe_effects(s)
 			var adv: bool = flanking(s, actor) or "Prone" in effects or "Restrained" in effects
-			var sharp := 2 if "Sharpened" in member.conditions else 0
 			var high := Grid.high_ground(s.scene,member.at,s.combat.at) if _attack_gap(s,actor) > 1 else 0
 			var sneak_dice := maxi(2,ceili(member.level / 2.0))
-			var hit := Rules.strike(rng, attack_bonus(member) + high, _foe_ac(s), 6, mod, "Poisoned" in member.conditions, adv, 0, Rules.roll(rng, sneak_dice, 6) + sharp)
+			var cover := Grid.cover(s.scene,member.at,s.combat.at) if _attack_gap(s,actor) > 1 else 0
+			var hit := _weapon_strike(member,profile,rng,_foe_ac(s)+cover,"Poisoned" in member.conditions,adv,high,Rules.roll(rng,sneak_dice,6))
 			hit.report += " · Sneak Attack (+%dd6)" % sneak_dice
 			_apply_hit(member, s.combat, hit, log)
 		"smite":
-			member.focus -= 1
 			var mod := Character.modifier(member.abilities, "str")
 			var sharp := 2 if "Sharpened" in member.conditions else 0
 			var dmg := maxi(1, Rules.roll(rng, 2, 8) + mod + sharp)
@@ -1137,20 +1251,17 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				member.conditions.append("Blessed")
 			log.append("%s strikes %s with Divine Smite for %d radiant damage and stands Blessed!" % [member.name, s.combat.name, dmg])
 		"volley":
-			member.focus -= 1
 			var mark_bonus := Rules.roll(rng, 1, 6) if "Marked" in foe_effects(s) else 0
 			var damage := maxi(1,Rules.roll(rng,2,6)+Character.modifier(member.abilities,"dex")+mark_bonus)
 			s.combat.hp = maxi(0,s.combat.hp-damage)
 			var note := " (+%d Mark)" % mark_bonus if mark_bonus else ""
 			log.append("%s strikes %s with a volley for %d damage%s." % [member.name,s.combat.name,damage,note])
 		"ward":
-			Character.spend_slot(member)
 			for ally in local(s).values():
 				if "Warded" not in ally.conditions:
 					ally.conditions.append("Warded")
 			log.append("%s weaves a ward. Each ally halves the next hit." % member.name)
 		"shimmer":
-			Character.spend_slot(member)
 			var damage := Rules.roll(rng, 3, 4) + 3
 			s.combat.hp = maxi(0, s.combat.hp - damage)
 			log.append("%s calls down starlight on %s for %d damage." % [member.name, s.combat.name, damage])
@@ -1160,8 +1271,7 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 		"pass":
 			log.append("%s passes without guarding." % member.name)
 		"burst":
-			member.focus -= 1
-			var save := Rules.check(Rules.roll(rng, 1, 20), int(_foe(s).dex)+Grid.cover(s.scene,member.at,s.combat.at), 13)
+			var save := _spell_save(s,member,op,s.combat,rng)
 			var damage := Rules.roll(rng, 3, 6)
 			if save.success:
 				damage = floori(damage * 0.5)
@@ -1169,9 +1279,9 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 			var burst_log := "%s casts Sunburst on %s for %d damage. Save %s." % [member.name, s.combat.name, damage, save.report]
 			for unit in _off_focus(s):
 				var gap := range_to(s.scene,member.at,unit.at)
-				if gap < 1 or gap > attack_range(s,actor):
+				if gap < 1 or gap > RANGE[s.party[actor].role]:
 					continue
-				var save2 := Rules.check(Rules.roll(rng, 1, 20), int(_foe(s,unit.id).dex)+Grid.cover(s.scene,member.at,unit.at), 13)
+				var save2 := _spell_save(s,member,op,unit,rng)
 				var dmg2 := Rules.roll(rng, 3, 6)
 				if save2.success:
 					dmg2 = floori(dmg2 * 0.5)
@@ -1179,14 +1289,12 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 				burst_log += " %s is caught in the glare for %d damage (%s)." % [unit.name, dmg2, save2.report]
 			log.append(burst_log)
 		"mend":
-			member.focus -= 1
 			var patient_id := _weakest_id(local(s))
 			var patient: Dictionary = s.party[patient_id]
 			var recovered := _heal(patient, Rules.roll(rng, 1, 8) + 3)
 			_clear_dying(s, patient_id)
 			log.append("%s restores %d HP to %s." % [member.name, recovered, patient.name])
 		"rally":
-			member.focus -= 1
 			# Initiative order stays stable when loading saves with sorted keys.
 			for id in s.combat.order:
 				if id in s.party:
@@ -1244,23 +1352,25 @@ static func _event(s: Dictionary, kind: String, actors: Array, subject: Dictiona
 	s.combat_facts.append({"kind":kind,"actors":actors,"foe":subject.get("id",""),"witnesses":witnesses,
 		"item":subject.name,"text":"%s %s at hex %d." % [subject.name,outcome,subject.at]})
 
+static func _spell_save(s: Dictionary, caster: Dictionary, spell: String, unit: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var ability: String = Spells.SAVES[spell]
+	var dc := 8 + Character.proficiency(caster.level) + Character.modifier(caster.abilities,STATS[caster.role].primary)
+	var cover := maxi(0,Grid.cover(s.scene,caster.at,unit.at)) if ability == "dex" else 0
+	var stats := _foe(s,unit.id)
+	return Rules.check(Rules.roll(rng,1,20),int(stats.get(ability,0))+cover,dc)
+
 static func _cast_higher(s: Dictionary, actor: String, spell: String, rng: RandomNumberGenerator, log: PackedStringArray):
 	var caster: Dictionary = s.party[actor]
 	var tier: int = SPELL_TIERS[spell]
-	Character.spend_slot(caster,tier)
 	log.append("%s casts %s (level %d)." % [caster.name,spell.capitalize(),tier])
 	if spell in OFFENSIVE_SPELLS:
-		var dc: int = 8 + Character.proficiency(caster.level) + Character.modifier(caster.abilities,STATS[caster.role].primary)
 		var targets := [s.combat] + _off_focus(s)
 		var affected := 0
 		for unit in targets:
 			var gap := range_to(s.scene,caster.at,unit.at)
-			if gap <= 0 or gap > attack_range(s,actor):
+			if gap <= 0 or gap > RANGE[s.party[actor].role]:
 				continue
-			var cover := maxi(0,Grid.cover(s.scene,caster.at,unit.at)) if spell == "chain_lightning" else 0
-			var ability := {"ice_lance":"con","gravity_well":"str"}.get(spell,"dex") as String
-			var stats := _foe(s,unit.id)
-			var save := Rules.check(Rules.roll(rng,1,20),int(stats.get(ability,stats.dex))+cover,dc)
+			var save := _spell_save(s,caster,spell,unit,rng)
 			var damage := Rules.roll(rng,tier+2,6)
 			if save.success:
 				damage /= 2
@@ -1306,8 +1416,11 @@ static func _push_tile(s: Dictionary, actor: String) -> int:
 
 static func _fall(unit: Dictionary, dice: int, rng: RandomNumberGenerator, log: PackedStringArray, minimum := 0):
 	var damage := Rules.roll(rng,dice,6)
+	var previous: int = unit.hp
 	unit.hp = maxi(minimum,int(unit.hp)-damage)
-	log.append("%s falls (%dd6, %d damage)." % [unit.name,dice,damage])
+	log.append("%s falls (%dd6, %d damage)." % [unit.name,dice,previous - unit.hp])
+	if loses_concentration(unit,previous - unit.hp,rng):
+		log.append("%s loses concentration." % unit.name)
 
 static func _retreat_tile(s: Dictionary, actor: String) -> int:
 	var threats := threatened_by(s, int(s.party[actor].at))
@@ -1653,7 +1766,7 @@ static func _wave(s: Dictionary, foe_id: String, rng: RandomNumberGenerator, log
 		hit.report += " · Bloodied +1 dmg"
 	if cover:
 		hit.report += " · Cover +%d AC" % cover
-	_hit_member(s,id,unit,hit,log)
+	_hit_member(s,id,unit,hit,log,rng)
 	if hit.damage > 0 and victim.hp > 0:
 		match foe_stats.get("effect", ""):
 			"poison":
@@ -1683,8 +1796,8 @@ static func _ally_opportunity(s: Dictionary, unit: Dictionary, tile: int, rng: R
 		if not Grid.melee_reach(s.scene,member.at,unit.at) or Grid.melee_reach(s.scene,member.at,tile):
 			continue
 		_spend_reaction(s,id)
-		var die: int = STATS[member.role].weapon if attack_range(s,id) == 1 else 4
-		var hit := Rules.strike(rng,attack_bonus(member),_foe_ac(s,unit.id),die,Character.modifier(member.abilities,STATS[member.role].primary),
+		var profile := weapon(s,id,true)
+		var hit := _weapon_strike(member,profile,rng,_foe_ac(s,unit.id),
 			"Poisoned" in member.conditions or "Frightened" in member.conditions)
 		log.append("Opportunity attack!")
 		_apply_hit(member,unit,hit,log)
@@ -1693,7 +1806,7 @@ static func _ally_opportunity(s: Dictionary, unit: Dictionary, tile: int, rng: R
 			return true
 	return false
 
-static func _hit_member(s: Dictionary, id: String, unit: Dictionary, hit: Dictionary, log: PackedStringArray):
+static func _hit_member(s: Dictionary, id: String, unit: Dictionary, hit: Dictionary, log: PackedStringArray, rng: RandomNumberGenerator):
 	var victim: Dictionary = s.party[id]
 	if hit.damage > 0 and victim.hp > 0:
 		for ally_id in s.combat.order:
@@ -1711,6 +1824,8 @@ static func _hit_member(s: Dictionary, id: String, unit: Dictionary, hit: Dictio
 		victim.conditions.erase("Warded")
 	var was_up: bool = victim.hp > 0
 	_apply_hit(unit,victim,hit,log)
+	if loses_concentration(victim,hit.damage,rng):
+		log.append("%s loses concentration." % victim.name)
 	if victim.hp == 0:
 		if was_up:
 			_event(s,"combat_down",[],victim,"was downed by %s" % unit.name)
@@ -1829,12 +1944,13 @@ static func follow(s: Dictionary, actor: String, path: Array = [], rng: RandomNu
 
 static func _award(s: Dictionary):
 	s.cleared = true
-	for p in local(s).values():
+	for id in local(s):
+		var p: Dictionary = s.party[id]
 		grant_xp(p,300)
 		Character.refill(p)
 		p.hp = p.max_hp
 		p.focus = p.max_focus
-		p.inventory.append(TONIC)
+		give_supply(s,id,TONIC)
 		p.inventory.append(_charm(s))
 	_end(s)
 

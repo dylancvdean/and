@@ -70,6 +70,11 @@ func run():
 	assert(accepted and Game.valid(accepted.state))
 	var actors: Dictionary = accepted.state.loadouts
 	assert(model.plan.item_id in actors.p2.inventory and model.plan.item_id not in actors.host.inventory)
+	accepted.state.party.host.hp -= 1
+	accepted.state.party.p2.hp -= 1
+	assert(not await game.turn(accepted.state,"host","/consume host_potion_of_healing","",-1))
+	var used := await game.turn(accepted.state,"p2","/consume host_potion_of_healing","",-1)
+	assert(used and Game.valid(used.state) and "host_potion_of_healing" not in used.state.items)
 	model.plan = {"op":"mark","label":"sun"}
 	var marked := await game.turn(s,"host","Juno, draw a sun.","",-1)
 	assert(marked and marked.actor == "p2" and marked.state.marks.court[0].label == "sun")

@@ -95,3 +95,9 @@ static func reveal_npc_secret(s: Dictionary, npc_id: String) -> String:
 		return ""
 	mem.secrets_revealed = true
 	return str(secret_rec.get("secret", ""))
+
+static func elapsed_minutes(s: Dictionary) -> int:
+	var turn := int(s.get("turn", 0))
+	if not s.has("clock_turn"):
+		return 480 + turn * 10
+	return int(s.clock_minutes) + maxi(0, turn - int(s.clock_turn)) * 10

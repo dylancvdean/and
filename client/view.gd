@@ -35,8 +35,8 @@ const HELP = {
 	"draught":"Consume a draught to recover one focus.",
 	"challenge":"Start a turn-based encounter.",
 	"explore":"Look for a discovery in this location.",
-	"rest":"Recover health and focus.",
-	"short_rest":"Spend a hit die to recover health.",
+	"rest":"Rest here for 8 hours. Costs 40 camp supplies.",
+	"short_rest":"Rest for 1 hour and spend a hit die to recover health.",
 	"ward":"Spend a spell slot to protect your party.",
 	"shimmer":"Spend a spell slot to deal guaranteed magic damage.",
 	"inspect":"Examine the object at your feet.",
@@ -44,7 +44,7 @@ const HELP = {
 	"dim":"Dim this light.",
 	"equip":"Wear the charm from your pack.",
 	"unequip":"Return your charm to your pack.",
-	"potion":"Consume a tonic to restore health.",
+	"potion":"Drink a healing item to restore health.",
 	"attack":"Attempt to damage your foe.",
 	"advance":"Approach the foe automatically and end your turn.",
 	"jump":"Choose a landing hex. Amber requires Athletics; take two level steps first for a running jump.",
@@ -428,6 +428,8 @@ func _ready():
 	paper_doll.size = Vector2(560, 480)
 	paper_doll.z_index = 45
 	paper_doll.add_theme_stylebox_override("panel", Dashboard.style(INK, 12, GOLD))
+	paper_doll.consume_requested.connect(func(iid: String): send("/consume " + iid))
+	paper_doll.unequip_requested.connect(func(iid: String): send("/unequip " + iid))
 	paper_doll.equip_requested.connect(func(_aid: String, item_id: String, slot: String):
 		send("/equip %s%s" % [item_id, " " + slot if slot else ""]))
 	paper_doll.autopilot_toggled.connect(func(aid: String, on: bool):
@@ -732,7 +734,7 @@ func refresh_actions():
 	for op in actions:
 		var index := ops.get_child_count()
 		var key := str((index+1)%10) if index < 10 else ""
-		var caption: String = {"short_rest":"Short rest","potion":"Tonic","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
+		var caption: String = {"short_rest":"Short rest","potion":"Heal","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
 		var callback := select_traversal.bind(op) if op in ["jump","climb"] else send.bind("/ai" if op == "ai" else "/op "+op)
 		var tile = glyph_button(ops,op,caption,key,HELP.get(op,PartyRules.SPELLS.get(op,"Ask a companion to act." if op == "ai" else caption)),callback)
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)

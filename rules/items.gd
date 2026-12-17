@@ -223,13 +223,39 @@ const CATALOG = {
 		"bonuses": {"ac": 1, "saves": 1}, "weight": 0.1, "value_gp": 500
 	},
 	# --- Consumables, Tools, Supplies & Keys ---
+	"tonic": {
+		"name":"Tonic", "category":"consumable", "slot":"", "use":"potion",
+		"effect":{"heal_dice":[2,4],"heal_flat":2}, "weight":0.5, "value_gp":8
+	},
+	"healing_draught": {
+		"name":"Healing draught", "category":"consumable", "slot":"", "use":"potion",
+		"effect":{"heal_dice":[2,4],"heal_flat":2}, "weight":0.5, "value_gp":8
+	},
+	"focus_draught": {
+		"name":"Focus draught", "category":"consumable", "slot":"", "use":"draught",
+		"effect":{"focus":1}, "weight":0.5, "value_gp":8
+	},
+	"smoke_vial": {
+		"name":"Smoke vial", "category":"consumable", "slot":"", "use":"smoke",
+		"effect":{"conditions":["Warded","Disengaged"]}, "weight":0.5, "value_gp":5
+	},
+	"whetstone_oil": {
+		"name":"Whetstone oil", "category":"consumable", "slot":"", "use":"oil",
+		"effect":{"conditions":["Sharpened"]}, "weight":0.5, "value_gp":6
+	},
+	"starlight_phial": {
+		"name":"Starlight phial", "category":"consumable", "slot":"", "use":"phial",
+		"effect":{"damage_dice":[2,4],"damage_flat":2}, "weight":0.5, "value_gp":12
+	},
 	"potion_of_healing": {
+		"use":"potion",
 		"name": "Potion of Healing", "category": "consumable", "slot": "",
 		"effect": {"heal_dice": [2, 4], "heal_flat": 2}, "stackable": true, "weight": 0.5, "value_gp": 50
 	},
 	"antitoxin": {
+		"use":"antitoxin",
 		"name": "Antitoxin", "category": "consumable", "slot": "",
-		"effect": {"clear_conditions": ["Poisoned"]}, "stackable": true, "weight": 0.5, "value_gp": 50
+		"effect": {"clear_conditions":["Poisoned","Frightened"],"heal_dice":[1,4]}, "stackable": true, "weight": 0.5, "value_gp": 5
 	},
 	"oil_flask": {
 		"name": "Flask of Oil", "category": "consumable", "slot": "",

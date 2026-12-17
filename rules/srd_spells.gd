@@ -4,6 +4,36 @@ extends RefCounted
 # Covers tactical combat spells, AoE templates, Concentration, Reactions,
 # surfaces, and out-of-combat utility/social spells.
 
+# Prepared tactical techniques retain their save IDs and distinct combat effects.
+# Exploration uses the SRD spell records below. Both charge the same character slots.
+const COMBAT_DESCRIPTIONS = {
+	"shimmer":"3d4 + 3 guaranteed magic damage in range",
+	"ward":"Halve each ally’s next hit",
+	"renew":"Heal weakest ally 2d8 + 2",
+	"bless":"Grant allies +1d4 to attacks and saves",
+	"frostbite":"CON save: 2d6 cold damage and chill foe",
+	"firebolt":"2d10 fire damage and ignite foe (1d4/turn)",
+	"entangle":"STR save: restrain foe (speed 0, advantage to hit)",
+	"radiance":"2d6 radiant damage and heal weakest ally 1d6",
+	"ice_lance":"Level 2 · 4d6 cold damage and Chill; CON save halves the damage and prevents Chill.",
+	"restoration":"Level 2 · Heal the weakest ally 3d8 + 4 and clear poison and fear.",
+	"oathshield":"Level 2 · Ward and Bless every conscious ally.",
+	"chain_lightning":"Level 3 · 5d6 lightning damage to up to three visible foes; DEX save halves.",
+	"mass_mend":"Level 3 · Restore 2d8 + 4 HP to each ally who has not fallen.",
+	"gravity_well":"Level 4 · 6d6 damage and knock visible foes prone; STR save halves and prevents Prone.",
+	"dawn_aegis":"Level 4 · Heal each ally who has not fallen for 3d8 + 4 and Ward them."
+}
+const SPELL_TIERS = {"ice_lance":2,"restoration":2,"oathshield":2,"chain_lightning":3,"mass_mend":3,"gravity_well":4,"dawn_aegis":4}
+const OFFENSIVE_SPELLS = ["shimmer","frostbite","firebolt","entangle","radiance","ice_lance","chain_lightning","gravity_well"]
+const SPELLBOOK = {
+	"Mage":["shimmer","ward","frostbite","firebolt","ice_lance","chain_lightning","gravity_well"],
+	"Healer":["ward","renew","bless","entangle","radiance","restoration","mass_mend","dawn_aegis"],
+	"Paladin":["ward","bless","radiance","oathshield"]
+}
+
+const SAVES = {"frostbite":"con","entangle":"str","ice_lance":"con","gravity_well":"str","chain_lightning":"dex","burst":"dex"}
+const COMBAT_ALIASES = {"fire_bolt":"firebolt"}
+
 const SPELLS = {
 	# --- Cantrips (Tier 0) ---
 	"fire_bolt": {
@@ -194,3 +224,12 @@ const SPELLS = {
 
 static func get_spell(spell_id: String) -> Dictionary:
 	return SPELLS.get(spell_id, {})
+
+static func combat_action(id: String) -> String:
+	return COMBAT_ALIASES.get(id,id)
+
+static func combat_tier(id: String) -> int:
+	var op := combat_action(id)
+	if op not in COMBAT_DESCRIPTIONS:
+		return 0
+	return SPELL_TIERS.get(op,SPELLS.get(op,{}).get("tier",1))

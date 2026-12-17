@@ -347,16 +347,16 @@ static func actions(s:Dictionary) -> Array:
 			item.ops.push_front(KINDS[item.kind][1])
 	return items
 
-static func _give_supply(pc: Dictionary, tile: int, rare := false) -> String:
-	if not pc:
+static func _give_supply(s: Dictionary, actor: String, tile: int, rare := false) -> String:
+	if actor not in Party.local(s):
 		return ""
 	var loot: String
 	if rare:
 		loot = Party.OIL if int(tile) % 2 == 0 else Party.PHIAL
 	else:
 		loot = Party.ANTITOXIN if int(tile) % 2 == 0 else Party.SMOKE
-	if pc.inventory.count(loot) < 4:
-		pc.inventory.append(loot)
+	if Party.supply_count(s,actor,loot) < 4:
+		Party.give_supply(s,actor,loot)
 		return loot
 	return ""
 
@@ -379,7 +379,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "You pry free a crystal shard. A nearby offering altar might accept it."
 			"cache":
 				var extra := ""
-				var loot := _give_supply(pc, int(f.at))
+				var loot := _give_supply(s,actor, int(f.at))
 				if loot:
 					extra = " Beneath the waxed cloth, %s also tucks away a %s." % [pc.name, loot.to_lower()]
 				return "You recover a crystal shard. A nearby offering altar might accept it." + extra
@@ -403,7 +403,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "sleight of hand", "perception")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at) + 1)
+					var loot := _give_supply(s,actor, int(f.at) + 1)
 					var leveled := Party.grant_xp(pc, 25)
 					var note := " Salvaged a %s and gained 25 XP." % loot.to_lower() if loot else " Gained 25 XP."
 					if leveled:
@@ -421,7 +421,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "sleight of hand", "athletics")
 				var check := Character.check(pc, skill, 13, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at), true)
+					var loot := _give_supply(s,actor, int(f.at), true)
 					var leveled := Party.grant_xp(pc, 40)
 					var note := " Inside lies a %s (+40 XP)." % loot.to_lower() if loot else " (+40 XP)."
 					if leveled:
@@ -439,7 +439,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 					return "%s finds no clear lead (%s — Failure)." % [pc.name, check.report]
 				var secret := _reveal(s, f)
 				var qnote := Quests.on_site(s, f.kind, pc)
-				var loot := _give_supply(pc, int(f.at))
+				var loot := _give_supply(s,actor, int(f.at))
 				var extra := " %s recovers a %s (%s)." % [pc.name, loot.to_lower(), check.report] if loot else " (%s)" % check.report
 				return "%s %s%s" % [secret, extra, qnote]
 			"spring":
@@ -470,7 +470,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "perception", "investigation")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at) + 1, true)
+					var loot := _give_supply(s,actor, int(f.at) + 1, true)
 					var leveled := Party.grant_xp(pc, 50)
 					var reward := " Found a %s and gained 50 XP." % loot.to_lower() if loot else " Gained 50 XP."
 					if leveled:
@@ -541,7 +541,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				return "You shelter beneath the oilcloth out of the wind. " + effect + "HP." + die_note
 			"keg_rack","ore_cart","merchant_cart","hollow_stump","rowboat","mooring_post","weapon_rack","armor_stand","scroll_rack":
 				var extra := ""
-				var loot := _give_supply(pc, int(f.at), f.kind in ["weapon_rack","armor_stand","ore_cart"])
+				var loot := _give_supply(s,actor, int(f.at), f.kind in ["weapon_rack","armor_stand","ore_cart"])
 				if pc:
 					Party.grant_xp(pc, 20)
 				if loot:
@@ -598,7 +598,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "athletics", "sleight of hand")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at), true)
+					var loot := _give_supply(s,actor, int(f.at), true)
 					Party.grant_xp(pc, 35)
 					var reward := " Inside lies a %s (+35 XP)." % loot.to_lower() if loot else " (+35 XP)."
 					return "%s works the %s free (%s).%s%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward, Quests.on_site(s, f.kind, pc)]
@@ -610,7 +610,7 @@ static func resolve(s:Dictionary,item:Dictionary,op:String,actor := "",rng: Rand
 				var skill := _best_skill(pc, "medicine", "nature") if f.kind in ["alchemy_table","mushroom_ring"] else _best_skill(pc, "sleight of hand", "investigation")
 				var check := Character.check(pc, skill, 12, roll_rng)
 				if check.success:
-					var loot := _give_supply(pc, int(f.at) + 1, f.kind in ["alchemy_table","mushroom_ring","iron_maiden"])
+					var loot := _give_supply(s,actor, int(f.at) + 1, f.kind in ["alchemy_table","mushroom_ring","iron_maiden"])
 					Party.grant_xp(pc, 30)
 					var reward := " Recovered a %s (+30 XP)." % loot.to_lower() if loot else " (+30 XP)."
 					return "%s safely works the %s (%s).%s" % [pc.name, KINDS[f.kind][0].to_lower(), check.report, reward]

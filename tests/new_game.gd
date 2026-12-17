@@ -101,7 +101,7 @@ func run():
 	assert(C.valid(s) and s.story.premise == seed.premise)
 	assert(s.party.size()==4 and s.party.p2.ai and s.party.p2.name == "Aster" and s.party.p2.role == "Mage")
 	assert(s.party.p4.role == "Ranger" and s.party.p4.ai)
-	assert(s.party.p2.equipment == ["Heart pendant"] and s.party.p2.inventory == ["Focus draught","Focus draught"])
+	assert(s.party.p2.equipment == ["Heart pendant"] and s.party.p2.inventory.is_empty() and C.Party.supply_count(s,"p2","Focus draught") == 2 and C.Party.supply_count(s,"p2","Tonic") == 0)
 	assert(s.party.p2.build.spells == ["shimmer","renew"])
 	assert(s.party.host.background=="Scout" and "perception" in s.party.host.skills)
 	assert("songbook" in s.party.p2.bio and s.party.p2.voice=="profile2")

@@ -245,7 +245,14 @@ func party():
 			note(m.background,GOLD,14,card)
 		if m.get("bio",""):
 			note(m.bio,WHITE,15,card)
-		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus   •   Atk %+d (d%d)" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus,Party.attack_bonus(m),Party.STATS[m.role].weapon],WHITE,14,card)
+		var sim: Dictionary = snapshot.get("simulation",{})
+		var sheet: Dictionary = sim.get("actors",{}).get(id,{})
+		note("%s   •   Level %d   •   %d XP   •   %d/%d HP   •   %d/%d focus" % [m.role,m.level,m.xp,m.hp,m.max_hp,m.focus,m.max_focus],WHITE,14,card)
+		if sheet.has("weapon"):
+			var w: Dictionary = sheet.weapon
+			note("AC %d   •   %s   %+d to hit   •   %dd%d%+d damage" % [sheet.ac,w.name,w.attack_bonus,w.dice[0],w.dice[1],w.damage_bonus],WHITE,14,card)
+		if id == actor and sim.has("short_rests_left"):
+			note("Camp supplies here   %d   •   Short rests left   %d" % [sim.camp_supplies,sim.short_rests_left],GOLD,14,card)
 		if m.has("abilities"):
 			var scores := []
 			for key in ["str","dex","con","int","wis","cha"]:
@@ -256,8 +263,10 @@ func party():
 			note("Hit dice %d%s   •   %s" % [m.hit_dice,spells,condition],WHITE,14,card)
 			if m.has("skills"):
 				note("Trained   " + ", ".join(m.skills).capitalize(),WHITE,15,card)
+		if id == actor and sheet.get("sheet",{}).get("spells",[]):
+			note("Exploration   /cast " + ", ".join(sheet.sheet.spells),GOLD,14,card)
 		if Party.prepared(m):
-			note("Prepared   "+", ".join(Party.prepared(m)).capitalize(),GOLD,14,card)
+			note("Prepared for combat   "+", ".join(Party.prepared(m)).capitalize(),GOLD,14,card)
 			if id == actor and snapshot.combat.is_empty() and m.role in Party.SPELLBOOK:
 				var spell_row := HFlowContainer.new()
 				card.add_child(spell_row)
@@ -268,8 +277,12 @@ func party():
 					if sp in active_spells:
 						btn.disabled = true
 						btn.add_theme_color_override("font_disabled_color",GOLD)
-		var pack := ", ".join(m.inventory) if m.inventory else "Empty"
-		var worn := ", ".join(m.equipment) if m.equipment else "None"
+		var pack := ", ".join(sheet.get("pack",m.inventory))
+		if not pack:
+			pack = "Empty"
+		var worn := ", ".join(sheet.get("worn",m.equipment))
+		if not worn:
+			worn = "None"
 		note("Pack   %s\nEquipped   %s" % [pack,worn],SEA,14,card)
 		var approval: Dictionary = snapshot.get("companions",{}).get(id,{})
 		if approval:
@@ -284,7 +297,7 @@ func party():
 			card.add_child(controls)
 			for op in ["equip","unequip","potion","draught","antitoxin","smoke","oil","phial","rest","short_rest"]:
 				if op in snapshot.actions:
-					var caption: String = {"potion":"Drink tonic","antitoxin":"Take antitoxin","smoke":"Smoke vial","oil":"Whetstone oil","phial":"Starlight phial"}.get(op,op.capitalize())
+					var caption: String = {"rest":"Long rest (40 supplies)","potion":"Drink healing item","antitoxin":"Take antitoxin","smoke":"Smoke vial","oil":"Whetstone oil","phial":"Starlight phial"}.get(op,op.capitalize())
 					action(controls,caption,submit.bind("/op "+op))
 
 func region():

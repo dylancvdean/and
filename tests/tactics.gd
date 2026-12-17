@@ -30,6 +30,7 @@ func _state(roles := ["Guardian", "Mage", "Healer", "Ranger"]) -> Dictionary:
 	}
 
 func _initialize():
+	assert(_equipped_attack())
 	assert(_advantage_and_death_saves())
 	assert(_flanking_cover_and_oa())
 	assert(_path_opportunity_preview())
@@ -646,6 +647,7 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert("whetstone oil" in oil_log and "Sharpened" in pair.party.p1.conditions)
 	var rest_check := _state(["Guardian", "Mage"])
 	rest_check.party.p1.hp = 5
+	rest_check.camp_supplies = 40
 	var rest_log := Party.resolve(rest_check, "p1", "rest", rng)
 	assert("Hero1" in rest_log and "Hero2" in rest_log and "After a long rest" in rest_log)
 	assert(Party.resolve(pair, "p1", "challenge", rng))
@@ -833,4 +835,31 @@ func _intents_consumables_ai_and_landmarks() -> bool:
 	assert(Residents.public_view(shop_s, "host")[0].name == "Ysolde")
 	var shop_buy := await exp_eng.turn(shop_s, "host", "/barter antitoxin", "", -1)
 	assert(shop_buy and Expedition.valid(shop_buy.state))
+	return true
+
+func _equipped_attack() -> bool:
+	var s := _state(["Guardian","Mage"])
+	s.loadouts = {}
+	s.items = {}
+	Expedition.Simulation.prepare(s)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	assert(Party.resolve(s,"p1","challenge",rng))
+	s.combat.initiative = {"p1":20,"p2":19,"@foe":2}
+	s.combat.order = ["p1","p2","@foe"]
+	s.combat.index = 0
+	s.party.p1.at = 56
+	s.party.p2.at = 63
+	s.combat.at = 57
+	s.items.blade = Party.Items.create_instance("blade","greatsword",{"bonuses":{"attack":20}})
+	s.loadouts.p1.inventory.append("blade")
+	s.loadouts.p1.equipment.erase("off_hand")
+	s.loadouts.p1.equipment.main_hand = "blade"
+	var w := Party.current_weapon(s,"p1")
+	assert(w.dice == [2,6])
+	rng.seed = 123
+	var expected := Rules.strike(rng,w.attack_bonus,Party._foe_ac(s),6,w.damage_bonus,false,false,0,0,2)
+	rng.seed = 123
+	var result := Party.resolve(s,"p1","attack",rng)
+	assert(w.name in result and expected.hit and ("for %d damage" % expected.damage) in result,result)
 	return true

@@ -77,6 +77,10 @@ func run():
 	fight.party.host = Party.create("High archer","Ranger",false)
 	fight.party.host.at = 58
 	fight.combat.at = 60
+	assert("attack" not in Party.actions(fight,"host"))
+	fight.items.bow = Campaign.Simulation.Items.create_instance("bow","longbow")
+	fight.loadouts.host.inventory.append("bow")
+	fight.loadouts.host.equipment.ranged = "bow"
 	assert("High ground +2" in Party.resolve(fight,"host","attack",game.rng))
 
 	var xml := FileAccess.get_file_as_string("res://content/harbor.xml")

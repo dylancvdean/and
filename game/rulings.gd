@@ -206,8 +206,8 @@ static func apply(s, actor, op, proposal) -> String:
 	# Bounded composable world effects on freeform attempts:
 	if proposal.has("supply") and proposal.supply in [Party.TONIC, Party.ANTITOXIN, Party.SMOKE, Party.OIL]:
 		var pc: Dictionary = s.party[actor]
-		if pc.inventory.count(proposal.supply) < 4:
-			pc.inventory.append(proposal.supply)
+		if Party.supply_count(s,actor,proposal.supply) < 4:
+			Party.give_supply(s,actor,proposal.supply)
 			return "%s recovers %s." % [pc.name, proposal.supply]
 		return ""
 	if proposal.has("condition") and proposal.condition in ["Blessed", "Poisoned", "Frightened", "Prone"]:

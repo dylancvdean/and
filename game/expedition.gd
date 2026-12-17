@@ -64,8 +64,15 @@ static func form_party(s:Dictionary,group) -> bool:
 		var id := "host" if i == 0 else "p" + str(i+1)
 		if not add_member(s,id,m.name,m.role,i>0) or not Party.customize(s.party[id],m.background,m.bio,m.appearance,m.voice):
 			return false
-		if m.has("build") and not Party.outfit(s.party[id],m.build):
-			return false
+		if m.has("build"):
+			if not Party.outfit(s.party[id],m.build):
+				return false
+			# The chosen kit replaces the default tonic granted during creation.
+			var starter := id + "_supply_tonic"
+			if starter in s.loadouts[id].inventory:
+				s.loadouts[id].inventory.erase(starter)
+				s.items.erase(starter)
+			Party.import_supplies(s,id)
 		s.customized.append(id)
 	if s.has("story") and s.turn == 0 and not s.journal.is_empty():
 		var opening := Stories.tavern_opening(s.story, s.party)
@@ -136,15 +143,24 @@ static func upgrade(s: Dictionary) -> bool:
 			s.party[id].following = "host" if id != "host" and s.party[id].ai and s.get("linked",true) else ""
 		s.erase("linked")
 		s.version = 4
+	var history = s.get("loom_history",{})
+	if not history is Dictionary or not history.get("nodes",{}) is Dictionary:
+		return false
 	if s.version < 5:
 		if not Simulation.migrate(s):
 			return false
-		var history = s.get("loom_history",{})
-		if not history is Dictionary or not history.get("nodes",{}) is Dictionary:
+	else:
+		Simulation.normalize_equipment(s)
+	for node in history.get("nodes",{}).values():
+		if not node is Dictionary or not node.get("state") is Dictionary or node.state.has("loom_history"):
 			return false
-		for node in history.get("nodes",{}).values():
-			if not node is Dictionary or not node.get("state") is Dictionary or node.state.has("loom_history") or not upgrade(node.state):
+		if node.state.get("version") == 5:
+			Simulation.normalize_equipment(node.state)
+			if not valid(node.state):
 				return false
+			Simulation.prepare(node.state)
+		elif not upgrade(node.state):
+			return false
 	var court = s.scene if s.world.id == "court" else s.world.places.court.away.scene
 	if s.has("pack"):
 		if not Content.valid(s.pack):
@@ -337,6 +353,7 @@ static func snapshot(s, actor: String) -> Dictionary:
 				data.props.append({"id":id,"at":entity.at,"label":id.capitalize(),
 					"asset":s.pack.assets.get(entity.asset,""),"lit":entity.properties.get("lit") == "yes"})
 	data.simulation = Simulation.project_snapshot(s, actor)
+	data.simulation.actions = data.actions.duplicate()
 	return data
 
 static func companion(s, excluded := []) -> String:
@@ -359,6 +376,8 @@ static func add_member(s, key, name, role, ai) -> bool:
 	member.site = s.party[key].get("site",s.world.id) if key in s.party else s.world.id
 	member.following = s.party[key].get("following","") if key in s.party else ("host" if ai else "")
 	var previous_role: String = s.party.get(key,{}).get("role","")
+	if key in s.loadouts:
+		member.inventory.clear()
 	s.party[key] = member
 	Simulation.change_starter(s,key,previous_role)
 	return true
@@ -580,7 +599,7 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			return "%s the %s joins the expedition." % [s.party[key].name,parts[1]]
 		"/prepare":
 			if parts.size() == 2 and not s.combat and actor in s.party:
-				return Party.prepare_spell(s.party[actor], parts[1].to_lower())
+				return Party.prepare_spell(s.party[actor], Party.Spells.combat_action(parts[1].to_lower()))
 		"/barter":
 			if parts.size() == 2 and not s.combat and s.has("story"):
 				var arch: String = str(World.public_view(s).get("blueprint", {}).get("archetype", ""))
@@ -610,8 +629,16 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2 and parts[1] in ["balanced","stream_async","stream_fast","strict"]:
 				s.grounding_mode = parts[1]
 				return "Grounding mode set to %s." % parts[1]
+		"/consume":
+			if parts.size() == 2 and parts[1] in s.loadouts[actor].inventory:
+				var op: String = Party.usable_items(s,actor).get(parts[1],"")
+				if op:
+					return Party.resolve(s,actor,op,rng,Callable(),parts[1])
+		"/unequip":
+			if parts.size() == 2 and not s.combat:
+				return Simulation.unequip_item(s,actor,parts[1])
 		"/equip":
-			if parts.size() >= 2:
+			if parts.size() in [2,3] and not s.combat:
 				return Simulation.equip_item(s, actor, parts[1], parts[2] if parts.size() >= 3 else "")
 		"/trade":
 			if parts.size() == 2 and Simulation.can_interact(s,actor,parts[1]):
@@ -639,12 +666,17 @@ func command(s: Dictionary, actor: String, action: String) -> String:
 			if parts.size() == 2:
 				return Simulation.set_srd_class(s, actor, parts[1])
 		"/cast":
-			if parts.size() >= 2:
-				var th := int(parts[2]) if parts.size() >= 3 and parts[2].is_valid_int() else -1
+			if s.combat and parts.size() == 2:
+				var spell := Party.Spells.combat_action(parts[1].to_lower())
+				if spell in Party.SPELLS:
+					return Party.resolve(s,actor,spell,rng)
+				return ""
+			if parts.size() == 2 or (parts.size() == 3 and parts[2].is_valid_int() and int(parts[2]) >= 0):
+				var th := int(parts[2]) if parts.size() == 3 else -1
 				return Simulation.cast_spell(s, actor, parts[1], th, rng)
 		"/rest":
 			if parts.size() == 2 and parts[1] in ["short","long"]:
-				return Simulation.rest(s, actor, parts[1], rng)
+				return Party.resolve(s,actor,"short_rest" if parts[1] == "short" else "rest",rng)
 		"/hide":
 			return Simulation.hide_actor(s, actor, rng)
 		"/crime":

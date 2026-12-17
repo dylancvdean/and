@@ -173,7 +173,7 @@ static func on_talk(s: Dictionary, site_id: String, pc: Dictionary, action := ""
 
 static func barter(s: Dictionary, actor: String, item_id: String, discount := 0) -> String:
 	var q := ensure(s)
-	if q.is_empty() or item_id not in SHOP_ITEMS:
+	if q.is_empty() or item_id not in SHOP_ITEMS or actor not in s.party:
 		return ""
 	if item_id == "rumor" and not q.key_item:
 		return "Nobody offers a lead. No gold spent."
@@ -182,7 +182,6 @@ static func barter(s: Dictionary, actor: String, item_id: String, discount := 0)
 	if int(q.gold) < cost:
 		return "Not enough gold crowns (%d/%d gold)." % [int(q.gold), cost]
 	q.gold = int(q.gold) - cost
-	var pc: Dictionary = s.party[actor] if actor in s.party else {}
 	match item_id:
 		"ale":
 			for member in Party.local(s).values():
@@ -190,18 +189,10 @@ static func barter(s: Dictionary, actor: String, item_id: String, discount := 0)
 				if "Poisoned" in member.conditions:
 					member.conditions.erase("Poisoned")
 			return "You buy hot stew and dark ale for %d gold crowns (%d gold left). The company recovers up to 4 HP." % [cost, int(q.gold)]
-		"draught":
-			if pc:
-				pc.inventory.append("Healing draught")
-			return "You buy a Healing draught for %d gold crowns (%d gold left)." % [cost, int(q.gold)]
-		"oil":
-			if pc:
-				pc.inventory.append(Party.OIL)
-			return "You buy Whetstone oil for %d gold crowns (%d gold left)." % [cost, int(q.gold)]
-		"antitoxin":
-			if pc:
-				pc.inventory.append(Party.ANTITOXIN)
-			return "You buy Antitoxin for %d gold crowns (%d gold left)." % [cost, int(q.gold)]
+		"draught", "oil", "antitoxin":
+			var label: String = {"draught":"Healing draught","oil":Party.OIL,"antitoxin":Party.ANTITOXIN}[item_id]
+			Party.give_supply(s,actor,label)
+			return "You buy %s for %d gold crowns (%d gold left)." % [label,cost,int(q.gold)]
 		"rumor":
 			if q.key_item not in q.keys:
 				q.keys.append(q.key_item)

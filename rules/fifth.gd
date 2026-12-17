@@ -40,13 +40,13 @@ static func d20(rng: RandomNumberGenerator, advantage := false, disadvantage := 
 		return {"die": maxi(a, b), "note": " (advantage)"}
 	return {"die": mini(a, b), "note": " (disadvantage)"}
 
-static func strike(rng: RandomNumberGenerator, bonus: int, ac: int, sides: int, modifier: int, disadvantage := false, advantage := false, extra_attack := 0, extra_damage := 0) -> Dictionary:
+static func strike(rng: RandomNumberGenerator, bonus: int, ac: int, sides: int, modifier: int, disadvantage := false, advantage := false, extra_attack := 0, extra_damage := 0, dice_count := 1) -> Dictionary:
 	var drawn := d20(rng, advantage, disadvantage)
 	var result := attack(drawn.die, bonus + extra_attack, ac)
 	result.report += drawn.note
 	result.damage = 0
 	if result.hit:
-		result.damage = maxi(0, roll(rng, 2 if result.critical else 1, sides) + modifier + extra_damage)
+		result.damage = maxi(0, roll(rng, dice_count * (2 if result.critical else 1), sides) + modifier + extra_damage)
 	return result
 
 static func death_save(rng: RandomNumberGenerator) -> Dictionary:

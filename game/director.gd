@@ -136,6 +136,7 @@ func interpret(s, action, target, choices := [], orders := {}, legal := [], clar
 	context.combat = s.get("combat",{})
 	context.party = party_locations(s)
 	context.company = company_facts(s)
+	context.camp = camp_facts(s)
 	context.scene_state = scene_facts(s)
 	context.party_orders = orders
 	context.terrain = terrain_facts(s)
@@ -409,12 +410,23 @@ static func scene_facts(s: Dictionary) -> Dictionary:
 	var site: Dictionary = s.world.places[s.world.id]
 	return {"people":present,"surfaces":site.get("surfaces",{}),"marks":s.get("marks",{}).get(s.world.id,[])}
 
+static func camp_facts(s: Dictionary) -> Dictionary:
+	return {"local_supplies":Party.supplies(s),"long_rest_cost":Party.Combat.LONG_REST_COST,
+		"short_rests_left":maxi(0, Party.Combat.MAX_SHORT_RESTS - s.get("short_rests_today",0)),
+		"elapsed_minutes":World.elapsed_minutes(s)}
+
 static func company_facts(s: Dictionary) -> Dictionary:
 	var company := {}
 	for id in s.party:
 		var member: Dictionary = s.party[id]
 		company[id] = {"name":member.name,"person_id":member.get("person_id",""),"site":member.get("site",s.world.id),"hex":member.at,"pack":Simulation.pack_view(s,id),"class":Simulation.class_view(s,id),
 			"hp":member.hp,"focus":member.focus,"conditions":member.conditions}
+		if id in s.get("loadouts",{}):
+			var w := Party.current_weapon(s,id)
+			company[id].merge({"ac":Party.defense(s,id),"weapon":w.name,"attack_bonus":w.attack_bonus,
+				"damage_dice":w.dice,"damage_bonus":w.damage_bonus,"hit_dice":member.hit_dice,
+				"slots":Party.slot_summary(member),"prepared_combat":Party.prepared(member),
+				"exploration_spells":Simulation.exploration_spells(member) if not s.combat and member.hp > 0 else []})
 	return company
 
 static func outcome_facts(s: Dictionary) -> Dictionary:
@@ -424,7 +436,7 @@ static func outcome_facts(s: Dictionary) -> Dictionary:
 	var resident_id := Residents.local_id(s)
 	var resident := Chronicle.resident_name(s,resident_id) if resident_id in Chronicle.present(s) else ""
 	return {"site":s.world.id,"map":s.scene.name,"exits":World.public_view(s).destinations,
-		"company":company_facts(s),"scene_state":scene_facts(s),"known_clues":Sites.discovered_lore(s),"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
+		"company":company_facts(s),"camp":camp_facts(s),"scene_state":scene_facts(s),"known_clues":Sites.discovered_lore(s),"site_inventory":s.inventory,"gate_open":s.open,"landmarks":gates,
 		"resident":resident,"resident_id":resident_id if resident else "","dead_residents":Chronicle.dead_names(s),
 		"combat":s.combat,"turn":s.turn,"time":World.phase(s).label,"quests":Quests.public_view(s),
 		"survey":Survey.public_view(s)}
@@ -463,12 +475,18 @@ func narrate(s, action, result, actor_name := "", actor_id := "host") -> String:
 			facts += "\nQuest & leads: " + qbrief
 	facts += "\nLocal people, surfaces and marks: " + JSON.stringify(scene_facts(s))
 	var roster := PackedStringArray()
+	if s.has("loadouts"):
+		facts += "\nCamp: " + JSON.stringify(camp_facts(s))
 	for id in s.get("party",{}):
 		var pc: Dictionary = s.party[id]
 		var pack := Simulation.pack_view(s,id)
 		var bg: String = " (%s)" % pc.get("background","") if pc.get("background","") else ""
 		var cond: String = " [%s]" % ", ".join(pc.conditions) if pc.get("conditions",[]) else ""
 		var hp_str := "%d/%d HP" % [int(pc.get("hp",1)), int(pc.get("max_hp",1))]
+		if id in s.get("loadouts",{}):
+			hp_str += ", AC %d, %s, %d hit dice" % [Party.defense(s,id), Party.current_weapon(s,id).name, pc.hit_dice]
+			if pc.max_slots:
+				hp_str += ", slots " + Party.slot_summary(pc)
 		var pack_str := ", pack: %s" % ", ".join(pack) if pack else ""
 		var bio: String = " — " + pc.get("bio","") if pc.get("bio","") else ""
 		roster.append("%s, %s%s (%s%s)%s%s" % [pc.name, Simulation.class_view(s,id), bg, hp_str, pack_str, cond, bio])

@@ -3,6 +3,8 @@ extends PanelContainer
 # BG3-Style Paper-Doll Character Sheet, Inventory & Action Economy Bar.
 # Consumes generic v5 snapshot actor & item records.
 
+signal consume_requested(item_id: String)
+signal unequip_requested(item_id: String)
 signal equip_requested(actor_id: String, item_id: String, slot: String)
 signal autopilot_toggled(actor_id: String, enabled: bool)
 
@@ -57,7 +59,7 @@ func render_actor(snap: Dictionary, actor_id: String, turn_state := {}) -> void:
 		float(actor.get("carry_weight", 0.0)), float(actor.get("carry_capacity", 150.0)), enc_tag
 	]
 	autopilot_chk.visible = str(actor.get("control", "")) == "companion"
-	autopilot_chk.button_pressed = bool(actor.get("autopilot", false))
+	autopilot_chk.set_pressed_no_signal(bool(actor.get("autopilot", false)))
 
 	if not turn_state.is_empty():
 		economy_label.text = "Action: %d · Bonus: %d · Reaction: %d · Move: %d ft" % [
@@ -81,5 +83,19 @@ func render_actor(snap: Dictionary, actor_id: String, turn_state := {}) -> void:
 			var inst: Dictionary = items[iid]
 			var btn := Button.new()
 			btn.text = "%s (x%d · %.1f lb)" % [str(inst.name), int(inst.qty), float(inst.weight)]
-			btn.pressed.connect(func(): equip_requested.emit(actor_id, iid, ""))
+			var use: String = actor.get("usable_items",{}).get(iid,"")
+			if use:
+				btn.text = "Use " + btn.text
+				btn.disabled = use not in snap.get("actions",[])
+				btn.pressed.connect(func(): consume_requested.emit(iid))
+			elif iid in equip.values():
+				btn.text = "Stow " + btn.text
+				btn.pressed.connect(func(): unequip_requested.emit(iid))
+			elif Items.valid_slot_for(inst,str(Items.template(inst).get("slot",""))):
+				btn.text = "Equip " + btn.text
+				btn.pressed.connect(func(): equip_requested.emit(actor_id, iid, ""))
+			else:
+				btn.disabled = true
+			if not use and snap.get("in_combat",false):
+				btn.disabled = true
 			pack_list.add_child(btn)

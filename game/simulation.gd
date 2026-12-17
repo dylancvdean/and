@@ -19,15 +19,6 @@ const World = preload("res://game/world.gd")
 const Residents = preload("res://game/residents.gd")
 const Grid = preload("res://game/board.gd")
 
-const ROLE_TO_SRD = {
-	"Guardian": "fighter",
-	"Mage": "wizard",
-	"Healer": "cleric",
-	"Ranger": "ranger",
-	"Paladin": "paladin",
-	"Rogue": "rogue"
-}
-
 const CLASS_STARTER_GEAR = {
 	"fighter": ["longsword", "chain_mail", "shield", "potion_of_healing"],
 	"wizard": ["quarterstaff", "dagger", "potion_of_healing"],
@@ -66,6 +57,24 @@ const DEFAULT_SPELLS = {
 	"warlock": ["eldritch_blast", "hex", "misty_step"]
 }
 
+const SURFACE_SPELLS = {
+	"fire_bolt":"fire", "burning_hands":"fire", "fireball":"fire", "produce_flame":"fire",
+	"grease":"oil", "web":"web", "entangle":"web", "ray_of_frost":"ice", "acid_splash":"acid"
+}
+
+static func exploration_spells(pc: Dictionary) -> Array:
+	var cls := _srd_class_for(pc.role)
+	var available := []
+	for sid in DEFAULT_SPELLS.get(cls,[]):
+		var spell := SRDSpells.get_spell(sid)
+		if cls not in spell.get("classes",[]) or spell.tier > 4:
+			continue
+		if spell.tier > 0 and Party.Character.slot_count(pc,spell.tier) <= 0:
+			continue
+		if sid in SURFACE_SPELLS or spell.get("utility") in ["invisibility","guidance","light"] or (spell.mode == "heal" and pc.hp < pc.max_hp):
+			available.append(sid)
+	return available
+
 static func _srd_bg(raw: String) -> String:
 	var low := raw.to_lower().replace(" ", "_")
 	return low if low in SRDClasses.BACKGROUNDS else "outlander"
@@ -74,7 +83,7 @@ static func _srd_class_for(role: String) -> String:
 	var low := role.to_lower()
 	if low in SRDClasses.CLASSES:
 		return low
-	return str(ROLE_TO_SRD.get(role, "fighter"))
+	return str(Party.ROLE_TO_SRD.get(role, "fighter"))
 
 
 const ROOT_DEFAULTS = {
@@ -121,7 +130,32 @@ static func migrate(s: Dictionary) -> bool:
 					s.world.places[id][key] = old.sites[id][key]
 	s.erase("v5")
 	s.version = 5
+	normalize_equipment(s)
 	return valid(s)
+
+# Older saves could equip one instance twice or hold a shield with a greatsword.
+# Keep the primary weapon and leave any conflicting gear in its owner's pack.
+static func normalize_equipment(s: Dictionary) -> void:
+	if not s.get("loadouts") is Dictionary or not s.get("items") is Dictionary:
+		return
+	for gear in s.loadouts.values():
+		if not gear is Dictionary or not gear.get("equipment") is Dictionary:
+			continue
+		var eq: Dictionary = gear.equipment
+		var main = s.items.get(eq.get("main_hand",""),{})
+		if not main is Dictionary:
+			continue
+		var seen := {}
+		for slot in Items.SLOTS:
+			if slot not in eq:
+				continue
+			var iid = eq[slot]
+			if not iid is String or not s.items.get(iid) is Dictionary:
+				continue
+			if iid in seen or (slot == "off_hand" and Items.is_two_handed(main)):
+				eq.erase(slot)
+			else:
+				seen[iid] = true
 
 static func valid(s: Dictionary) -> bool:
 	if s.has("v5") or not s.get("memory") is Dictionary or not s.memory.get("chronicle") is Dictionary:
@@ -151,10 +185,14 @@ static func valid(s: Dictionary) -> bool:
 			if not iid is String or iid in owned or not s.items.get(iid) is Dictionary:
 				return false
 			owned[iid] = id
+		var equipped := {}
 		for slot in gear.equipment:
 			var iid = gear.equipment[slot]
-			if not slot is String or iid not in gear.inventory or not Items.valid_slot_for(s.items[iid],slot):
+			if not slot is String or iid in equipped or iid not in gear.inventory or not Items.valid_slot_for(s.items[iid],slot):
 				return false
+			equipped[iid] = true
+		if gear.equipment.has("off_hand") and Items.is_two_handed(s.items.get(gear.equipment.get("main_hand",""),{})):
+			return false
 	return true
 
 static func prepare(s: Dictionary) -> void:
@@ -178,6 +216,8 @@ static func prepare(s: Dictionary) -> void:
 						actor.equipment[default_slot] = iid
 
 		s.loadouts[id] = actor
+	for id in s.party:
+		Party.import_supplies(s,id)
 
 static func change_starter(s: Dictionary, id: String, previous_role: String) -> void:
 	if s.turn == 0 and id in s.loadouts and previous_role != s.party[id].role:
@@ -222,7 +262,8 @@ static func rules_view(s: Dictionary) -> Dictionary:
 		var sheet := SRDClasses.create_sheet(cls, "human", _srd_bg(str(pc.get("background", "outlander"))), {}, lvl)
 		sheet.hp = int(pc.get("hp", sheet.max_hp))
 		sheet.max_hp = maxi(int(pc.get("max_hp", sheet.max_hp)), sheet.hp)
-		sheet.spells = DEFAULT_SPELLS.get(cls, []).duplicate()
+		sheet.spells = exploration_spells(pc) if not s.combat and pc.hp > 0 else []
+		sheet.spellcasting.prepared = Party.prepared(pc).duplicate()
 		var actor := {
 			"id": id,
 			"name": str(pc.get("name", "Adventurer")),
@@ -308,29 +349,6 @@ static func _commit_inventory(s: Dictionary, view: Dictionary) -> void:
 		else:
 			gear.gold_gp = a.gold_gp
 
-static func _commit_rest(s: Dictionary, view: Dictionary) -> void:
-	_commit_inventory(s,view)
-	s.camp_supplies = view.camp_supplies
-	s.short_rests_today = view.short_rests_today
-	var clock: Dictionary = view.clock
-	s.clock_minutes = (clock.day - 1) * 1440 + clock.hour * 60 + clock.minute
-	s.clock_turn = int(s.turn) + 1
-	for id in s.party:
-		var pc: Dictionary = s.party[id]
-		var sheet: Dictionary = view.actors[id].sheet
-		pc.hp = int(sheet.hp)
-		pc.conditions = sheet.conditions.duplicate()
-		pc.concentration = sheet.spellcasting.concentration
-		for die in sheet.hit_dice:
-			pc.hit_dice = int(sheet.hit_dice[die])
-		for tier in sheet.spellcasting.slots:
-			var cur := int(sheet.spellcasting.slots[tier].cur)
-			if int(tier) == 1:
-				pc.slots = cur
-			elif int(tier) in range(2,5):
-				pc.higher_slots[int(tier)-2] = cur
-
-
 static func equip_item(s: Dictionary, actor_id: String, item_id: String, slot := "") -> String:
 	var view := rules_view(s)
 	if actor_id not in view.actors or item_id not in view.items:
@@ -344,9 +362,24 @@ static func equip_item(s: Dictionary, actor_id: String, item_id: String, slot :=
 		target_slot = str(Items.template(inst).get("slot", ""))
 	if target_slot.is_empty() or not Items.valid_slot_for(inst, target_slot):
 		return ""
+	if target_slot == "off_hand" and Items.is_two_handed(s.items.get(actor.equipment.get("main_hand",""),{})):
+		return ""
+	var previous = actor.equipment.find_key(item_id)
+	if previous != null:
+		actor.equipment.erase(previous)
+	if target_slot == "main_hand" and Items.is_two_handed(inst):
+		actor.equipment.erase("off_hand")
 	actor.equipment[target_slot] = item_id
 	var ac := Party.defense(s,actor_id)
 	return "%s equips %s (%s, AC %d)." % [actor.name, str(inst.name), target_slot.replace("_", " "), ac]
+
+static func unequip_item(s: Dictionary, actor_id: String, item_id: String) -> String:
+	var equipment: Dictionary = s.loadouts[actor_id].equipment
+	var slot = equipment.find_key(item_id)
+	if slot == null:
+		return ""
+	equipment.erase(slot)
+	return "%s stows %s (AC %d)." % [s.party[actor_id].name,s.items[item_id].name,Party.defense(s,actor_id)]
 
 static func set_autopilot(s: Dictionary, actor_id: String, enabled: bool) -> String:
 	var view := rules_view(s)
@@ -366,7 +399,7 @@ static func class_view(s: Dictionary, id: String) -> String:
 
 static func set_srd_class(s: Dictionary, actor_id: String, class_id: String) -> String:
 	var cls := class_id.to_lower()
-	var role = ROLE_TO_SRD.find_key(cls)
+	var role = Party.ROLE_TO_SRD.find_key(cls)
 	if not role or actor_id not in s.party or s.combat:
 		return ""
 	# Rebuild the actual role only at creation, before XP, wounds or spent resources.
@@ -523,18 +556,7 @@ static func cast_spell(s: Dictionary, actor_id: String, spell_id: String, target
 		s.next_id = view.next_id
 		s.world.places[site_id].props = view.sites[site_id].props
 		return "%s casts %s." % [actor.name, spell.name]
-	var surface_kind := ""
-	match sid:
-		"fire_bolt", "burning_hands", "fireball", "produce_flame":
-			surface_kind = "fire"
-		"grease":
-			surface_kind = "oil"
-		"web", "entangle":
-			surface_kind = "web"
-		"ray_of_frost":
-			surface_kind = "ice"
-		"acid_splash":
-			surface_kind = "acid"
+	var surface_kind: String = SURFACE_SPELLS.get(sid,"")
 	var outcome := ""
 	if not surface_kind.is_empty():
 		var result := Combat.apply_surface(view, site_id, hex, surface_kind, 3, rng, false)
@@ -552,13 +574,8 @@ static func cast_spell(s: Dictionary, actor_id: String, spell_id: String, target
 				var loss := mini(result.damage,target.hp - 1)
 				target.hp -= loss
 				outcome += " %s loses %d HP." % [target.name,loss]
-				if loss > 0 and target.get("concentration",""):
-					var save := Party.Character.save(target,"con",maxi(10,loss / 2),rng)
-					if not save.success:
-						var effect := SRDSpells.get_spell(target.concentration)
-						target.conditions.erase(effect.get("condition",""))
-						target.concentration = ""
-						outcome += " %s loses concentration." % target.name
+				if Party.loses_concentration(target,loss,rng):
+					outcome += " %s loses concentration." % target.name
 	elif spell.mode == "heal" and hex == actor.at and pc.hp < pc.max_hp:
 		var bonus := Party.Character.modifier(pc.abilities, str(actor.sheet.spellcasting.ability))
 		var rolled := Party.Rules.roll(rng, spell.heal_dice[0], spell.heal_dice[1]) + bonus
@@ -572,32 +589,16 @@ static func cast_spell(s: Dictionary, actor_id: String, spell_id: String, target
 	prepare(s)
 	return outcome
 
-static func rest(s: Dictionary, actor_id: String, kind: String, rng: RandomNumberGenerator) -> String:
-	var view := rules_view(s)
-	if not s.combat.is_empty():
-		return ""
-	if kind == "short":
-		var res := Combat.short_rest(view, actor_id, rng)
-		if not res.ok:
-			return ""
-		_commit_rest(s,view)
-		return "%s rests for an hour and regains %d HP." % [s.party[actor_id].name, res.healed]
-	if kind == "long":
-		var res := Combat.long_rest(view, 40)
-		if not res.ok:
-			return "Not enough camp supplies for a long rest."
-		for id in s.party:
-			view.actors[id].conditions.clear()
-			s.party[id].focus = s.party[id].max_focus
-		_commit_rest(s,view)
-		return "The party rests for eight hours and recovers, spending 40 camp supplies."
-	return ""
-
 static func hide_actor(s: Dictionary, actor_id: String, rng: RandomNumberGenerator) -> String:
 	var view := rules_view(s)
+	if s.combat or "Hidden" in s.party[actor_id].conditions:
+		return ""
 	var res := Combat.attempt_hide(view, actor_id, rng)
 	if res.ok:
-		s.party[actor_id].conditions = view.actors[actor_id].sheet.conditions.duplicate()
+		var pc: Dictionary = s.party[actor_id]
+		pc.conditions = view.actors[actor_id].sheet.conditions.duplicate()
+		if pc.get("concentration") == "guidance" and "Guided" not in pc.conditions:
+			pc.erase("concentration")
 	if not res.ok:
 		return "Too brightly lit to hide." if res.error == "bright_light" else ""
 	return "%s attempts to hide (%s) — %s." % [s.party[actor_id].name, res.report, "Hidden!" if res.hidden else "Spotted."]
@@ -783,6 +784,7 @@ static func trade_view(s: Dictionary, actor_id: String, npc_id: String) -> Dicti
 static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 	# Stock generation may add entries. Leave the campaign and its history untouched.
 	var s := state.duplicate()
+	s.party = state.party.duplicate(true)
 	s.loadouts = state.loadouts.duplicate(true)
 	s.items = state.items.duplicate(true)
 	var view := rules_view(s)
@@ -791,6 +793,13 @@ static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 	for aid in view.actors:
 		var a: Dictionary = view.actors[aid].duplicate(true)
 		a.ac = Party.defense(s,aid) if aid in s.party else Items.armor_class(a, view.items)
+		if aid in s.party:
+			a.weapon = Party.current_weapon(s,aid)
+			a.pack = pack_view(s,aid)
+			a.usable_items = Party.usable_items(s,aid)
+			a.worn = s.party[aid].equipment.duplicate()
+			for iid in a.equipment.values():
+				a.worn.append(view.items[iid].name)
 		a.carry_weight = Items.carry_weight(a, view.items)
 		a.carry_capacity = Items.carry_capacity(a)
 		a.encumbered = Items.is_encumbered(a, view.items)
@@ -818,7 +827,9 @@ static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 		"actors": actors_out,
 		"items": view.items.duplicate(true),
 		"surfaces": local_site.get("surfaces", {}).duplicate(true),
-		"camp_supplies": Combat.supply_total(view),
+		"camp_supplies": Party.supplies(s),
+		"in_combat": not s.combat.is_empty(),
+		"short_rests_left": maxi(0, Combat.MAX_SHORT_RESTS - s.short_rests_today),
 		"bounty": int(view.get("bounties", {}).get(site_id, 0)),
 		"confrontation": view.get("active_confrontation", {}).duplicate(true),
 		"loom_tree": loom_tree_data,

@@ -73,6 +73,14 @@ func run():
 	assert(store.write(legacy))
 	var migrated: Dictionary = store.read()
 	assert(Campaign.upgrade(migrated) and migrated == legacy)
+	var old_branch: Dictionary = migrated.loom_history.nodes[stable].state
+	var gear: Dictionary = old_branch.loadouts.host
+	old_branch.items.axe = Campaign.Simulation.Items.create_instance("axe","greataxe")
+	gear.inventory.append("axe")
+	gear.equipment.main_hand = "axe"
+	assert(gear.equipment.has("off_hand") and not Campaign.valid(migrated))
+	assert(Campaign.upgrade(migrated) and not gear.equipment.has("off_hand"))
+	assert("host_shield" in gear.inventory and gear.equipment.main_hand == "axe")
 	var fresh := Campaign.new(null)
 	assert(not fresh.apply_loom(restored,offered.back().id))
 	var history := await fresh.weave_loom(restored,0)

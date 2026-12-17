@@ -48,7 +48,15 @@ static func check(member: Dictionary, skill: String, dc: int, rng: RandomNumberG
 		return {}
 	var dis: bool = disadvantage or "Poisoned" in member.conditions or "Frightened" in member.conditions
 	var expertise := proficiency(member.level) if member.role == "Rogue" and member.level >= 6 and skill in ["stealth","sleight of hand"] and skill in member.skills else 0
-	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, dis, advantage, expertise, house_crits)
+	var guidance := 0
+	if "Guided" in member.conditions:
+		guidance = Rules.roll(rng,1,4)
+		member.conditions.erase("Guided")
+		if member.get("concentration") == "guidance":
+			member.erase("concentration")
+	var result := _test(member, SKILLS[skill], skill in member.skills, dc, rng, dis, advantage, expertise + guidance, house_crits)
+	if guidance:
+		result.report += " (+%d Guidance)" % guidance
 	result.report = "%s · %s" % [skill.capitalize(), result.report]
 	return result
 
@@ -93,7 +101,7 @@ static func short_rest(member: Dictionary, hit_die: int, rng: RandomNumberGenera
 	if member.hit_dice <= 0 or member.hp == member.max_hp:
 		return 0
 	member.hit_dice -= 1
-	var points := maxi(0, Rules.roll(rng, 1, hit_die) + modifier(member.abilities, "con"))
+	var points := maxi(1, Rules.roll(rng, 1, hit_die) + modifier(member.abilities, "con"))
 	var gained := mini(member.max_hp - member.hp, points)
 	member.hp += gained
 	return gained
@@ -103,6 +111,7 @@ static func long_rest(member: Dictionary):
 	refill(member)
 	member.hit_dice = mini(member.level, member.hit_dice + maxi(1, floori(member.level / 2.0)))
 	member.conditions.clear()
+	member.erase("concentration")
 
 # Preserve each set of dice so the host can recompute all six totals after
 # assignment, including equal scores. An empty dice list uses the standard array.

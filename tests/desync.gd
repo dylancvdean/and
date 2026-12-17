@@ -162,6 +162,13 @@ func run():
 		member.hp -= 2
 	var rested := await game.turn(rest,"host","/op rest","",-1)
 	assert(rested and rested.state.party.host.hp == rest.party.host.max_hp and rested.state.party.p3.hp == rest.party.p3.hp)
+	var typed := await game.turn(rest,"host","/rest long","",-1)
+	assert(typed.state.party == rested.state.party and typed.state.camp_supplies == rest.camp_supplies - 40)
+	rest.camp_supplies = 30
+	rest.items.remote_food = Campaign.Simulation.Items.create_instance("remote_food","camp_supplies")
+	rest.loadouts.p3.inventory.append("remote_food")
+	assert(Campaign.snapshot(rest,"host").simulation.camp_supplies == 30)
+	assert(not await game.turn(rest,"host","/op rest","",-1))
 	var rest_outcome: String = rested.state.journal.back().split("After a long rest",false)[-1]
 	assert(rest.scene.name in rest_outcome and rest.party.host.name in rest_outcome and rest.party.p2.name in rest_outcome)
 	assert(not rest.party.p3.name in rest_outcome)

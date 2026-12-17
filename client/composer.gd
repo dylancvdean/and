@@ -1,5 +1,6 @@
 extends Control
 
+const Simulation = preload("res://game/simulation.gd")
 const Party = preload("res://game/party.gd")
 const Stories = preload("res://game/stories.gd")
 const Models = preload("res://inference/models.gd")
@@ -504,7 +505,10 @@ func update_roster():
 		var build := loadout(m)
 		var abilities := Character.assigned(m.base,m.dice,stats.boosts)
 		var hp := Party.health(role,1,abilities,build.gear)
-		var ac := Party.armor({"role":role,"equipment":[build.gear]})
+		var pc := {"role":role,"abilities":abilities,"level":1,"equipment":[build.gear]}
+		var preview := {"party":{"host":pc},"items":{},"loadouts":{}}
+		Simulation.prepare(preview)
+		var ac := Party.defense(preview,"host")
 		var joined: bool = m.active.button_pressed
 		count += int(joined)
 		var who := ("YOU" if not i else "AI") if joined else "OPEN"
@@ -520,8 +524,8 @@ func update_roster():
 		if i != selected:
 			continue
 		m.stats.text = "%d HP    ·    AC %d    ·    Initiative %+d" % [hp,ac,Character.modifier(abilities,"dex")]
-		var attack := Party.attack_bonus({"role":role,"abilities":abilities,"level":1,"equipment":[build.gear]})
-		m.description.text = "%s    ·    Range %d    ·    %s attack %+d    ·    Saves  %s" % [stats.skill.capitalize(),Party.RANGE[role],stats.primary.to_upper(),attack," / ".join(stats.saves).to_upper()]
+		var attack := Party.weapon(preview,"host")
+		m.description.text = "%s    ·    Range %d    ·    %s attack %+d    ·    Saves  %s" % [stats.skill.capitalize(),attack.range[0],attack.ability.to_upper(),attack.attack_bonus," / ".join(stats.saves).to_upper()]
 		m.training.text = "Trained   "+", ".join(stats.skills).capitalize()
 		m.source.text = "4D6   /   DROP LOWEST" if m.dice else "STANDARD ARRAY"
 		for n in 6:
