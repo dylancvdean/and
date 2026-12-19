@@ -736,6 +736,8 @@ func refresh_actions():
 		var key := str((index+1)%10) if index < 10 else ""
 		var caption: String = {"short_rest":"Short rest","potion":"Heal","ai":"AI turn","smoke":"Smoke vial","oil":"Weapon oil","phial":"Star phial"}.get(op,op.capitalize())
 		var callback := select_traversal.bind(op) if op in ["jump","climb"] else send.bind("/ai" if op == "ai" else "/op "+op)
+		if op in ["pay","surrender","fight","persuade"] and snapshot.get("simulation",{}).get("confrontation",{}):
+			callback = send.bind("/crime " + op)
 		var tile = glyph_button(ops,op,caption,key,HELP.get(op,PartyRules.SPELLS.get(op,"Ask a companion to act." if op == "ai" else caption)),callback)
 		tile.custom_minimum_size.x = clampf(floorf(480.0/actions.size())-2,58,66)
 	var multi_party := party.size() > 1 and combat.is_empty()

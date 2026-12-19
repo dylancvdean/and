@@ -248,7 +248,7 @@ static func _make_room(q: Dictionary) -> bool:
 		return true
 	for i in q.leads.size():
 		var old: Dictionary = q.leads[i]
-		if old.status == "done" and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_")):
+		if old.status in ["done","failed"] and (str(old.id).begins_with("blood_") or str(old.id).begins_with("threat_") or old.has("condition")):
 			q.leads.remove_at(i)
 			return true
 	return false
@@ -284,3 +284,21 @@ static func public_view(s: Dictionary) -> Dictionary:
 	if q.is_empty():
 		return {}
 	return q.duplicate(true)
+
+# A lead follows an actual unresolved condition. No scripted completion verb
+# or repeatable reward is needed. The same reducer handles offscreen changes.
+static func condition(s: Dictionary, key: String, title: String, note: String, active: bool, site: String, failed := false) -> String:
+	if not s.has("story"):
+		return ""
+	var q := ensure(s)
+	var lead := _lead(q,key)
+	var status := "failed" if failed else ("active" if active else "done")
+	if not lead:
+		if not active or not _make_room(q):
+			return ""
+		lead = {"id":key,"site":site,"condition":true,"trigger":"world","title":title,"note":note}
+		q.leads.append(lead)
+	if lead.get("status") == status:
+		return ""
+	lead.status = status
+	return {"failed":"Lead failed: ","active":"New lead: ","done":"Resolved: "}[status] + str(lead.title) + "."

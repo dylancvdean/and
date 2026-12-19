@@ -96,6 +96,8 @@ static func _foe(s: Dictionary, id := "") -> Dictionary:
 	if not world is Dictionary:
 		return ENCOUNTERS.court
 	id = id if id else focus(s)
+	if id == FOE and s.get("combat",{}).has("resident"):
+		return s.combat.profile
 	if id in REINFORCEMENTS:
 		return REINFORCEMENTS[id]
 	var echo := id == ECHO
@@ -114,6 +116,8 @@ static func _multiple(s: Dictionary) -> bool:
 	return s.get("world") is Dictionary and s.world.get("id") in ["archive", "fen"]
 
 static func _foe_hp(s: Dictionary, id: String) -> int:
+	if s.get("combat",{}).has("resident"):
+		return _foe(s,id).hp
 	return _foe(s,id).hp + (6 if id == FOE else 2) * (local(s).size() - 1) + 3 * (_tier(s) - 1)
 
 static func _tier(s: Dictionary) -> int:
@@ -1310,6 +1314,10 @@ static func resolve(s: Dictionary, actor: String, op: String, rng: RandomNumberG
 static func _remove_defeated(s: Dictionary, log: PackedStringArray, before_cleanup := Callable()) -> bool:
 	var fight: Dictionary = s.combat
 	var actor := current(s)
+	if fight.has("resident") and (fight.hp <= 0 or fight.get("fled",false)):
+		log.append("%s yields. The confrontation ends." % fight.name)
+		_end(s)
+		return true
 	for unit in _units(s):
 		if unit.hp > 0 and not unit.get("fled",false):
 			continue
@@ -1344,7 +1352,7 @@ static func _remove_defeated(s: Dictionary, log: PackedStringArray, before_clean
 	return false
 
 static func _event(s: Dictionary, kind: String, actors: Array, subject: Dictionary, outcome: String):
-	if not s.has("chronicle"):
+	if not s.has("chronicle") or s.combat.has("resident"):
 		return
 	if not s.has("combat_facts"):
 		s.combat_facts = []
@@ -1499,10 +1507,37 @@ static func _order(initiative: Dictionary) -> Array:
 		return a < b if initiative[a] == initiative[b] else initiative[a] > initiative[b])
 	return order
 
-static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray):
+static func resident_profile(s: Dictionary, id: String, who: String) -> Dictionary:
+	var body: Dictionary = s.bodies[id]
+	var stats: Dictionary = STATS[body.role]
+	var abilities := Character.scores(stats.array,stats.boosts)
+	return {"name":who,"hp":body.max_hp,"ac":stats.ac,"die":stats.weapon,
+		"dex":Character.modifier(abilities,"dex"),"str":Character.modifier(abilities,"str"),
+		"con":Character.modifier(abilities,"con"),"range":RANGE[body.role],
+		"speed":SPEED,"trait":body.role,"effect":""}
+
+static func confront(s: Dictionary, npc: Dictionary, rng: RandomNumberGenerator) -> String:
+	if s.combat or s.has("blocked_site") or npc.id not in s.bodies:
+		return ""
+	var tile: int = npc.at
+	if local(s).values().any(func(pc): return pc.at == tile):
+		tile = -1
+		for near in Grid.neighbors(s.scene,npc.at):
+			if Grid.occupiable(s.scene,near) and not local(s).values().any(func(pc): return pc.at == near):
+				tile = near
+				break
+	if tile < 0:
+		return ""
+	var log := PackedStringArray(["%s confronts the company." % npc.name])
+	s.combat = {"resident":npc.id,"profile":resident_profile(s,npc.id,npc.name)}
+	_begin(s,rng,log,npc.id,tile)
+	_advance(s,rng,log)
+	return " ".join(log)
+
+static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringArray, resident := "", tile_override := -1):
 	var ids: Array = local(s).keys()
 	ids.sort()
-	var foe := _foe(s)
+	var foe := _foe(s,FOE)
 	var initiative := {FOE: Rules.roll(rng, 1, 20) + foe.dex}
 	for id in ids:
 		var p: Dictionary = s.party[id]
@@ -1510,7 +1545,7 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 		if "Poisoned" in p.conditions:
 			die = mini(die, Rules.roll(rng, 1, 20))
 		initiative[id] = die + Character.modifier(p.abilities, "dex")
-	var spawn := _spawn(s)
+	var spawn := tile_override if resident else _spawn(s)
 	var roster := []
 	if _multiple(s):
 		roster.append(ECHO)
@@ -1525,8 +1560,12 @@ static func _begin(s: Dictionary, rng: RandomNumberGenerator, log: PackedStringA
 	s.combat = {"id":FOE, "name": foe.name, "other":{}, "reserves":[], "tier":tier,
 		"at": spawn, "round": 1, "index": -1, "guards": [], "remaining": SPEED,
 		"death_saves": {}, "foe_effects": {}, "reactions":[]}
+	if resident:
+		roster.clear()
+		s.combat.resident = resident
+		s.combat.profile = foe
 	s.combat.max_hp = _foe_hp(s,FOE)
-	s.combat.hp = s.combat.max_hp
+	s.combat.hp = s.bodies[resident].hp if resident else s.combat.max_hp
 	var used := [spawn]
 	for id in roster:
 		var tile := _spawn(s,used)
@@ -1955,6 +1994,8 @@ static func _award(s: Dictionary):
 	_end(s)
 
 static func _end(s: Dictionary):
+	if s.combat.has("resident"):
+		s.bodies[s.combat.resident].hp = maxi(1,s.combat.hp)
 	for member in local(s).values():
 		for status in COMBAT_CONDITIONS:
 			member.conditions.erase(status)
@@ -2074,7 +2115,14 @@ static func valid(s: Dictionary) -> bool:
 			return false
 	if fight.is_empty():
 		return true
-	if s.cleared or not fight.get("other") is Dictionary:
+	if fight.has("resident"):
+		if fight.resident not in s.get("bodies",{}) or fight.get("id") != FOE or fight.get("other") or fight.get("reserves"):
+			return false
+		if fight.get("profile") != resident_profile(s,fight.resident,fight.get("name","")):
+			return false
+	elif s.cleared:
+		return false
+	if not fight.get("other") is Dictionary:
 		return false
 	if not s.get("scene") is Dictionary or not s.scene.get("rocks") is Array:
 		return false
@@ -2139,3 +2187,9 @@ static func valid(s: Dictionary) -> bool:
 		if id not in ids or id == actor or reactions.count(id) != 1:
 			return false
 	return true
+
+static func finish_stunt(s: Dictionary, actor: String, rng: RandomNumberGenerator) -> String:
+	var log := PackedStringArray()
+	if current(s) == actor and not _remove_defeated(s,log):
+		_advance(s,rng,log)
+	return " ".join(log)

@@ -32,6 +32,13 @@ static func record_fact(s: Dictionary, kind: String, text: String, meta := {}) -
 		"public": bool(meta.get("public", true)),
 		"text": text.strip_edges().left(240)
 	}
+	fact.source = str(meta.get("source","engine"))
+	if meta.has("subject") and fact.public:
+		if not s.chronicle.has("current"):
+			s.chronicle.current = {}
+		fact.subject = meta.subject
+		fact.supersedes = s.chronicle.current.get(fact.subject,0)
+		s.chronicle.current[fact.subject] = fid
 	s.chronicle.facts.append(fact)
 	# Auto-archive oldest chunk into Tier-1 archived pages so memory is unbounded
 	if s.chronicle.facts.size() > ACTIVE_LIMIT:
@@ -42,7 +49,7 @@ static func record_fact(s: Dictionary, kind: String, text: String, meta := {}) -
 			"facts": chunk
 		})
 	# Auto-refresh Tier-2 dossiers for touched entities when fact is notable
-	if bool(meta.get("notable", kind in ["promise", "betrayal", "killed", "quest", "faction", "secret"])):
+	if fact.public and not fact.has("subject") and bool(meta.get("notable", kind in ["promise", "betrayal", "killed", "quest", "faction", "secret"])):
 		for aid in fact.actors:
 			update_dossier(s, "actors", str(aid), fact.text)
 		for fac in fact.factions:
@@ -102,6 +109,8 @@ static func retrieve(s: Dictionary, query_text: String, context_ids := {}, limit
 	# Exclude private facts before ranking, including from document frequencies.
 	# Old bridge turn-zero entries were truncated prose that could omit the verdict.
 	all_facts = all_facts.filter(func(f):
+		if f.has("subject") and s.chronicle.get("current",{}).get(f.subject) != f.id:
+			return false
 		return f.get("public",false) == true and (f.kind != "turn" or int(f.turn) > 0))
 	if all_facts.is_empty():
 		return []
@@ -178,5 +187,5 @@ static func format_recalled_block(s: Dictionary, query_text: String, context_ids
 		return ""
 	var lines := PackedStringArray()
 	for f in hits:
-		lines.append("[Turn %d · %s] %s" % [int(f.turn), str(f.kind), str(f.text)])
-	return "Recalled History:\n" + "\n".join(lines)
+		lines.append("[Turn %d · %s · %s] %s" % [int(f.turn), str(f.kind), str(f.get("source","history")), str(f.text)])
+	return "Recalled History: Past reports may be obsolete. Current engine facts take priority.\n" + "\n".join(lines)

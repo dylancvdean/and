@@ -294,19 +294,25 @@ static func public_view(s: Dictionary, actor: String) -> Array:
 	if actor not in s.party:
 		return []
 	var id: String = local_id(s)
-	if id not in s.residents or not Chronicle.alive(s, id):
-		return []
-	var person: Dictionary = s.residents[id]
-	var scores := _bonds(s,id)
-	var out := [{"id":id,"post_id":person.post,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
-		"voice":person.voice,"appearance":person.appearance,
-		"rapport":int(scores.get(actor,0)),"met":actor in scores,"invite":invite_refusal(s,actor,id).is_empty()}]
+	var out := []
+	if id in s.residents and Chronicle.alive(s,id):
+		var person: Dictionary = s.residents[id]
+		var scores := _bonds(s,id)
+		out.append({"id":id,"post_id":person.post,"at":int(s.scene.keeper),"name":person.name,"role":person.role,
+			"voice":person.voice,"appearance":person.appearance,
+			"rapport":int(scores.get(actor,0)),"met":actor in scores,"invite":invite_refusal(s,actor,id).is_empty()})
 	for npc in s.get("site_cast", {}).get(str(s.world.id), []):
 		var bonds: Dictionary = npc.get("bonds", {})
 		out.append({"id":npc.id,"post_id":"","at":int(npc.at),"name":npc.name,"role":npc.role,
 			"voice":npc.voice,"appearance":npc.appearance,
 			"rapport":int(bonds.get(actor,0)),"met":actor in bonds,"invite":false})
-	return out
+	for npc in out:
+		var body: Dictionary = s.get("bodies",{}).get(npc.id,{})
+		if body:
+			npc.hp = body.hp
+			npc.max_hp = body.max_hp
+			npc.conditions = body.conditions.duplicate()
+	return out.filter(func(n): return n.id != s.get("combat",{}).get("resident",""))
 
 const RECRUIT_RAPPORT = 2
 const INVITATIONS = ["join us","join me","join the party","join our","join my","join the company","join the expedition",
@@ -451,6 +457,18 @@ static func invite(s: Dictionary, actor: String, id: String, request := "") -> S
 	member.bio = ("Once %s at %s. %s" % [str(person.role).to_lower(), World.public_view(s).name, person.goal]).left(240)
 	if not Party.bio_ok(member.bio):
 		member.erase("bio")
+	if id in s.get("bodies",{}):
+		var body: Dictionary = s.bodies[id]
+		member.hp = mini(member.max_hp,body.hp)
+		member.conditions = body.conditions.duplicate()
+		s.bodies.erase(id)
+	if id in s.get("loadouts",{}):
+		var gear: Dictionary = s.loadouts[id]
+		gear.inventory.append_array(gear.get("stock",[]))
+		gear.erase("stock")
+		s.loadouts[key] = gear
+		s.loadouts.erase(id)
+		member.inventory.clear()
 	s.party[key] = member
 	if s.get("customized") is Array:
 		s.customized.append(key)

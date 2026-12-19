@@ -17,6 +17,8 @@ const Combat = preload("res://game/combat.gd")
 const LongMemory = preload("res://engine/long_memory.gd")
 const World = preload("res://game/world.gd")
 const Residents = preload("res://game/residents.gd")
+const Quests = preload("res://game/quests.gd")
+const Chronicle = preload("res://game/chronicle.gd")
 const Grid = preload("res://game/board.gd")
 
 const CLASS_STARTER_GEAR = {
@@ -174,6 +176,33 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		if not item.get("qty") is int or item.qty < 1 or not item.get("value_gp") is int or item.value_gp < 0:
 			return false
+	for index in [s.memory.get("observed",{}),s.memory.chronicle.get("current",{}),s.get("stolen",{})]:
+		if not index is Dictionary:
+			return false
+		for key in index:
+			if not key is String or (not index[key] is String and not index[key] is int):
+				return false
+	for iid in s.get("stolen",{}):
+		if not s.stolen[iid] is String or iid not in s.items:
+			return false
+	var c: Dictionary = s.active_confrontation
+	if c:
+		if c.get("culprit_id") not in s.party or c.get("site_id") not in s.world.places:
+			return false
+		if not c.get("witness_id") is String or not c.get("victim_id") is String or not c.get("stolen_item_id") is String:
+			return false
+		if c.get("fine_gp") not in [10,20] or not c.get("tried",false) is bool or not s.bounties.get(c.site_id) is int:
+			return false
+	if not s.get("bodies",{}) is Dictionary:
+		return false
+	for body in s.get("bodies",{}).values():
+		if not body is Dictionary or body.get("role") not in Party.ROLES or not body.get("max_hp") is int or not body.get("hp") is int:
+			return false
+		if body.hp < 1 or body.hp > body.max_hp or not body.get("conditions") is Array:
+			return false
+		for condition in body.conditions:
+			if condition not in Party.CONDITIONS:
+				return false
 	var owned := {}
 	for id in s.loadouts:
 		var gear = s.loadouts[id]
@@ -195,7 +224,34 @@ static func valid(s: Dictionary) -> bool:
 			return false
 	return true
 
+# Identity survives changes of post. During an encounter combat owns current HP.
+static func prepare_people(s: Dictionary) -> void:
+	if not s.has("residents") or not s.has("world"):
+		return
+	if not s.has("bodies"):
+		s.bodies = {}
+	var recruited := {}
+	for member in s.party.values():
+		if member.has("person_id"):
+			recruited[member.person_id] = true
+	for id in s.residents:
+		if id not in recruited and Chronicle.alive(s,id):
+			_body(s,id,s.residents[id])
+	for cast in s.get("site_cast",{}).values():
+		for npc in cast:
+			_body(s,npc.id,npc)
+
+static func _body(s: Dictionary, id: String, npc: Dictionary) -> void:
+	if id in s.bodies:
+		return
+	var role := Residents.recruit_class(npc.role)
+	var pc := Party.create("Resident",role,true)
+	s.bodies[id] = {"role":role,"hp":pc.hp,"max_hp":pc.max_hp,"conditions":[]}
+	if id not in s.loadouts:
+		s.loadouts[id] = {"inventory":[],"equipment":{},"gold_gp":12}
+
 static func prepare(s: Dictionary) -> void:
+	prepare_people(s)
 	for id in s.party:
 		if id in s.loadouts:
 			continue
@@ -307,7 +363,15 @@ static func rules_view(s: Dictionary) -> Dictionary:
 	var cur_site: String = s.world.id
 	for npc in Residents.public_view(s,"host"):
 		var nid: String = npc.id
-		var nsheet := SRDClasses.create_sheet("rogue", "human", "guild_artisan", {}, 1)
+		var body: Dictionary = s.bodies[nid]
+		var cls := _srd_class_for(body.role)
+		var nsheet := SRDClasses.create_sheet(cls,"human","guild_artisan",{},1)
+		var pc := Party.create("Resident",body.role,true)
+		nsheet.abilities = pc.abilities
+		nsheet.proficiencies.skills = pc.skills
+		nsheet.hp = body.hp
+		nsheet.max_hp = body.max_hp
+		nsheet.conditions = body.conditions.duplicate()
 		view.actors[nid] = {
 			"id": nid,
 			"name": str(npc.name),
@@ -319,12 +383,12 @@ static func rules_view(s: Dictionary) -> Dictionary:
 			"hex": int(npc.at),
 			"at": int(npc.at),
 			"species": "human",
-			"class_id": "rogue",
+			"class_id": cls,
 			"sheet": nsheet,
 			"gold_gp": 12,
 			"equipment": {},
 			"inventory": [],
-			"conditions": [],
+			"conditions": body.conditions.duplicate(),
 			"disposition": "friendly" if int(npc.get("rapport", 0)) > 0 else ("hostile" if int(npc.get("rapport", 0)) < 0 else "neutral"),
 			"rapport": int(npc.get("rapport", 0))
 		}
@@ -441,7 +505,7 @@ static func run_effects(s: Dictionary, actor_id: String, plan: Dictionary, rng: 
 
 static func tick_schedules(s: Dictionary) -> void:
 	prepare(s)
-	if not s.has("story") or not s.has("site_cast"):
+	if s.active_confrontation or s.combat or not s.has("story") or not s.has("site_cast"):
 		return
 	var phase: String = World.phase(s).id
 	var site_id := str(s.world.id)
@@ -505,24 +569,94 @@ static func dialogue_check(s: Dictionary, actor_id: String, npc_id: String, skil
 	var moral_tag := "intimidate" if skill.to_lower() == "intimidation" else ("deceive" if skill.to_lower() == "deception" else "persuade")
 	view.turn = int(s.turn) + 1
 	var interjections := await CompanionAI.interject(view, actor_id, line + " " + reply, moral_tag, models)
-	LongMemory.record_fact(view, "dialogue", "%s tried %s on %s (%s): %s" % [actor.name, skill, Residents.display_name(s, npc_id), "passed" if passed else "failed", line], {"site": str(s.world.id), "actors": [actor_id, npc_id]})
+	LongMemory.record_fact(view, "dialogue", "%s tried %s on %s (%s): %s" % [actor.name, skill, Residents.display_name(s, npc_id), "passed" if passed else "failed", line], {"site": str(s.world.id), "actors": [actor_id, npc_id],"source":"reported speech"})
 	return {"check": check_text, "reply": reply, "passed": passed, "interjections": interjections}
 
-static func report_crime(s: Dictionary, actor_id: String, crime_kind: String, crime_hex := -1) -> Dictionary:
+static func report_crime(s: Dictionary, actor: String, kind: String, tile: int, victim: String, stolen := "", settled := false) -> String:
+	if s.combat or s.active_confrontation or actor not in s.party:
+		return ""
 	var view := rules_view(s)
-	var hex := crime_hex if crime_hex >= 0 else int(s.party.get(actor_id, {}).get("at", 0))
-	var res := Crime.report_crime(view, actor_id, crime_kind, hex)
-	s.active_confrontation = view.active_confrontation
-	if not res.is_empty():
-		LongMemory.record_fact(view, "crime", "%s was witnessed committing %s." % [str(s.party[actor_id].name), crime_kind], {"site": str(s.world.id), "actors": [actor_id]})
-	return res
+	var witnesses := Crime.detect_witnesses(view,actor,tile,6,func(a,b): return a == b or Grid.line_of_sight(s.scene,a,b))
+	if "Hidden" in s.party[actor].conditions:
+		s.party[actor].conditions.erase("Hidden")
+		if kind == "theft" and stolen:
+			return ""
+	if witnesses.is_empty():
+		return ""
+	var witness: String = witnesses[0]
+	var fine := 10 if kind == "theft" else 20
+	s.active_confrontation = {"site_id":s.world.id,"culprit_id":actor,"victim_id":victim,
+		"witness_id":witness,"all_witnesses":witnesses,"crime":kind,"fine_gp":fine,"stolen_item_id":stolen}
+	var key: String = s.world.id
+	s.bounties[key] = int(s.bounties.get(key,0)) + fine
+	for id in witnesses:
+		var person: Dictionary = s.residents.get(id,Residents.find_cast(s,key,id))
+		if person:
+			if not person.has("bonds"):
+				person.bonds = {}
+			person.bonds[actor] = maxi(-3,int(person.bonds.get(actor,0))-1)
+	var text := "%s witnessed %s committing %s. Fine of %d gold. Choose /crime pay, persuade, surrender or fight." % [view.actors[witness].name,s.party[actor].name,kind,fine]
+	LongMemory.record_fact({"turn":s.turn if settled else s.turn+1,"chronicle":s.memory.chronicle,"dossiers":s.memory.dossiers},
+		"crime",text.get_slice(" Choose",0),{"site":key,"actors":[actor]+witnesses,"source":"witness"})
+	return text
 
-static func resolve_crime(s: Dictionary, choice: String, rng: RandomNumberGenerator) -> Dictionary:
-	var view := rules_view(s)
-	var res := Crime.resolve_confrontation(view, choice, rng)
-	s.active_confrontation = view.active_confrontation
-	_commit_inventory(s, view)
-	return res
+static func resolve_crime(s: Dictionary, actor: String, choice: String, rng: RandomNumberGenerator) -> String:
+	var c: Dictionary = s.active_confrontation
+	if not c or c.culprit_id != actor or c.site_id != s.world.id or s.combat:
+		return ""
+	var witness := {}
+	for npc in Residents.public_view(s,actor):
+		if npc.id == c.witness_id:
+			witness = npc
+	var text := ""
+	var owed: int = s.bounties.get(c.site_id,0)
+	var paid := 0
+	match choice:
+		"pay","pay_fine","bribe":
+			var view := rules_view(s)
+			var payer: Dictionary = view.actors[actor]
+			if payer.gold_gp < owed:
+				return ""
+			payer.gold_gp -= owed
+			if witness:
+				view.actors[c.witness_id].gold_gp += owed
+			_commit_inventory(s,view)
+			paid = owed
+			text = "%s pays %d gold." % [payer.name,paid]
+		"persuade","talk":
+			if not witness or c.get("tried",false):
+				return ""
+			var roll := Party.check(s.party[actor],"persuasion",15,rng)
+			if not roll.success:
+				c.tried = true
+				return "The witness refuses. %s. Pay, surrender or fight." % roll.report
+			paid = c.fine_gp
+			text = "The witness accepts your explanation. " + roll.report
+		"surrender":
+			var iid: String = c.stolen_item_id
+			if iid and iid in s.loadouts[actor].inventory and c.victim_id in s.loadouts:
+				var gear: Dictionary = s.loadouts[actor]
+				gear.inventory.erase(iid)
+				for slot in gear.equipment.keys():
+					if gear.equipment[slot] == iid:
+						gear.equipment.erase(slot)
+				s.loadouts[c.victim_id].stock.append(iid)
+				text = "Returned %s. " % s.items[iid].name
+			paid = c.fine_gp
+			s.clock_minutes = World.elapsed_minutes(s) + 480
+			s.clock_turn = s.turn + 1
+			text += "You surrender and lose eight hours in custody."
+		"fight":
+			if not witness:
+				return ""
+			text = Party.confront(s,witness,rng)
+			if not text:
+				return ""
+		_:
+			return ""
+	s.bounties[c.site_id] = maxi(0,owed-paid)
+	s.active_confrontation = {}
+	return text
 
 # ---- M4: Tactical 5e Spells, Surfaces, Stealth & Rests ----
 
@@ -563,19 +697,11 @@ static func cast_spell(s: Dictionary, actor_id: String, spell_id: String, target
 		if not result.ok:
 			return ""
 		s.world.places[site_id].surfaces = view.sites[site_id].surfaces
+		s.world.places[site_id].surfaces[str(hex)].created = s.turn + 1
 		outcome = "%s casts %s at hex %d, leaving a %s surface." % [actor.name, spell.name, hex, view.sites[site_id].surfaces[str(hex)].kind]
 		if result.combo == "explosion":
 			outcome += " The explosion ignites the area."
-			# Like exploration falls, hazards outside initiative leave at least 1 HP.
-			for id in Party.local(s):
-				var target: Dictionary = s.party[id]
-				if target.at != hex or target.hp <= 0:
-					continue
-				var loss := mini(result.damage,target.hp - 1)
-				target.hp -= loss
-				outcome += " %s loses %d HP." % [target.name,loss]
-				if Party.loses_concentration(target,loss,rng):
-					outcome += " %s loses concentration." % target.name
+			outcome += blast(s,actor_id,hex,result.damage,rng)
 	elif spell.mode == "heal" and hex == actor.at and pc.hp < pc.max_hp:
 		var bonus := Party.Character.modifier(pc.abilities, str(actor.sheet.spellcasting.ability))
 		var rolled := Party.Rules.roll(rng, spell.heal_dice[0], spell.heal_dice[1]) + bonus
@@ -784,6 +910,7 @@ static func trade_view(s: Dictionary, actor_id: String, npc_id: String) -> Dicti
 static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 	# Stock generation may add entries. Leave the campaign and its history untouched.
 	var s := state.duplicate()
+	s.bodies = state.get("bodies",{}).duplicate(true)
 	s.party = state.party.duplicate(true)
 	s.loadouts = state.loadouts.duplicate(true)
 	s.items = state.items.duplicate(true)
@@ -792,7 +919,7 @@ static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 	var actors_out := {}
 	for aid in view.actors:
 		var a: Dictionary = view.actors[aid].duplicate(true)
-		a.ac = Party.defense(s,aid) if aid in s.party else Items.armor_class(a, view.items)
+		a.ac = Party.defense(s,aid) if aid in s.party else Party.STATS[s.bodies[aid].role].ac
 		if aid in s.party:
 			a.weapon = Party.current_weapon(s,aid)
 			a.pack = pack_view(s,aid)
@@ -821,7 +948,7 @@ static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 			}
 		loom_tree_data = {"head": str(lh.get("head", "")), "order": lh.get("order", []).duplicate(), "nodes": nodes_summary}
 	var trade_npc: String = str(s.get("open_trade_npc", ""))
-	var trade_data := trade_view(s, actor_id, trade_npc) if not trade_npc.is_empty() else {}
+	var trade_data := trade_view(s, actor_id, trade_npc) if trade_npc and not s.active_confrontation and not s.combat else {}
 	return {
 		"site": local_site,
 		"actors": actors_out,
@@ -835,3 +962,128 @@ static func project_snapshot(state: Dictionary, actor_id: String) -> Dictionary:
 		"loom_tree": loom_tree_data,
 		"trade": trade_data
 	}
+
+static func blast(s: Dictionary, actor_id: String, hex: int, damage: int, rng: RandomNumberGenerator) -> String:
+	var outcome := ""
+	# Like exploration falls, hazards outside initiative leave at least 1 HP.
+	for id in Party.local(s):
+		var target: Dictionary = s.party[id]
+		if target.at != hex or target.hp <= 0:
+			continue
+		var loss := mini(damage,target.hp - 1)
+		target.hp -= loss
+		outcome += " %s loses %d HP." % [target.name,loss]
+		if Party.loses_concentration(target,loss,rng):
+			outcome += " %s loses concentration." % target.name
+	for npc in Residents.public_view(s,actor_id):
+		if npc.at == hex:
+			var body: Dictionary = s.bodies[npc.id]
+			var loss := mini(damage,body.hp-1)
+			body.hp -= loss
+			outcome += " %s loses %d HP." % [npc.name,loss]
+			outcome += " " + report_crime(s,actor_id,"assault",hex,npc.id)
+	for unit in Party._units(s) if s.combat else []:
+		if unit.at == hex:
+			var loss := mini(unit.hp,damage)
+			unit.hp -= loss
+			outcome += " %s loses %d HP." % [unit.name,loss]
+	return outcome
+
+static func remember(s: Dictionary, subject: String, text: String, actors: Array, site: String) -> void:
+	var memory := {"turn":s.turn,"chronicle":s.memory.chronicle,"dossiers":s.memory.dossiers}
+	LongMemory.record_fact(memory,"state",text,{"source":"engine","subject":subject,"actors":actors,"site":site})
+
+static func settle_world(s: Dictionary, before: Dictionary, actor: String) -> String:
+	var notes := PackedStringArray()
+	var site: String = s.world.id
+	prepare(s)
+	for fact in s.chronicle.facts:
+		if fact.id < before.get("next_fact",s.chronicle.next) or fact.kind not in ["harmed","killed"]:
+			continue
+		if actor in fact.actors and fact.site == site and s.has("story"):
+			var alert := report_crime(s,actor,"assault" if fact.kind == "harmed" else "murder",s.scene.keeper,fact.target,"",true)
+			if alert:
+				notes.append(alert)
+	for place_id in s.world.places:
+		var surfaces: Dictionary = s.world.places[place_id].get("surfaces",{})
+		for key in surfaces.keys():
+			var surf: Dictionary = surfaces[key]
+			if surf.get("created",-1) == s.turn:
+				continue
+			if place_id == site and surf.kind == "fire" and not s.combat:
+				for id in Party.local(s):
+					var pc: Dictionary = s.party[id]
+					if str(pc.at) == key and (before.site != site or before.get("positions",{}).get(id) != pc.at):
+						var loss := clampi(pc.hp-1,0,2)
+						pc.hp -= loss
+						notes.append("%s loses %d HP entering fire." % [pc.name,loss])
+			surf.turns_left = int(surf.get("turns_left",1)) - 1
+			if surf.turns_left <= 0:
+				surfaces.erase(key)
+				if place_id == site:
+					notes.append("%s at hex %s dissipates." % [str(surf.kind).capitalize(),key])
+	for npc in Residents.public_view(s,actor):
+		var body: Dictionary = s.bodies[npc.id]
+		var wounded: bool = body.hp < body.max_hp
+		var note := Quests.condition(s,"care_"+npc.id,"Tend to "+npc.name,"Restore their health with aid or a healing item.",wounded,site)
+		if note:
+			notes.append(note)
+	var recruits := {}
+	for id in s.party:
+		if s.party[id].get("person_id",""):
+			recruits[s.party[id].person_id] = id
+	for lead in s.get("quests",{}).get("leads",[]):
+		if lead.get("condition",false) and lead.id.begins_with("care_") and lead.status == "active":
+			var id: String = lead.id.trim_prefix("care_")
+			if id not in s.bodies:
+				if id in recruits:
+					var member: Dictionary = s.party[recruits[id]]
+					if member.hp < member.max_hp:
+						continue
+				notes.append(Quests.condition(s,lead.id,"","",false,lead.site,id not in recruits))
+	for iid in s.get("stolen",{}).keys():
+		var owner: String = s.stolen[iid]
+		var gear: Dictionary = s.loadouts.get(recruits.get(owner,owner),{})
+		var lost: bool = iid not in s.items or gear.is_empty() or (owner not in s.bodies and owner not in recruits)
+		var outstanding: bool = not lost and iid not in gear.get("stock",[]) and iid not in gear.inventory
+		var title := "Return %s to %s" % [s.items.get(iid,{}).get("name","goods"),Residents.display_name(s,owner)]
+		var note := Quests.condition(s,"return_"+iid,title,"Restore the missing property to its owner.",outstanding,site,lost)
+		if note:
+			notes.append(note)
+		if not outstanding:
+			s.stolen.erase(iid)
+	return " ".join(notes)
+
+static func track_changes(s: Dictionary) -> void:
+	# Index only observed facts. Private merchant inventories never enter recall.
+	var observed := {}
+	for id in s.party:
+		var pc: Dictionary = s.party[id]
+		for iid in s.loadouts[id].inventory:
+			observed["item/"+iid] = ["%s holds %s." % [pc.name,s.items[iid].name],[id],pc.get("site",s.world.id)]
+	for npc in Residents.public_view(s,"host"):
+		var body: Dictionary = s.bodies[npc.id]
+		observed["person/"+npc.id] = ["%s has %d/%d HP." % [npc.name,body.hp,body.max_hp],[npc.id],s.world.id]
+	if s.combat.has("resident"):
+		var opponent: String = s.combat.resident
+		observed["person/"+opponent] = ["%s has %d/%d HP." % [s.combat.name,s.combat.hp,s.combat.max_hp],[opponent],s.world.id]
+	for lead in s.get("quests",{}).get("leads",[]):
+		observed["lead/"+lead.id] = ["%s (%s)." % [lead.title,lead.status],[],lead.site]
+	for key in s.world.places[s.world.id].get("surfaces",{}):
+		observed["surface/"+s.world.id+"/"+key] = ["%s at hex %s." % [s.world.places[s.world.id].surfaces[key].kind,key],[],s.world.id]
+	var previous: Dictionary = s.memory.get("observed",{})
+	for key in previous.keys():
+		if key in observed:
+			continue
+		if key.begins_with("person/") and key.trim_prefix("person/") in s.bodies:
+			continue
+		if key.begins_with("surface/") and key.get_slice("/",2) in s.world.places.get(key.get_slice("/",1),{}).get("surfaces",{}):
+			continue
+		s.memory.chronicle.get("current",{}).erase(key)
+		previous.erase(key)
+	for key in observed:
+		var value: Array = observed[key]
+		if previous.get(key) != value[0]:
+			remember(s,key,value[0],value[1],value[2])
+			previous[key] = value[0]
+	s.memory.observed = previous

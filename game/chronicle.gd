@@ -282,6 +282,14 @@ static func _bond(s: Dictionary, resident: String, actors: Array, delta: int) ->
 static func _apply(s: Dictionary, fact: Dictionary) -> void:
 	var notes := PackedStringArray()
 	var faction: String = fact.faction
+	var body: Dictionary = s.get("bodies",{}).get(fact.target,{})
+	if body:
+		if fact.kind == "harmed":
+			body.hp = maxi(1,body.hp - 3)
+		elif fact.kind == "aided":
+			body.hp = mini(body.max_hp,body.hp + 4)
+		elif fact.kind == "killed":
+			s.bodies.erase(fact.target)
 	match fact.kind:
 		"killed":
 			s.chronicle.fates[fact.target] = true
@@ -732,7 +740,10 @@ static func digest(s: Dictionary) -> Dictionary:
 	var formation := {}
 	for id in s.party:
 		formation[id] = [s.party[id].get("site",s.world.id),s.party[id].get("following","")]
-	return {"site":str(s.world.id), "cleared":bool(s.cleared), "foe":str(s.combat.get("name","")) if s.combat else "", "formation":formation,
+	var positions := {}
+	for id in s.party:
+		positions[id] = s.party[id].at
+	return {"positions":positions,"next_fact":s.get("chronicle",{}).get("next",1),"site":str(s.world.id), "cleared":bool(s.cleared), "foe":str(s.combat.get("name","")) if s.combat else "", "formation":formation,
 		"places":places, "leads":leads, "marks":marks,
 		"sites":s.story.sites.keys() if s.has("story") else []}
 
